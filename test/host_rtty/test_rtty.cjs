@@ -89,4 +89,14 @@ vm.runInContext('const RTTY_SHIFT = 170;' + section('function rttyFindPairs(', '
   assert.equal(pctx.find(new Array(2048).fill(0).map((_, i) => 0.001 * (1 + 0.3 * Math.sin(i * 7.3))), binHz).length, 0, 'no pair on noise');
 }
 
-console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE');
+// 8. Audio tone -> RF for the FTDX10's ACC scope (the radio shows the Mark frequency in RTTY)
+const rctx = vm.createContext({});
+vm.runInContext(section('function rttyAudioToRf(', 'function rttyWorkerSource()') + 'this.f = rttyAudioToRf;', rctx);
+assert.equal(rctx.f('RTTY-LSB', 2125, 14080000, 2125), 14080000, 'RTTY-L: the Mark tone is the VFO');
+assert.equal(rctx.f('RTTY-LSB', 2295, 14080000, 2125), 14079830, 'RTTY-L: Space 170 Hz below in RF');
+assert.equal(rctx.f('RTTY-USB', 2295, 14080000, 2125), 14080170, 'RTTY-U: Space above');
+assert.equal(rctx.f('USB', 1500, 14074000, 2125), 14075500);
+assert.equal(rctx.f('LSB', 1500, 7074000, 2125), 7072500);
+assert.equal(rctx.f('FM', 1500, 145000000, 2125), null);
+
+console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE, ACC RF mapping');

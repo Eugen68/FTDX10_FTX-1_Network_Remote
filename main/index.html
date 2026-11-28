@@ -2537,6 +2537,28 @@ function makeScope(name, idx) {
       sctx.beginPath(); sctx.moveTo(xm, 0); sctx.lineTo(xm, specH); sctx.stroke();
       sctx.setLineDash([]);
     }
+    // RTTY decoder: its Mark and Space tones, moved to RF (see rttyAudioToRf)
+    const rt = rttySettings.on[0] ? rttyTonesFor(0) : null;
+    if (rt) {
+      const markRef = (rttySettings.rig && rttyRadio.mark) || rttySettings.mark;
+      sctx.save();
+      sctx.lineWidth = 1.2;
+      sctx.setLineDash(rttyChans[0].fixedLow ? [] : [3, 3]);
+      [[rt.mark, '#f87171', 'M'], [rt.space, '#fb923c', 'S']].forEach(([hz, color, label]) => {
+        const rf = rttyAudioToRf(rxMode(0), hz, r.vfo, markRef);
+        if (rf === null) return;
+        const x = xOf(rf);
+        if (x < 0 || x > w) return;
+        sctx.strokeStyle = color;
+        sctx.beginPath(); sctx.moveTo(x, 0); sctx.lineTo(x, specH + wfH); sctx.stroke();
+        sctx.font = 'bold 10px monospace';
+        sctx.fillStyle = color;
+        sctx.textAlign = 'center';
+        sctx.fillText(label, x, specH - 4);
+      });
+      sctx.restore();
+    }
+
     // Split: receive on VFO-A, transmit on VFO-B. Show the transmit frequency (or the side it is on).
     if (catTxVfo === 'sub' && catRxVfo !== 'sub' && curFreqSub > 0 && curFreqSub !== r.vfo) {
       const xt = xOf(curFreqSub);
@@ -6249,6 +6271,17 @@ function rttyTonesFor(idx) {
   if (!rttySettings.on[idx]) return null;
   const low = rttyLowFor(idx), high = low + RTTY_SHIFT;
   return rttyRevNow() ? { mark: high, space: low } : { mark: low, space: high };
+}
+
+// RF frequency of an audio tone on receiver idx, for the FTDX10's ACC (RF) scope. In RTTY the radio shows
+// the Mark frequency: its MARK FREQUENCY tone is the VFO, and the other tones go down in RF in RTTY-LSB
+// (up in RTTY-USB). In SSB / DATA / CW the VFO is the carrier. null for other modes.
+function rttyAudioToRf(mode, audioHz, vfoHz, markRef) {
+  if (/^RTTY-L/.test(mode)) return vfoHz + (markRef - audioHz);
+  if (/^RTTY-U/.test(mode)) return vfoHz + (audioHz - markRef);
+  if (/^(USB|DATA-U|CW-U|PSK)/.test(mode)) return vfoHz + audioHz;
+  if (/^(LSB|DATA-L|CW-L)/.test(mode)) return vfoHz - audioHz;
+  return null;
 }
 
 function rttyWorkerSource() {
