@@ -6395,8 +6395,9 @@ function rttySetRadio(d) {
 }
 
 // ---- A-TUNE (port of AutoTune.FindCandidates from the owner's RttyDecoder): local maxima above the noise,
-// paired 170 Hz apart; the lower tone of each pair, strongest first
-function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHIFT, max = 8) {
+// paired 170 Hz apart; the lower tone of each pair, strongest first. Change: a peak must be the highest within
+// +-localHz, so the keying sidebands around each tone (+-10 to 40 Hz) do not pair up as false RTTY signals.
+function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHIFT, max = 8, localHz = 25, overNoise = 3.5) {
   const found = [];
   const first = Math.max(1, Math.ceil(minHz / binHz)), last = Math.min(mag.length - 2, Math.floor((maxHz + shiftHz) / binHz));
   if (first >= last) return found;
@@ -6406,7 +6407,11 @@ function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHI
   const peaks = [];
   for (let i = first; i <= last; i++) {
     const v = mag[i];
-    if (!Number.isFinite(v) || v < Math.max(1e-6, noise * 3.5) || v <= mag[i - 1] || v < mag[i + 1]) continue;
+    if (!Number.isFinite(v) || v < Math.max(1e-6, noise * overNoise) || v <= mag[i - 1] || v < mag[i + 1]) continue;
+    const k = Math.max(1, Math.round(localHz / binHz));
+    let highest = true;
+    for (let j = Math.max(0, i - k); j <= Math.min(mag.length - 1, i + k) && highest; j++) highest = j === i || mag[j] < v;
+    if (!highest) continue;
     const a = Math.log(Math.max(mag[i - 1], 1e-12)), b = Math.log(Math.max(v, 1e-12)), c = Math.log(Math.max(mag[i + 1], 1e-12));
     const den = a - 2 * b + c;
     const delta = den < 0 ? Math.min(0.5, Math.max(-0.5, 0.5 * (a - c) / den)) : 0;
@@ -6427,7 +6432,7 @@ function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHI
   pairs.sort((x, y) => y.score - x.score).forEach((p) => {
     if (found.length >= max || used.has(p.l) || used.has(p.h)) return;
     used.add(p.l); used.add(p.h);
-    found.push({ low: p.low, snr: p.snr });
+    found.push({ low: p.low, snr: p.snr, score: p.score });
   });
   return found;
 }
@@ -6441,33 +6446,69 @@ function rttySpectrum(idx) {
   return { mag: Array.from(db, (v) => Number.isFinite(v) ? Math.pow(10, v / 20) : 0), binHz: ctx.sampleRate / an.fftSize };
 }
 
+// The spectrum averaged over about 1 s (RTTY keying moves its sidebands; the two tones stay)
+function rttyAveragedSpectrum(idx, count = 10, everyMs = 100) {
+  return new Promise((resolve) => {
+    let sum = null, binHz = 0, n = 0;
+    const take = () => {
+      const s = rttySpectrum(idx);
+      if (s) {
+        if (!sum) sum = new Float64Array(s.mag.length);
+        s.mag.forEach((v, i) => { sum[i] += v; });
+        binHz = s.binHz; n++;
+      }
+      if (n >= count || !s) {
+        if (!sum) { resolve(null); return; }
+        // and smoothed over +-10 Hz (about the resolution of the owner's waterfall FFT), so a tone is one peak
+        const k = Math.max(1, Math.round(10 / binHz)), avg = new Float64Array(sum.length);
+        for (let i = 0; i < sum.length; i++) {
+          let t = 0, m = 0;
+          for (let j = Math.max(0, i - k); j <= Math.min(sum.length - 1, i + k); j++) { t += sum[j]; m++; }
+          avg[i] = t / m / n;
+        }
+        resolve({ mag: Array.from(avg), binHz });
+      }
+      else setTimeout(take, everyMs);
+    };
+    take();
+  });
+}
+
 function rttySetLow(idx, low) {
   const c = rttyChans[idx];
   c.fixedLow = low ? Math.round(low) : null;
   rttyApply();
 }
 
-// A-TUNE: the RTTY pair nearest to where the decoder listens now (as in the owner's RttyDecoder)
+// A-TUNE: the pair nearest to where the decoder listens now, among the pairs at least 5 % (-26 dB) of the best
 function rttyNearestPair(pairs, low) {
-  return pairs.reduce((best, p) => !best || Math.abs(p.low - low) < Math.abs(best.low - low) ? p : best, null);
+  const top = pairs.reduce((m, p) => Math.max(m, p.score || 0), 0);
+  return pairs.filter((p) => !top || (p.score || 0) >= 0.05 * top)
+              .reduce((best, p) => !best || Math.abs(p.low - low) < Math.abs(best.low - low) ? p : best, null);
 }
 
-function rttyAtune(idx) {
-  const s = rttySpectrum(idx), c = rttyChans[idx];
-  const pairs = s ? rttyFindPairs(s.mag, s.binHz, 500, 3000, RTTY_SHIFT, 16) : [];
+async function rttyAtune(idx) {
+  const c = rttyChans[idx];
+  if (c.atuneBtn.disabled) return;
+  c.atuneBtn.disabled = true;
+  c.atuneBtn.textContent = '…';
+  const s = await rttyAveragedSpectrum(idx);
+  c.atuneBtn.disabled = false;
+  const pairs = s ? rttyFindPairs(s.mag, s.binHz, 500, 3000, RTTY_SHIFT, 16, 25, 2.5) : [];   // averaged: 2.5x the noise
   if (!pairs.length) {
     c.atuneBtn.textContent = 'NO PAIR';
     setTimeout(() => { c.atuneBtn.textContent = 'A-TUNE'; }, 1500);
     return;
   }
+  c.atuneBtn.textContent = 'A-TUNE';
   rttySetLow(idx, rttyNearestPair(pairs, rttyLowFor(idx)).low);
 }
 
 // Click on the scope: the RTTY pair nearest to the click (within 150 Hz of either tone), else the click is the Mark
-function rttyPick(idx, hz) {
+async function rttyPick(idx, hz) {
   if (!rttySettings.on[idx] || hz < 200 || hz > 3200) return;
-  const s = rttySpectrum(idx);
-  const pairs = s ? rttyFindPairs(s.mag, s.binHz, 200, 3200) : [];
+  const s = await rttyAveragedSpectrum(idx, 5);
+  const pairs = s ? rttyFindPairs(s.mag, s.binHz, 200, 3200, RTTY_SHIFT, 16, 25, 2.5) : [];
   let best = null, bestD = 150;
   pairs.forEach((p) => {
     const d = Math.min(Math.abs(hz - p.low), Math.abs(hz - p.low - RTTY_SHIFT), hz > p.low && hz < p.low + RTTY_SHIFT ? 0 : Infinity);

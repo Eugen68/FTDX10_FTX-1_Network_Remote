@@ -87,6 +87,13 @@ vm.runInContext('const RTTY_SHIFT = 170;' + section('function rttyFindPairs(', '
   const pairs = pctx.find(mag, binHz);
   assert.ok(pairs.length >= 1 && Math.abs(pairs[0].low - 2125) < 6, 'A-TUNE finds 2125 / 2295 (' + (pairs[0] && pairs[0].low) + ')');
   assert.equal(pctx.find(new Array(2048).fill(0).map((_, i) => 0.001 * (1 + 0.3 * Math.sin(i * 7.3))), binHz).length, 0, 'no pair on noise');
+  // keying sidebands +-20 Hz around each tone (16 kHz stream, 3.9 Hz bins) do not make extra pairs
+  const b16 = 16000 / 4096, m16 = new Array(2048).fill(0).map((_, i) => 0.001 * (1 + 0.3 * Math.sin(i * 7.3)));
+  const put16 = (hz, a) => { const b = hz / b16, i = Math.floor(b); m16[i] += a * (1 - (b - i)); m16[i + 1] += a * (b - i); };
+  [2125, 2295].forEach((hz) => { put16(hz, 0.2); put16(hz - 20, 0.08); put16(hz + 20, 0.08); });
+  const p16 = pctx.find(m16, b16, 500, 3000, 170, 16);
+  assert.equal(p16.length, 1, 'one pair, not the sidebands (' + p16.map((p) => Math.round(p.low)).join(' ') + ')');
+  assert.ok(Math.abs(p16[0].low - 2125) < 3);
 }
 
 // 8. Audio tone -> RF for the FTDX10's ACC scope (the radio shows the Mark frequency in RTTY)
