@@ -6396,14 +6396,20 @@ function rttySetRadio(d) {
 
 // ---- A-TUNE (port of AutoTune.FindCandidates from the owner's RttyDecoder): local maxima above the noise,
 // paired 170 Hz apart; the lower tone of each pair, strongest first. Change: a peak must be the highest within
-// +-localHz, so the keying sidebands around each tone (+-10 to 40 Hz) do not pair up as false RTTY signals.
+// +-localHz, so the keying sidebands around each tone (+-10 to 40 Hz) do not pair up as false RTTY signals, and
+// the noise is the median of the radio's passband (see below), not of the whole band.
 function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHIFT, max = 8, localHz = 25, overNoise = 3.5) {
   const found = [];
   const first = Math.max(1, Math.ceil(minHz / binHz)), last = Math.min(mag.length - 2, Math.floor((maxHz + shiftHz) / binHz));
   if (first >= last) return found;
   const floor = Array.from(mag.slice(first, last + 1)).filter(Number.isFinite).map((x) => Math.max(0, x)).sort((a, b) => a - b);
   if (!floor.length) return found;
-  const noise = Math.max(1e-8, floor[floor.length >> 1]);
+  // Noise: the median of the receiver's passband only (bins within 40 dB of the 95th percentile; a narrow RTTY
+  // filter still covers more than 5 % of the band). Outside a narrow filter the band is nearly silent, and the
+  // median of the whole band made the filtered noise look like signals.
+  const ref = floor[Math.floor(0.95 * (floor.length - 1))];
+  const passband = floor.filter((v) => v >= ref * 0.01);
+  const noise = Math.max(1e-8, passband[passband.length >> 1]);
   const peaks = [];
   for (let i = first; i <= last; i++) {
     const v = mag[i];

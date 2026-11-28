@@ -94,6 +94,16 @@ vm.runInContext('const RTTY_SHIFT = 170;' + section('function rttyFindPairs(', '
   const p16 = pctx.find(m16, b16, 500, 3000, 170, 16);
   assert.equal(p16.length, 1, 'one pair, not the sidebands (' + p16.map((p) => Math.round(p.low)).join(' ') + ')');
   assert.ok(Math.abs(p16[0].low - 2125) < 3);
+  // A narrow RTTY filter (2040-2430 Hz): outside it the band is silent. Noise alone in the filter is no pair
+  // (the owner's recording, first 27 s); a station in it is found
+  let seed = 3;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296; };
+  const narrow = () => new Array(2048).fill(0).map((_, i) => { const f = i * b16; return f > 2040 && f < 2430 ? 0.05 * (0.7 + 0.6 * rnd()) : 0.00005; });
+  assert.equal(pctx.find(narrow(), b16, 500, 3000, 170, 16, 25, 2.5).length, 0, 'filtered noise is not a pair');
+  const withStation = narrow();
+  [2166, 2336].forEach((hz) => { const i = Math.round(hz / b16); withStation[i] += 0.6; withStation[i - 1] += 0.3; withStation[i + 1] += 0.3; });
+  const ps = pctx.find(withStation, b16, 500, 3000, 170, 16, 25, 2.5);
+  assert.ok(ps.length === 1 && Math.abs(ps[0].low - 2166) < 3, 'station in the filter (' + ps.map((p) => Math.round(p.low)).join(' ') + ')');
 }
 
 // 8. Audio tone -> RF for the FTDX10's ACC scope (the radio shows the Mark frequency in RTTY)
