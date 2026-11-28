@@ -793,7 +793,8 @@ front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68
   (FTDX10) every 5 s, read only, and the decoder follows them. **REV** reverses the polarity (relative to the
   radio's POLARITY-RX with RIG on). The FTX-1 has no POLARITY-RX menu: use REV if the text makes no sense.
 - **A-TUNE** tunes the decoder on the RTTY pair (two tones 170 Hz apart above the noise) nearest to where it listens
-  now, in the receiver's audio (lower tone between 500 and 3000 Hz, within the radio's filter); a **click on the audio scope** tunes it on the pair nearest to the click (or takes the click as the Mark).
+  now, in the receiver's audio averaged over about 1 s (lower tone between 500 and 3000 Hz, within the radio's
+  filter; `NO PAIR` when there is none, e.g. while only the Mark tone is sent); a **click on the audio scope** tunes it on the pair nearest to the click (or takes the click as the Mark).
   The tone badge next to the title is then outlined; click it to go back to RIG / Mark.
 - On the FTDX10's **ACC scope** (the radio's RF spectrum) the M / S lines are drawn at their RF frequencies: in RTTY
   the radio shows the Mark frequency, so the MARK FREQUENCY tone is the VFO line and Space is 170 Hz below it in

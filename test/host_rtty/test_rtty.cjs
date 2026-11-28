@@ -109,7 +109,7 @@ assert.equal(rctx.f('FM', 1500, 145000000, 2125), null);
 // 9. A-TUNE takes the pair nearest to where the decoder listens
 {
   const c9 = vm.createContext({});
-  vm.runInContext(section('function rttyNearestPair(', 'function rttyAtune(') + 'this.f = rttyNearestPair;', c9);
+  vm.runInContext(section('function rttyNearestPair(', 'async function rttyAtune(') + 'this.f = rttyNearestPair;', c9);
   const pairs = [{ low: 2125, snr: 30 }, { low: 1500, snr: 10 }, { low: 2600, snr: 20 }];
   assert.equal(c9.f(pairs, 1450).low, 1500, 'nearest, not strongest');
   assert.equal(c9.f(pairs, 2500).low, 2600);
