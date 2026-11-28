@@ -99,4 +99,13 @@ assert.equal(rctx.f('USB', 1500, 14074000, 2125), 14075500);
 assert.equal(rctx.f('LSB', 1500, 7074000, 2125), 7072500);
 assert.equal(rctx.f('FM', 1500, 145000000, 2125), null);
 
-console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE, ACC RF mapping');
+// 9. A-TUNE takes the pair nearest to where the decoder listens
+{
+  const c9 = vm.createContext({});
+  vm.runInContext(section('function rttyNearestPair(', 'function rttyAtune(') + 'this.f = rttyNearestPair;', c9);
+  const pairs = [{ low: 2125, snr: 30 }, { low: 1500, snr: 10 }, { low: 2600, snr: 20 }];
+  assert.equal(c9.f(pairs, 1450).low, 1500, 'nearest, not strongest');
+  assert.equal(c9.f(pairs, 2500).low, 2600);
+}
+
+console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE (nearest pair), ACC RF mapping');
