@@ -802,8 +802,10 @@
   /* Decoder selector: each panel shows only the parts of the decoder chosen for it; the controls shared by
      MAIN and SUB show while either receiver uses that decoder */
   .dec-select { background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; font: inherit; font-size: .62rem; font-weight: bold; padding: 0 .2rem; }
-  .dec-panel:not([data-dec="ft8"]) .dec-ft8, .dec-panel:not([data-dec="cw"]) .dec-cw { display: none !important; }
-  body:not(.uses-ft8) .dec-any-ft8, body:not(.uses-cw) .dec-any-cw { display: none !important; }
+  .dec-panel:not([data-dec="ft8"]) .dec-ft8, .dec-panel:not([data-dec="cw"]) .dec-cw,
+  .dec-panel:not([data-dec="rtty"]) .dec-rtty { display: none !important; }
+  body:not(.uses-ft8) .dec-any-ft8, body:not(.uses-cw) .dec-any-cw, body:not(.uses-rtty) .dec-any-rtty { display: none !important; }
+  .rtty-mark { width: 4.6em; }
 
   /* Control Card (Left / Right Column Hardware Panels) */
   .control-card {
@@ -1470,10 +1472,11 @@
             <span class="ft8-icon">📻</span>
             <span>DECODER <span class="main-tag">MAIN</span></span>
             <select class="dec-select" id="decSelMain" title="Decoder for MAIN. Choosing one starts it">
-              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option>
+              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option><option value="rtty">RTTY</option>
             </select>
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeMain">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneMain" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-rtty" id="rttyToneMain" title="RTTY tones being decoded (Mark / Space)">—</span>
           </div>
           <div class="ft8-ctrls">
             <!-- shared by MAIN and SUB: shown while either receiver uses that decoder -->
@@ -1489,9 +1492,18 @@
             <label class="ft8-dtcorr-label dec-any-cw" title="CW, narrow model with AUTO off: the audio tone to decode, normally the radio's CW pitch">Hz
               <input type="number" class="ft8-dtcorr cw-pitch" id="cwPitch" min="300" max="1200" step="10" value="700"></label>
             <button type="button" class="ft8-btn dec-any-cw" id="cwRigBtn" title="CW, narrow model with AUTO off: decode the radio's CW pitch (read from the radio)">RIG</button>
+            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY, MAIN and SUB: how soon the text is confirmed. Fixed 12 s windows every 2 / 4 / 8 s; text confirmed after about 4 / 7 / 13 s (Normal: practically the same text as Precise)">Stream
+              <select class="cw-select" id="rttyStream"><option value="fast">Rapid</option><option value="normal">Normal</option><option value="precise">Precise</option></select></label>
+            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY: the lower tone of the pair in the audio (Mark in NOR), normally the radio's MARK FREQUENCY. 45.45 baud, 170 Hz shift">Mark
+              <input type="number" class="ft8-dtcorr rtty-mark" id="rttyMark" min="300" max="2800" step="5" value="2125"></label>
+            <button type="button" class="ft8-btn dec-any-rtty" id="rttyRevBtn" title="RTTY: reverse (Mark is the higher tone). With RIG it is relative to the radio's POLARITY-RX">REV</button>
+            <button type="button" class="ft8-btn dec-any-rtty" id="rttyRigBtn" title="RTTY: use the radio's MARK FREQUENCY (and POLARITY-RX on the FTDX10), read from the radio">RIG</button>
+            <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 5.7 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnMain">CLEAR</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the strongest RTTY pair (two tones 170 Hz apart) on this receiver's audio">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnMain">CLEAR</button>
           </div>
         </div>
         <div class="ft8-ctrls" id="ft8TxControls" hidden>
@@ -1527,6 +1539,7 @@
           </table>
         </div>
         <div class="cw-text dec-cw" id="cwTextMain"><span class="cw-done"></span><span class="cw-pending"></span></div>
+        <div class="cw-text dec-rtty" id="rttyTextMain"><span class="cw-done"></span><span class="cw-pending"></span></div>
       </div>
 
       <div class="ft8-panel dec-panel dual-rx-only" id="decPanelSub" data-dec="off">
@@ -1535,14 +1548,17 @@
             <span class="ft8-icon">📻</span>
             <span>DECODER <span class="sub-tag">SUB</span></span>
             <select class="dec-select" id="decSelSub" title="Decoder for SUB. Choosing one starts it">
-              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option>
+              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option><option value="rtty">RTTY</option>
             </select>
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeSub">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneSub" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-rtty" id="rttyToneSub" title="RTTY tones being decoded (Mark / Space)">—</span>
           </div>
           <div class="ft8-ctrls">
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnSub">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnSub">CLEAR</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the strongest RTTY pair (two tones 170 Hz apart) on this receiver's audio">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnSub">CLEAR</button>
           </div>
         </div>
         <div class="ft8-progress-bar dec-ft8"><div class="ft8-progress-fill" id="ft8ProgressFillSub"></div></div>
@@ -1564,6 +1580,7 @@
           </table>
         </div>
         <div class="cw-text dec-cw" id="cwTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
+        <div class="cw-text dec-rtty" id="rttyTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
       </div>
     </div>
 
@@ -2730,6 +2747,25 @@ function makeScope(name, idx) {
       sctx.restore();
     }
 
+    // RTTY decoder: the Mark and Space tones (solid when tuned by A-TUNE or a click, dashed from RIG / Mark)
+    const rt = rttyTonesFor(idx);
+    if (rt) {
+      sctx.save();
+      sctx.lineWidth = 1;
+      sctx.setLineDash(rttyChans[idx].fixedLow ? [] : [3, 3]);
+      [[rt.mark, '#f87171', 'M'], [rt.space, '#fb923c', 'S']].forEach(([hz, color, label]) => {
+        if (hz >= sc.spanHz) return;
+        const x = (hz / sc.spanHz) * w;
+        sctx.strokeStyle = color;
+        sctx.beginPath(); sctx.moveTo(x + 0.5, 0); sctx.lineTo(x + 0.5, specH + wfH); sctx.stroke();
+        sctx.font = 'bold 9px monospace';
+        sctx.fillStyle = color;
+        sctx.textAlign = 'center';
+        sctx.fillText(label, x, specH - 4);
+      });
+      sctx.restore();
+    }
+
     // Frequency ruler: minor tick every minorHz, longer tick + label every majorHz
     const barY = specH + wfH;
     sctx.fillStyle = '#0a0f1d';
@@ -2802,11 +2838,13 @@ document.addEventListener('keydown', e => {
 // keeps its own click (tune the radio).
 ['Main', 'Sub'].forEach((name, idx) => {
   const cv = document.getElementById('scopeCanvas' + name);
-  const pickable = () => scopes[idx].source === 'audio' && cwSettings.on[idx];
+  const pickable = () => scopes[idx].source === 'audio' && (cwSettings.on[idx] || rttySettings.on[idx]);
   cv.addEventListener('click', (e) => {
     if (!pickable()) return;
     const b = cv.getBoundingClientRect();
-    cwPickTone(idx, (e.clientX - b.left) / b.width * scopes[idx].spanHz);
+    const hz = (e.clientX - b.left) / b.width * scopes[idx].spanHz;
+    if (rttySettings.on[idx]) rttyPick(idx, hz);
+    else cwPickTone(idx, hz);
   });
   cv.addEventListener('pointermove', () => { cv.style.cursor = pickable() ? 'crosshair' : ''; });
 });
@@ -3056,6 +3094,7 @@ async function start() {
         }
       });
       cwFeedAudio(d.channels, rate);
+      rttyFeedAudio(d.channels, rate);
 
       const now = ctx.currentTime;
       target = Math.min(LAT.max, Math.max(LAT.min, target));   // the LATENCY selector may have changed
@@ -5243,6 +5282,7 @@ async function smPoll() {
     const prevRxVfo = catRxVfo;
     catRxVfo = d.connected ? (d.rx_vfo || null) : null;
     if (cwReady) cwSetRadioPitch(d.connected ? d.key_pitch_hz : null);
+    if (rttyReady) rttySetRadio(d);
     updateSplitButtons();
     if (prevRxVfo !== catRxVfo && singleRx() && prevRxVfo && catRxVfo) panelVfoChanged();
     const recovery = document.getElementById('catRecoveryStatus');
@@ -5328,6 +5368,7 @@ async function smPoll() {
       nrApply(d);
       renderPanel();
       cwTrackRx();
+      rttyTrackRx();
     } else {
       radioBusy = false;
       ledCat.classList.remove('on-green');
@@ -6151,7 +6192,323 @@ if (document.readyState === 'loading') document.addEventListener('DOMContentLoad
 else cwApply();
 
 // ============================================================================
-// Decoder selector: one decoder per receiver (OFF, FT8, CW). Choosing one starts it.
+// RTTY decoder: DeepRTTY (e04, MIT) in a Web Worker built from the CW worker's runtime plus
+// <script id="rtty-worker-src">. 45.45 baud, 170 Hz shift. The worker moves the pair to where the model
+// listens (800 Hz at 3200 Hz); the page tells it where the pair is: the lower tone ("Mark" in NOR) from a
+// click / A-TUNE on this receiver, else the radio's MARK FREQUENCY (RIG), else the Mark field. Receive only.
+// ============================================================================
+var rttyReady = false;   // var: smPoll may run before this part of the script
+const RTTY_PREFS_KEY = 'ftx1.rtty';
+const RTTY_SHIFT = 170;
+const rttySettings = { on: [false, false], stream: 'normal', mark: 2125, rev: false, rig: true };
+try {
+  const saved = JSON.parse(localStorage.getItem(RTTY_PREFS_KEY) || '{}');
+  if (Array.isArray(saved.on)) rttySettings.on = [saved.on[0] === true, saved.on[1] === true];
+  if (['fast', 'normal', 'precise'].includes(saved.stream)) rttySettings.stream = saved.stream;
+  if (saved.mark >= 300 && saved.mark <= 2800) rttySettings.mark = Math.round(saved.mark);
+  if (typeof saved.rev === 'boolean') rttySettings.rev = saved.rev;
+  if (typeof saved.rig === 'boolean') rttySettings.rig = saved.rig;
+} catch (e) {}
+const rttyRadio = { mark: null, rev: null, code: -1 };   // from GET /cat (rtty_mark_hz, rtty_rev)
+
+const rttyStreamSel = document.getElementById('rttyStream');
+const rttyMarkInput = document.getElementById('rttyMark');
+const rttyRevBtn = document.getElementById('rttyRevBtn');
+const rttyRigBtn = document.getElementById('rttyRigBtn');
+const rttyStatusEl = document.getElementById('rttyStatus');
+const rttyChans = ['Main', 'Sub'].map((name, idx) => {
+  const box = document.getElementById('rttyText' + name);
+  return {
+    name, idx, box,
+    doneEl: box.querySelector('.cw-done'),
+    pendingEl: box.querySelector('.cw-pending'),
+    toneEl: document.getElementById('rttyTone' + name),
+    clearBtn: document.getElementById('rttyClearBtn' + name),
+    atuneBtn: document.getElementById('rttyAtune' + name),
+    infoEl: box.insertBefore(Object.assign(document.createElement('div'), { className: 'cw-info', hidden: true }), box.firstChild),
+    rate: 0, lp: null, t: 0, prev: 0, lastAudio: 0,
+    fixedLow: null,   // lower tone chosen by A-TUNE or a click on this receiver's scope
+    rxFreq: 0, rxMode: ''
+  };
+});
+const rttyState = { kind: 'off', progress: 0, error: '' };
+let rttyWorker = null;
+
+function rttySave() {
+  try { localStorage.setItem(RTTY_PREFS_KEY, JSON.stringify(rttySettings)); } catch (e) {}
+}
+
+// The pair on receiver idx: the lower tone and whether Mark is the upper one
+function rttyLowFor(idx) {
+  return rttyChans[idx].fixedLow || (rttySettings.rig && rttyRadio.mark) || rttySettings.mark;
+}
+function rttyRevNow() {
+  return rttySettings.rev !== (rttySettings.rig && rttyRadio.rev === true);
+}
+function rttyTonesFor(idx) {
+  if (!rttySettings.on[idx]) return null;
+  const low = rttyLowFor(idx), high = low + RTTY_SHIFT;
+  return rttyRevNow() ? { mark: high, space: low } : { mark: low, space: high };
+}
+
+function rttyWorkerSource() {
+  // The CW worker's constants (CDN, assets, cache) and its runtime section, then the RTTY part
+  const cw = document.getElementById('cw-worker-src').textContent;
+  const cut = (a, b) => {
+    const i = cw.indexOf(a), j = cw.indexOf(b, i + 1);
+    if (i < 0 || j < 0) throw new Error('RTTY: the CW worker layout changed (' + a + ')');
+    return cw.slice(i, j);
+  };
+  return cut('let CW_CDN', '// ---- FFT') +
+         cut('// ---- Runtime and models ----', '// ---- Streaming, one state per receiver ----') +
+         document.getElementById('rtty-worker-src').textContent;
+}
+
+function rttyGetWorker() {
+  if (rttyWorker) return rttyWorker;
+  rttyWorker = new Worker(URL.createObjectURL(new Blob([rttyWorkerSource()], { type: 'text/javascript' })));
+  rttyWorker.onmessage = (e) => rttyOnMessage(e.data);
+  rttyWorker.onerror = (e) => { console.error('RTTY worker error:', e.message); rttyStatusEl.textContent = 'ERROR'; };
+  return rttyWorker;
+}
+
+function rttyOnMessage(m) {
+  if (m.type === 'status') {
+    if (m.model !== 'rtty') return;
+    Object.assign(rttyState, { kind: m.state, progress: m.progress || 0, error: m.error || '' });
+    if (m.state === 'loading') rttyStatusEl.textContent = 'LOADING ' + Math.round(m.progress * 100) + '%';
+    else if (m.state === 'ready') rttyStatusEl.textContent = 'READY';
+    else { rttyStatusEl.textContent = 'ERROR'; rttyStatusEl.title = m.error; console.warn('RTTY decoder:', m.error); }
+    rttyShowInfo();
+  } else if (m.type === 'text') {
+    const c = rttyChans[m.ch];
+    if (!c || !rttySettings.on[c.idx]) return;
+    const nearBottom = c.box.scrollHeight - c.box.scrollTop - c.box.clientHeight < 24;
+    let done = c.doneEl.textContent;
+    if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
+    if (m.commit) done = (done + m.commit).replace(/\n{2,}/g, '\n');
+    if (done.length > CW_MAX_TEXT) done = done.slice(done.length - CW_MAX_TEXT);
+    if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
+    if (m.pending !== null && m.pending !== undefined) c.pendingEl.textContent = m.pending;
+    rttyShowInfo();
+    if (nearBottom) c.box.scrollTop = c.box.scrollHeight;
+  } else if (m.type === 'perf') {
+    rttyChans[m.ch].toneEl.dataset.ms = m.ms;
+    rttyShowTone(rttyChans[m.ch]);
+  }
+}
+
+function rttyShowInfo() {
+  const now = performance.now();
+  rttyChans.forEach((c) => {
+    let msg = '', err = false;
+    if (!rttySettings.on[c.idx]) msg = '';
+    else if (rttyState.kind === 'error') {
+      msg = 'RTTY decoder error: ' + rttyState.error + '. The decoder is downloaded from cdn.jsdelivr.net: check that this computer reaches it.';
+      err = true;
+    } else if (rttyState.kind !== 'ready') {
+      msg = 'Downloading the RTTY decoder (first time only, about 6 MB)… ' + Math.round(rttyState.progress * 100) + '%';
+    } else if (now - c.lastAudio > 3000) {
+      msg = 'Decoder ready. Start the audio: it decodes the audio this page plays.';
+    } else if (!c.doneEl.textContent && !c.pendingEl.textContent) {
+      msg = 'Listening… 45.45 Bd / 170 Hz. Text is confirmed after a few seconds (grey until then). A-TUNE or a click on the scope tunes it.';
+    }
+    if (c.infoEl.textContent !== msg) c.infoEl.textContent = msg;
+    c.infoEl.hidden = !msg;
+    c.infoEl.classList.toggle('err', err);
+  });
+}
+setInterval(rttyShowInfo, 1000);
+
+function rttyShowTone(c) {
+  const t = rttyTonesFor(c.idx);
+  c.toneEl.textContent = t ? 'M ' + Math.round(t.mark) + ' / S ' + Math.round(t.space) : '—';
+  c.toneEl.classList.toggle('cw-fixed', !!c.fixedLow);
+  const src = c.fixedLow ? 'Tuned by A-TUNE or a click on the scope. Click here to go back to ' + (rttySettings.rig ? 'RIG' : 'Mark')
+    : rttySettings.rig && rttyRadio.mark ? "From the radio's MARK FREQUENCY (RIG)" : 'From the Mark field';
+  c.toneEl.title = src + (c.toneEl.dataset.ms ? '. Last decode took ' + c.toneEl.dataset.ms + ' ms' : '');
+}
+
+function rttyApply() {
+  rttyStreamSel.value = rttySettings.stream;
+  const fromRig = rttySettings.rig && rttyRadio.mark;
+  rttyMarkInput.value = fromRig ? rttyRadio.mark : rttySettings.mark;
+  rttyMarkInput.disabled = !!fromRig;
+  rttyMarkInput.title = fromRig ? "From the radio's MARK FREQUENCY (menu value " + rttyRadio.code + ')'
+    : rttySettings.rig ? "Radio's MARK FREQUENCY not read yet: this manual value is used"
+    : "RTTY: the lower tone of the pair in the audio (Mark in NOR), normally the radio's MARK FREQUENCY";
+  rttyRigBtn.classList.toggle('active', rttySettings.rig);
+  rttyRevBtn.classList.toggle('active', rttyRevNow());
+  rttyChans.forEach((c) => {
+    if (!rttySettings.on[c.idx]) { c.pendingEl.textContent = ''; c.fixedLow = null; c.rxFreq = 0; c.rxMode = ''; }
+    rttyShowTone(c);
+  });
+  rttyShowInfo();
+  if (!rttySettings.on.some(Boolean) && !rttyWorker) { rttyStatusEl.textContent = 'OFF'; return; }
+  if (!rttySettings.on.some(Boolean)) rttyStatusEl.textContent = 'OFF';
+  else if (rttyStatusEl.textContent === 'OFF') { rttyStatusEl.textContent = 'LOADING'; Object.assign(rttyState, { kind: 'loading', progress: 0 }); }
+  rttyGetWorker().postMessage({ type: 'config', stream: rttySettings.stream, usos: true,
+    chans: [0, 1].map((i) => ({ enabled: rttySettings.on[i], centre: rttyLowFor(i) + RTTY_SHIFT / 2, rev: rttyRevNow() })) });
+}
+
+// The radio's MARK FREQUENCY and POLARITY-RX (FTDX10), read by the board (GET /cat)
+function rttySetRadio(d) {
+  const mark = d.connected && (d.rtty_mark_hz === 1275 || d.rtty_mark_hz === 2125) ? d.rtty_mark_hz : null;
+  const rev = d.connected && (d.rtty_rev === 0 || d.rtty_rev === 1) ? d.rtty_rev === 1 : null;
+  const code = Number.isInteger(d.rtty_mark_code) ? d.rtty_mark_code : -1;
+  if (mark === rttyRadio.mark && rev === rttyRadio.rev && code === rttyRadio.code) return;
+  Object.assign(rttyRadio, { mark, rev, code });
+  rttyApply();
+}
+
+// ---- A-TUNE (port of AutoTune.FindCandidates from the owner's RttyDecoder): local maxima above the noise,
+// paired 170 Hz apart; the lower tone of each pair, strongest first
+function rttyFindPairs(mag, binHz, minHz = 500, maxHz = 3000, shiftHz = RTTY_SHIFT, max = 8) {
+  const found = [];
+  const first = Math.max(1, Math.ceil(minHz / binHz)), last = Math.min(mag.length - 2, Math.floor((maxHz + shiftHz) / binHz));
+  if (first >= last) return found;
+  const floor = Array.from(mag.slice(first, last + 1)).filter(Number.isFinite).map((x) => Math.max(0, x)).sort((a, b) => a - b);
+  if (!floor.length) return found;
+  const noise = Math.max(1e-8, floor[floor.length >> 1]);
+  const peaks = [];
+  for (let i = first; i <= last; i++) {
+    const v = mag[i];
+    if (!Number.isFinite(v) || v < Math.max(1e-6, noise * 3.5) || v <= mag[i - 1] || v < mag[i + 1]) continue;
+    const a = Math.log(Math.max(mag[i - 1], 1e-12)), b = Math.log(Math.max(v, 1e-12)), c = Math.log(Math.max(mag[i + 1], 1e-12));
+    const den = a - 2 * b + c;
+    const delta = den < 0 ? Math.min(0.5, Math.max(-0.5, 0.5 * (a - c) / den)) : 0;
+    peaks.push({ hz: (i + delta) * binHz, amp: v });
+  }
+  const tol = Math.max(8, binHz * 1.1), pairs = [];
+  peaks.forEach((lo, l) => {
+    if (lo.hz < minHz || lo.hz > maxHz) return;
+    peaks.forEach((hi, h) => {
+      const error = Math.abs(hi.hz - lo.hz - shiftHz);
+      if (error > tol || Math.min(lo.amp, hi.amp) < 0.02 * Math.max(lo.amp, hi.amp)) return;
+      const score = Math.sqrt(lo.amp * hi.amp) * (1 - 0.5 * error / tol);
+      const snr = 20 * Math.log10(Math.min(lo.amp, hi.amp) / noise);
+      pairs.push({ l, h, score, low: (lo.hz + hi.hz - shiftHz) / 2, snr });
+    });
+  });
+  const used = new Set();
+  pairs.sort((x, y) => y.score - x.score).forEach((p) => {
+    if (found.length >= max || used.has(p.l) || used.has(p.h)) return;
+    used.add(p.l); used.add(p.h);
+    found.push({ low: p.low, snr: p.snr });
+  });
+  return found;
+}
+
+// This receiver's current spectrum, from the scope's analyser (magnitudes)
+function rttySpectrum(idx) {
+  const an = scopeAnalysers[idx];
+  if (!an || !ctx) return null;
+  const db = new Float32Array(an.frequencyBinCount);
+  an.getFloatFrequencyData(db);
+  return { mag: Array.from(db, (v) => Number.isFinite(v) ? Math.pow(10, v / 20) : 0), binHz: ctx.sampleRate / an.fftSize };
+}
+
+function rttySetLow(idx, low) {
+  const c = rttyChans[idx];
+  c.fixedLow = low ? Math.round(low) : null;
+  rttyApply();
+}
+
+function rttyAtune(idx) {
+  const s = rttySpectrum(idx), c = rttyChans[idx];
+  const pairs = s ? rttyFindPairs(s.mag, s.binHz) : [];
+  if (!pairs.length) {
+    c.atuneBtn.textContent = 'NO PAIR';
+    setTimeout(() => { c.atuneBtn.textContent = 'A-TUNE'; }, 1500);
+    return;
+  }
+  rttySetLow(idx, pairs[0].low);
+}
+
+// Click on the scope: the RTTY pair nearest to the click (within 150 Hz of either tone), else the click is the Mark
+function rttyPick(idx, hz) {
+  if (!rttySettings.on[idx] || hz < 200 || hz > 3200) return;
+  const s = rttySpectrum(idx);
+  const pairs = s ? rttyFindPairs(s.mag, s.binHz, 200, 3200) : [];
+  let best = null, bestD = 150;
+  pairs.forEach((p) => {
+    const d = Math.min(Math.abs(hz - p.low), Math.abs(hz - p.low - RTTY_SHIFT), hz > p.low && hz < p.low + RTTY_SHIFT ? 0 : Infinity);
+    if (d <= bestD) { bestD = d; best = p; }
+  });
+  rttySetLow(idx, best ? best.low : (rttyRevNow() ? hz - RTTY_SHIFT : hz));
+}
+
+// ---- QSY: a change of frequency (150 Hz or more), mode or VFO starts a new line and forgets a tuned pair
+function rttyTrackRx() {
+  if (!rttyReady) return;
+  [0, 1].forEach((idx) => {
+    const f = rxFreq(idx), m = rxMode(idx);
+    if (!rttySettings.on[idx] || !(f > 0) || !m) return;
+    const c = rttyChans[idx];
+    const changed = c.rxFreq > 0 && (Math.abs(f - c.rxFreq) >= CW_QSY_BREAK_HZ || m !== c.rxMode);
+    if (changed) {
+      c.pendingEl.textContent = '';
+      if (c.fixedLow) { c.fixedLow = null; rttyApply(); }   // a new centre restarts the worker's stream
+      else rttyWorker?.postMessage({ type: 'qsy', ch: idx });
+    }
+    if (changed || !c.rxFreq) { c.rxFreq = f; c.rxMode = m; }
+  });
+}
+
+// The receiver audio, low-passed and resampled to 9600 Hz like the CW decoder's
+function rttyFeedAudio(channels, rate) {
+  if (!rttyWorker || channels.length === 0) return;
+  rttyChans.forEach((c) => {
+    if (!rttySettings.on[c.idx]) return;
+    const samples = channels[Math.min(c.idx, channels.length - 1)];
+    c.lastAudio = performance.now();
+    if (c.rate !== rate) { c.rate = rate; c.lp = cwMakeLowpass(rate); c.t = 0; c.prev = 0; }
+    const step = rate / CW_SAMPLE_RATE;
+    const out = new Float32Array(Math.ceil(samples.length / step) + 2);
+    let n = 0;
+    for (let i = 0; i < samples.length; i++) {
+      let x = samples[i];
+      for (const f of c.lp) {
+        const y = f.b0 * x + f.b1 * f.x1 + f.b2 * f.x2 - f.a1 * f.y1 - f.a2 * f.y2;
+        f.x2 = f.x1; f.x1 = x; f.y2 = f.y1; f.y1 = y; x = y;
+      }
+      while (c.t <= 1 && n < out.length) { out[n++] = c.prev + (x - c.prev) * c.t; c.t += step; }
+      c.t -= 1;
+      c.prev = x;
+    }
+    const chunk = out.slice(0, n);
+    rttyWorker.postMessage({ type: 'audio', ch: c.idx, samples: chunk }, [chunk.buffer]);
+  });
+}
+
+rttyStreamSel.addEventListener('change', () => {
+  rttySettings.stream = ['fast', 'normal', 'precise'].includes(rttyStreamSel.value) ? rttyStreamSel.value : 'normal';
+  rttySave(); rttyApply();
+});
+rttyMarkInput.addEventListener('change', () => {
+  const v = Math.round(Number(rttyMarkInput.value) / 5) * 5;
+  if (v >= 300 && v <= 2800) rttySettings.mark = v;
+  rttyChans.forEach((c) => { c.fixedLow = null; });
+  rttySave(); rttyApply();
+});
+rttyRevBtn.addEventListener('click', () => { rttySettings.rev = !rttySettings.rev; rttySave(); rttyApply(); });
+rttyRigBtn.addEventListener('click', () => {
+  rttySettings.rig = !rttySettings.rig;
+  rttyChans.forEach((c) => { c.fixedLow = null; });
+  rttySave(); rttyApply();
+});
+rttyChans.forEach((c) => {
+  c.toneEl.addEventListener('click', () => { if (c.fixedLow) rttySetLow(c.idx, null); });
+  c.atuneBtn.addEventListener('click', () => rttyAtune(c.idx));
+  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; rttyShowInfo(); });
+});
+
+rttyReady = true;
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rttyApply);
+else rttyApply();
+
+// ============================================================================
+// Decoder selector: one decoder per receiver (OFF, FT8, CW, RTTY). Choosing one starts it.
 // FT8 keeps its ON/OFF in the board's UI prefs (decoderMain / decoderSub), CW in this browser; the
 // selector keeps them exclusive. The FT8 TX controls are not part of this and always stay visible.
 // ============================================================================
@@ -6159,7 +6516,7 @@ const decSels = ['Main', 'Sub'].map((name) => document.getElementById('decSel' +
 const decPanels = ['Main', 'Sub'].map((name) => document.getElementById('decPanel' + name));
 
 function decCurrent(idx) {
-  return ft8Chans[idx].enabled ? 'ft8' : cwSettings.on[idx] ? 'cw' : 'off';
+  return ft8Chans[idx].enabled ? 'ft8' : cwSettings.on[idx] ? 'cw' : rttySettings.on[idx] ? 'rtty' : 'off';
 }
 
 function decRefresh() {
@@ -6172,6 +6529,7 @@ function decRefresh() {
     (idx === 0 || !document.body.classList.contains('single-rx')));
   document.body.classList.toggle('uses-ft8', used('ft8'));
   document.body.classList.toggle('uses-cw', used('cw'));
+  document.body.classList.toggle('uses-rtty', used('rtty'));
 }
 
 // FT8 was turned on or off from the board's prefs or the radio profile: CW on the same receiver stops
@@ -6180,6 +6538,11 @@ function decFt8Changed(idx) {
     cwSettings.on[idx] = false;
     cwSave();
     cwApply();
+  }
+  if (ft8Chans[idx].enabled && rttySettings.on[idx]) {
+    rttySettings.on[idx] = false;
+    rttySave();
+    rttyApply();
   }
   decRefresh();
 }
@@ -6195,11 +6558,16 @@ function decChoose(idx, kind) {
     cwSave();
     cwApply();
   }
+  if (rttySettings.on[idx] !== (kind === 'rtty')) {
+    rttySettings.on[idx] = kind === 'rtty';
+    rttySave();
+    rttyApply();
+  }
   decRefresh();
 }
 
 decSels.forEach((sel, idx) => sel.addEventListener('change', () => {
-  const kind = ['off', 'ft8', 'cw'].includes(sel.value) ? sel.value : 'off';
+  const kind = ['off', 'ft8', 'cw', 'rtty'].includes(sel.value) ? sel.value : 'off';
   decChoose(idx, kind);
   if (kind === 'ft8') openFt8Map();   // must run inside the user's event or popup blockers reject it
 }));
@@ -7682,6 +8050,361 @@ class DenoiseWorklet extends AudioWorkletProcessor {
 }
 
 registerProcessor("hamnoise-denoise", DenoiseWorklet);
+</script>
+<script type="text/plain" id="rtty-worker-src">
+// ---- RTTY decoder: the DeepRTTY neural decoder (e04/DeepRTTY, https://github.com/e04/DeepRTTY, MIT License,
+// Copyright (c) 2026 e04; see NOTICE), run in a Web Worker on the receiver audio. The page builds this
+// worker from the CW decoder's constants and runtime section (onnxruntime-web, checked downloads, Cache
+// Storage) plus this script. The front end, the stream with its preview and the 4 s step are a port of
+// the owner's RttyDecoder (C#, MIT, github.com/Eugen68/RttyDecoder: RttyFrontEnd, DeepRttyStream); the
+// spectrogram, CTC tokens, OverlapMerger and ITA2 come from DeepRTTY's examples/nodejs/rtty_stream.mjs.
+// The model is trained for 45.45 baud, 170 Hz shift, centred on 800 Hz at 3200 samples/s, mark low.
+
+CW_ASSETS.rtty = { path: '/gh/e04/DeepRTTY@8374bf8c41babdbbcedcc92196036fc2f51f3317/model.onnx',
+                   sha: '0a77a50dbb08f17ff62643e6c91312e153e4d2b086c79303ef79ae1581b6c8e6' };
+
+const RT_IN_RATE = 9600;          // what the page sends
+const RT_RATE = 3200, RT_DECIM = RT_IN_RATE / RT_RATE, RT_CENTER = 800;
+const RT_FFT = 128, RT_WIN = 96, RT_HOP = 24, RT_OUT_HOP = 48;
+const RT_START_BIN = 26, RT_BINS = 13;   // 650 - 950 Hz
+const RT_BLANK = 32;
+const RT_NOISE_Q = 0.25, RT_SILENT_REF_Q = 0.9, RT_SILENT_REL = 0.01, RT_RAYLEIGH = 0.7585276164409321;
+const RT_NOISE_MIN_REL_PEAK = 0.001, RT_NOISE_MIN = 0.00001;
+const RT_WINDOW = 12 * RT_RATE;                     // 12 s windows
+const RT_EDGE = RT_RATE / 2;                        // 0.5 s unreliable edge
+const RT_TOL = 0.45 * 7.5 / 45.45 * RT_RATE;        // 0.45 of a character
+const RT_STEP_S = { fast: 2, normal: 4, precise: 8 };
+const RT_PREVIEW_MS = 2000;
+const RT_BUF = RT_WINDOW + 20 * RT_RATE;            // kept audio: a window and the steps behind it
+const RT_RETUNE_HZ = 20;                            // a larger move of the tones restarts the stream
+const rtHop = (s) => Math.min(Math.max(Math.round(s * RT_RATE / RT_OUT_HOP), 1), RT_WINDOW / RT_OUT_HOP) * RT_OUT_HOP;
+
+// ---- Front end (port of RttyFrontEnd.cs): the pair centred on `centre` Hz -> complex baseband, low-pass
+// ~1000 Hz and decimate 9600 -> 3200 in one FIR, then up to 800 Hz. REV (mark high) conjugates the baseband.
+class RtFrontEnd {
+  constructor() {
+    const fc = 1000 / RT_IN_RATE;
+    this.n = Math.floor(3.3 * RT_IN_RATE / 600) | 1;
+    this.h = new Float64Array(this.n);
+    for (let i = 0; i < this.n; i++) {
+      const m = i - (this.n >> 1);
+      const sinc = m === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * m) / (Math.PI * m);
+      this.h[i] = sinc * (0.54 - 0.46 * Math.cos(2 * Math.PI * i / (this.n - 1)));
+    }
+    this.re = new Float64Array(this.n); this.im = new Float64Array(this.n);
+    this.pos = 0; this.count = 0;
+    this.oRe = 1; this.oIm = 0; this.uRe = 1; this.uIm = 0;
+    this.upRe = Math.cos(2 * Math.PI * RT_CENTER / RT_RATE); this.upIm = Math.sin(2 * Math.PI * RT_CENTER / RT_RATE);
+  }
+
+  process(x, centre, reverse) {
+    const w = 2 * Math.PI * centre / RT_IN_RATE, pRe = Math.cos(w), pIm = -Math.sin(w);
+    const out = new Float32Array(Math.ceil(x.length / RT_DECIM) + 1);
+    let k = 0;
+    for (let i = 0; i < x.length; i++) {
+      this.re[this.pos] = x[i] * this.oRe;
+      this.im[this.pos] = x[i] * this.oIm;
+      this.pos = (this.pos + 1) % this.n;
+      const nr = this.oRe * pRe - this.oIm * pIm;
+      this.oIm = this.oRe * pIm + this.oIm * pRe;
+      this.oRe = nr;
+      if (++this.count < RT_DECIM) continue;
+      this.count = 0;
+      let yr = 0, yi = 0;
+      for (let j = 0, idx = this.pos; j < this.n; j++) {
+        yr += this.h[j] * this.re[idx];
+        yi += this.h[j] * this.im[idx];
+        if (++idx === this.n) idx = 0;
+      }
+      if (reverse) yi = -yi;
+      out[k++] = yr * this.uRe - yi * this.uIm;
+      const ur = this.uRe * this.upRe - this.uIm * this.upIm;
+      this.uIm = this.uRe * this.upIm + this.uIm * this.upRe;
+      this.uRe = ur;
+    }
+    const n1 = Math.hypot(this.oRe, this.oIm), n2 = Math.hypot(this.uRe, this.uIm);
+    this.oRe /= n1; this.oIm /= n1; this.uRe /= n2; this.uIm /= n2;
+    return out.subarray(0, k);
+  }
+}
+
+// ---- Spectrogram (DeepRTTY's spectrogramData: centred STFT, periodic Hann 96 in 128, hop 24, bins 26..38,
+// "noise_q25_active_log1p" normalization)
+const rtWindowTab = (() => {
+  const w = new Float64Array(RT_FFT), off = (RT_FFT - RT_WIN) >> 1;
+  for (let i = 0; i < RT_WIN; i++) w[off + i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / RT_WIN);
+  const cos = new Float64Array(RT_BINS * RT_FFT), sin = new Float64Array(RT_BINS * RT_FFT);
+  for (let b = 0; b < RT_BINS; b++) for (let n = 0; n < RT_FFT; n++) {
+    const a = -2 * Math.PI * (RT_START_BIN + b) * n / RT_FFT;
+    cos[b * RT_FFT + n] = Math.cos(a); sin[b * RT_FFT + n] = Math.sin(a);
+  }
+  return { w, cos, sin };
+})();
+
+function rtSpectrogram(audio) {
+  const pad = RT_FFT >> 1;
+  if (audio.length <= pad + 1) return null;
+  const p = new Float32Array(audio.length + 2 * pad);
+  p.set(audio, pad);
+  for (let i = 0; i < pad; i++) { p[i] = audio[pad - i]; p[pad + audio.length + i] = audio[audio.length - 2 - i]; }
+  const frames = 1 + Math.floor((p.length - RT_FFT) / RT_HOP), mag = new Float32Array(frames * RT_BINS);
+  const v = new Float64Array(RT_FFT), { w, cos, sin } = rtWindowTab;
+  for (let t = 0; t < frames; t++) {
+    for (let n = 0; n < RT_FFT; n++) v[n] = p[t * RT_HOP + n] * w[n];
+    for (let b = 0; b < RT_BINS; b++) {
+      let re = 0, im = 0;
+      for (let n = 0, k = b * RT_FFT; n < RT_FFT; n++, k++) { re += v[n] * cos[k]; im += v[n] * sin[k]; }
+      mag[t * RT_BINS + b] = Math.hypot(re, im);
+    }
+  }
+  const frameRank = Math.floor(RT_NOISE_Q * (RT_BINS - 1)), levels = new Float32Array(frames);
+  for (let t = 0; t < frames; t++) levels[t] = mag.slice(t * RT_BINS, (t + 1) * RT_BINS).sort()[frameRank];
+  const sortedLevels = levels.slice().sort();
+  const threshold = sortedLevels[Math.floor(RT_SILENT_REF_Q * (frames - 1))] * RT_SILENT_REL;
+  let active = 0;
+  for (const x of levels) if (x >= threshold) active++;
+  const noiseValues = new Float32Array(active * RT_BINS);
+  for (let t = 0, o = 0; t < frames; t++) if (levels[t] >= threshold) { noiseValues.set(mag.subarray(t * RT_BINS, (t + 1) * RT_BINS), o); o += RT_BINS; }
+  const sorted = noiseValues.sort();
+  let peak = 0;
+  for (const x of mag) if (x > peak) peak = x;
+  const q = sorted.length ? sorted[Math.floor(RT_NOISE_Q * (sorted.length - 1))] : 0;
+  const noise = Math.max(q / RT_RAYLEIGH, peak * RT_NOISE_MIN_REL_PEAK, RT_NOISE_MIN);
+  for (let i = 0; i < mag.length; i++) mag[i] = Math.log1p(mag[i] / noise);
+  return { data: mag, dims: [1, 1, frames, RT_BINS] };
+}
+
+// Greedy CTC with positions (DeepRTTY's ctcGreedyTokens): one token per run, at the run's middle frame,
+// with the run's peak posterior
+function rtTokens(data, dims, start) {
+  const frames = dims[1], classes = dims[2], tokens = [];
+  let runCode = -1, runStart = 0, runPeak = -Infinity;
+  const close = (stop) => {
+    if (runCode >= 0 && runCode !== RT_BLANK) {
+      tokens.push({ sample: start + Math.round((runStart + stop - 1) / 2 * RT_OUT_HOP), code: runCode, score: Math.exp(runPeak) });
+    }
+  };
+  for (let f = 0; f < frames; f++) {
+    let best = 0, value = -Infinity;
+    for (let c = 0; c < classes; c++) if (data[f * classes + c] > value) { value = data[f * classes + c]; best = c; }
+    if (best !== runCode) { close(f); runCode = best; runStart = f; runPeak = value; }
+    else if (value > runPeak) runPeak = value;
+  }
+  close(frames);
+  return tokens;
+}
+
+// Time-constrained alignment and OverlapMerger (DeepRTTY's, the same algorithm as the CW decoder's windows)
+function rtAlign(a, b, tolerance) {
+  const n = a.length, m = b.length, width = m + 1, gap = 1;
+  const cost = new Float64Array((n + 1) * width), move = new Uint8Array((n + 1) * width);
+  for (let i = 1; i <= n; i++) { cost[i * width] = i * gap; move[i * width] = 1; }
+  for (let j = 1; j <= m; j++) { cost[j] = j * gap; move[j] = 2; }
+  for (let i = 1; i <= n; i++) for (let j = 1; j <= m; j++) {
+    let best = cost[(i - 1) * width + j] + gap, step = 1;
+    if (cost[i * width + j - 1] + gap < best) { best = cost[i * width + j - 1] + gap; step = 2; }
+    const dt = Math.abs(a[i - 1].sample - b[j - 1].sample);
+    if (dt <= tolerance) {
+      const pair = cost[(i - 1) * width + j - 1] + 0.5 * dt / tolerance + (a[i - 1].code === b[j - 1].code ? 0 : 0.9);
+      if (pair <= best) { best = pair; step = 0; }
+    }
+    cost[i * width + j] = best; move[i * width + j] = step;
+  }
+  const pairs = [];
+  for (let i = n, j = m; i || j;) {
+    const step = move[i * width + j];
+    if (step === 0) { pairs.push([a[i - 1], b[j - 1]]); i--; j--; }
+    else if (step === 1) { pairs.push([a[i - 1], null]); i--; }
+    else { pairs.push([null, b[j - 1]]); j--; }
+  }
+  return pairs.reverse();
+}
+
+class RtMerger {
+  constructor(edgeGuard, tolerance) {
+    this.edgeGuard = Math.round(edgeGuard); this.tolerance = tolerance;
+    this.pending = []; this.pendingReliableEnd = -Infinity; this.cutoff = -Infinity; this.windows = 0;
+  }
+
+  push(windowStart, windowLength, tokens) {
+    const reliableStart = windowStart + (this.windows ? this.edgeGuard : 0);
+    tokens = tokens.filter((t) => t.sample >= reliableStart);
+    this.windows++;
+    if (this.windows === 1) {
+      this.pending = tokens; this.pendingReliableEnd = windowStart + windowLength - this.edgeGuard;
+      return [];
+    }
+    let zoneStart = Math.max(reliableStart, this.cutoff), zoneEnd = this.pendingReliableEnd;
+    if (zoneEnd < zoneStart) zoneStart = zoneEnd = (zoneStart + zoneEnd) / 2;   // no reliable overlap
+    const middle = (zoneStart + zoneEnd) / 2, inZone = (t) => t.sample >= zoneStart && t.sample <= zoneEnd;
+    const committed = this.pending.filter((t) => t.sample < zoneStart), merged = [];
+    for (const [previous, current] of rtAlign(this.pending.filter(inZone), tokens.filter(inZone), this.tolerance)) {
+      if (previous && current) merged.push(previous.score >= current.score ? previous : current);
+      else if (previous && previous.sample < middle) merged.push(previous);
+      else if (current && current.sample >= middle) merged.push(current);
+    }
+    merged.sort((x, y) => x.sample - y.sample);
+    this.cutoff = zoneEnd;
+    this.pending = tokens.filter((t) => t.sample > zoneEnd);
+    this.pendingReliableEnd = windowStart + windowLength - this.edgeGuard;
+    return committed.concat(merged);
+  }
+}
+
+// ITA2 (DeepRTTY's tables); the LTRS / FIGS shift persists across calls
+const RT_LETTERS = {1:'E',3:'A',5:'S',6:'I',7:'U',9:'D',10:'R',11:'J',12:'N',13:'F',14:'C',15:'K',16:'T',17:'Z',18:'L',19:'W',20:'H',21:'Y',22:'P',23:'Q',24:'O',25:'B',26:'G',28:'M',29:'X',30:'V'};
+const RT_FIGURES = {1:'3',3:'-',5:'\x07',6:'8',7:'7',9:'$',10:'4',11:"'",12:',',13:'!',14:':',15:'(',16:'5',17:'"',18:')',19:'2',20:'#',21:'6',22:'0',23:'1',24:'9',25:'?',26:'&',28:'.',29:'/',30:';'};
+const RT_BOTH = {2:'\n',4:' ',8:'\r'};
+function rtIta2(state, codes) {
+  let figures = state.figures, text = '';
+  for (const code of codes) {
+    if (code === 31) figures = false;
+    else if (code === 27) figures = true;
+    else if (code === 0) continue;
+    else if (RT_BOTH[code] !== undefined) { text += RT_BOTH[code]; if (code === 4 && state.usos) figures = false; }
+    else text += (figures ? RT_FIGURES : RT_LETTERS)[code] || '';
+  }
+  state.figures = figures;
+  return text.replace(/\x07/g, '').replace(/\r/g, '');
+}
+
+// Mirror-pad to `length` (numpy "symmetric"), for the preview of a tail shorter than a window
+function rtMirror(x, length) {
+  if (x.length >= length) return x.subarray(x.length - length);
+  const out = new Float32Array(length);
+  out.set(x);
+  for (let i = x.length, period = 2 * x.length; i < length; i++) {
+    const k = i % period;
+    out[i] = x[k < x.length ? k : period - 1 - k];
+  }
+  return out;
+}
+
+// ---- One stream per receiver
+const rtCfg = { stream: 'normal', usos: true };
+const rtChans = [0, 1].map((idx) => ({ idx, enabled: false, centre: 2210, rev: false, gen: 0,
+  buf: new Float32Array(RT_BUF), len: 0, lastRun: 0, lastPreview: 0 }));
+let rtBusy = false;
+
+function rtClear(c) {
+  c.fe = new RtFrontEnd();
+  c.base = (c.base || 0) + c.len; c.len = 0;
+  c.nextWin = c.base; c.lastWin = -1;
+  c.merger = new RtMerger(RT_EDGE, RT_TOL);
+  c.lastCommitted = -Infinity;
+  c.ita2 = { figures: false, usos: rtCfg.usos };
+  c.pending = ''; c.gen++;
+}
+rtChans.forEach(rtClear);
+
+// Start over (new tuning, QSY, settings): what was pending ends its line
+function rtRestart(c) {
+  if (c.pending) self.postMessage({ type: 'text', ch: c.idx, commit: c.pending, pending: '' });
+  self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: '', brk: true });
+  rtClear(c);
+}
+
+function rtAppend(c, x) {
+  if (c.len + x.length > c.buf.length) {
+    // Decoding fell behind: keep the newest audio; the windows restart from there (on a new line)
+    const drop = c.len + x.length - c.buf.length;
+    c.buf.copyWithin(0, drop, c.len); c.len -= drop; c.base += drop;
+  }
+  c.buf.set(x, c.len); c.len += x.length;
+}
+
+function rtDrop(c, until) {   // drop the audio before absolute sample `until`
+  const n = Math.min(c.len, Math.max(0, until - c.base));
+  if (!n) return;
+  c.buf.copyWithin(0, n, c.len); c.len -= n; c.base += n;
+}
+
+async function rtDecode(audio, start) {
+  const spec = rtSpectrogram(audio);
+  if (!spec) return [];
+  const t = await cwRun('rtty', spec);
+  return rtTokens(t.data, t.dims, start);
+}
+
+async function rtProcess(c) {
+  const gen = c.gen, total = c.base + c.len;
+  if (c.nextWin < c.base) { rtRestart(c); return; }   // audio was dropped under the next window
+  if (c.nextWin + RT_WINDOW <= total) {
+    const start = c.nextWin, off = start - c.base;
+    const tokens = await rtDecode(c.buf.slice(off, off + RT_WINDOW), start);
+    if (gen !== c.gen) return;
+    const committed = c.merger.push(start, RT_WINDOW, tokens);
+    c.lastWin = start;
+    c.nextWin = start + rtHop(RT_STEP_S[rtCfg.stream] || RT_STEP_S.normal);
+    if (committed.length) c.lastCommitted = committed[committed.length - 1].sample;
+    rtDrop(c, c.lastWin);
+    const commit = rtIta2(c.ita2, committed.map((t) => t.code));
+    // The grey text shown so far may hold what was just confirmed: until the next preview, show only the
+    // merger's tokens still waiting
+    const after = Math.max(c.merger.cutoff, c.lastCommitted + RT_TOL);
+    c.pending = rtIta2({ figures: c.ita2.figures, usos: c.ita2.usos },
+                       c.merger.pending.filter((t) => t.sample > after).map((t) => t.code)).trimStart();
+    self.postMessage({ type: 'text', ch: c.idx, commit: commit || null, pending: c.pending });
+    return;
+  }
+  // Preview (port of DeepRttyStream.Preview): the merger's tokens not confirmed yet, then a window
+  // mirror-padded to 12 s over the tail
+  c.lastPreview = Date.now();
+  const start = Math.max(c.lastWin >= 0 ? c.lastWin : c.base, total - RT_WINDOW, c.base);
+  const after = Math.max(c.merger.cutoff, c.lastCommitted + RT_TOL);
+  const border = Math.max(c.lastWin >= 0 ? start + RT_EDGE : start, after);
+  let tokens = c.merger.pending.filter((t) => t.sample > after && t.sample < border);
+  if (total - start >= RT_RATE) {
+    const tail = await rtDecode(rtMirror(c.buf.subarray(start - c.base, c.len), RT_WINDOW), start);
+    if (gen !== c.gen) return;
+    tokens = tokens.concat(tail.filter((t) => t.sample >= border && t.sample > after && t.sample < total));
+  }
+  c.pending = rtIta2({ figures: c.ita2.figures, usos: c.ita2.usos }, tokens.map((t) => t.code)).trimStart();
+  self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: c.pending });
+}
+
+async function rtPump() {
+  if (rtBusy || !cwSessions.rtty) return;
+  const now = Date.now();
+  const due = rtChans.filter((c) => c.enabled && (c.nextWin + RT_WINDOW <= c.base + c.len || c.nextWin < c.base ||
+                                   (c.len >= RT_RATE && now - c.lastPreview >= RT_PREVIEW_MS)))
+                    .sort((a, b) => a.lastRun - b.lastRun)[0];
+  if (!due) return;
+  rtBusy = true;
+  due.lastRun = now;
+  const t0 = Date.now();
+  try { await rtProcess(due); }
+  catch (e) { self.postMessage({ type: 'status', model: 'rtty', state: 'error', progress: 0, error: String(e && e.message || e) }); }
+  rtBusy = false;
+  self.postMessage({ type: 'perf', ch: due.idx, ms: Date.now() - t0 });
+  setTimeout(rtPump, 0);
+}
+function cwPump() { rtPump(); }   // the shared runtime calls cwPump() once a model has loaded
+setInterval(rtPump, 250);
+
+self.onmessage = (e) => {
+  const m = e.data;
+  if (m.type === 'audio') {
+    const c = rtChans[m.ch];
+    if (c && c.enabled) rtAppend(c, c.fe.process(m.samples, c.centre, c.rev));
+  } else if (m.type === 'config') {
+    if (m.cdn) CW_CDN = m.cdn;
+    if (RT_STEP_S[m.stream]) rtCfg.stream = m.stream;   // a new step applies from the next window
+    rtCfg.usos = m.usos !== false;
+    m.chans.forEach((s, i) => {
+      const c = rtChans[i];
+      if (c.enabled !== !!s.enabled) { c.enabled = !!s.enabled; rtClear(c); }
+      const moved = Math.abs(s.centre - c.centre) > RT_RETUNE_HZ || !!s.rev !== c.rev;
+      c.centre = s.centre; c.rev = !!s.rev;
+      c.ita2.usos = rtCfg.usos;
+      if (moved && c.enabled) rtRestart(c);
+    });
+    if (m.chans.some((s) => s.enabled)) cwLoadModel('rtty');
+  } else if (m.type === 'qsy') {
+    const c = rtChans[m.ch];
+    if (c && c.enabled) rtRestart(c);
+  }
+};
 </script>
 <script type="text/plain" id="cw-worker-src">
 // ---- CW decoder: the DeepCW neural Morse decoder, run in a Web Worker on the receiver audio.

@@ -29,6 +29,7 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 - **Control and status**: through the FTX-1's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
 - **FT8**: the received audio is decoded inside the browser.
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
+- **RTTY**: 45.45 baud / 170 Hz RTTY is decoded inside the browser by the DeepRTTY neural decoder (see "RTTY decoder").
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
 
 All the PC / Mac needs is a browser on the same LAN. No dedicated software is required.
@@ -777,6 +778,27 @@ connections to `https://cdn.jsdelivr.net`, `blob:` scripts (the checked runtime 
 
 For technical evaluations, memory estimations on on-device FT8 decoding on the ESP32-S3, two-pass decoding, and other ideas, see [`docs/future_ideas.md`](docs/future_ideas.md).
 
+## RTTY decoder
+
+Choose `RTTY` in the DECODER list of a receiver. It uses [DeepRTTY](https://github.com/e04/DeepRTTY) by e04
+(MIT License), a neural decoder that copies about 4 dB below where fldigi or MMTTY start to fail, with the
+front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68/RttyDecoder). It only listens.
+
+- **45.45 baud, 170 Hz shift** only (what the model was trained on), ITA2 with LTRS / FIGS and USOS.
+- Text is confirmed in fixed 12 s windows: grey until then. **Stream** `Rapid` / `Normal` / `Precise`: a window
+  every 2 / 4 / 8 s, text confirmed after about 4 / 7 / 13 s (`Normal` gives practically the same text as `Precise`).
+- **Mark**: the lower tone of the pair in the audio (Mark in NOR), 2125 Hz by default; the decoder listens at Mark and
+  Mark + 170 Hz, shown as **M** (red) and **S** (orange) lines on the receiver's audio scope.
+- **RIG** (on by default): the board reads the radio's **MARK FREQUENCY** menu (both radios) and **POLARITY-RX**
+  (FTDX10) every 5 s, read only, and the decoder follows them. **REV** reverses the polarity (relative to the
+  radio's POLARITY-RX with RIG on). The FTX-1 has no POLARITY-RX menu: use REV if the text makes no sense.
+- **A-TUNE** tunes the decoder on the strongest RTTY pair (two tones 170 Hz apart above the noise) in the receiver's
+  audio; a **click on the audio scope** tunes it on the pair nearest to the click (or takes the click as the Mark).
+  The tone badge next to the title is then outlined; click it to go back to RIG / Mark.
+- Changing frequency (150 Hz or more), mode or VFO starts a new line and forgets a tuned pair.
+- Like the CW decoder, the model (5.7 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
+  versions on first use, checked against their SHA-256 and kept in the browser's cache.
+
 ## AI noise reduction
 
 **AI NR**, next to MUTE above each receiver's scope, puts that receiver's audio through
@@ -894,7 +916,7 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
   Unknown keys, duplicate keys, and `cmd` (a raw command) are rejected with 400. `action` is only one of `swap` / `copy_main_to_sub` / `copy_sub_to_main` / `split_on` / `split_off`.
 - Commands sent from the ESP32 to the radio use an allow list (`ID` `SV` `AB` `BA` `AI` `RI` `RM` `BY` `TX` `PS` `FA` `FB` `MD` `AG` `SQ` `BP` `PA` `RA` `RG` `GT` `NB` `NL` `NR` `RL` `BC` `IS` `SH` `RF` `SS` `PC` `EX` `ZI`), checked against the profile of the connected radio.
 - **ZIN**, next to STEP on each receiver, sends CW AUTO ZERO IN (`ZI0;` MAIN, `ZI1;` SUB): the radio tunes that receiver onto the CW signal, as its own ZIN key does. It is enabled only while that receiver is in CW (CW-U / CW-L). The FTDX10 has one receiver, so only `ZI0;` is allowed there, whichever VFO is active. ZI is set only and cannot key the radio.
-  For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10).
+  For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
   Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio, the TX setting and a configured TX password. The allow-list always permits `TX0;` to release PTT.
   The ordinary CAT endpoint has no PTT operation.
 - **CAT console** (off by default: enable it with **k** in the serial menu, then save with 6). The CAT LOG

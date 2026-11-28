@@ -145,3 +145,18 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+7. DeepRTTY (MIT License) and RttyDecoder (MIT License)
+-------------------------------------------------------
+
+The RTTY decoder in main/index.html (the script "rtty-worker-src") uses the DeepRTTY model, which the
+browser downloads at run time (it is not included in this repository), and ports its spectrogram,
+CTC token, overlap merger and ITA2 code from examples/nodejs/rtty_stream.mjs. The front end (moving the
+RTTY pair to the model's 800 Hz), the stream with its preview and the A-TUNE pair search are ports of
+the owner's RttyDecoder (C#).
+
+  Projects  : https://github.com/e04/DeepRTTY (commit 8374bf8c41babdbbcedcc92196036fc2f51f3317)
+              Copyright (c) 2026 e04, MIT License (the full text is the same as in section 5)
+              https://github.com/Eugen68/RttyDecoder
+              Copyright (c) 2026 Eugen Trifu, YO9VA, MIT License

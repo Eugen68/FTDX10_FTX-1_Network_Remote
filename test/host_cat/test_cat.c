@@ -772,6 +772,28 @@ int main(void) {
     CHECK(cat_set_dnr(false, true, 15) == ESP_OK && cat_set_dnf(true, true) == ESP_ERR_NOT_SUPPORTED, "ftdx10 DNR / no SUB");
     use("9999");
     CHECK(cat_set_if_shift(false, 0) == ESP_ERR_NOT_SUPPORTED, "unknown radio: no IF shift");
+    // RTTY menus for the page's RTTY decoder: reads only, never a write
+    use("0840");
+    CHECK(ok("EX010514;") && !ok("EX0105141;") && !ok("EX010507;"), "ftx1 RTTY MARK read only, no POLARITY-RX");
+    {
+        cat_state_t r;
+        handle_cat_packet("EX0105141;");
+        cat_get_state(&r);
+        CHECK(r.rtty_mark_code == 1 && cat_rtty_mark_hz(&r) == 2125, "ftx1 MARK 1 = 2125 Hz");
+        handle_cat_packet("EX0105140;");
+        cat_get_state(&r);
+        CHECK(cat_rtty_mark_hz(&r) == 1275, "ftx1 MARK 0 = 1275 Hz");
+    }
+    use("0761");
+    CHECK(ok("EX010515;") && ok("EX010507;") && !ok("EX0105151;") && !ok("EX0105071;"), "ftdx10 RTTY reads only");
+    {
+        cat_state_t r;
+        handle_cat_packet("EX0105152;");
+        handle_cat_packet("EX0105071;");
+        cat_get_state(&r);
+        CHECK(cat_rtty_mark_hz(&r) == 2125 && r.rtty_pol_code == 1, "ftdx10 MARK 2 = 2125 Hz, POLARITY-RX REV");
+    }
+    use("9999");
     // filter width (SH) on both radios, roofing filter (RF) on the FTDX10 only; RF answers use other codes
     CHECK(cat_set_width(false, 10) == ESP_ERR_NOT_SUPPORTED && cat_set_roofing(1) == ESP_ERR_NOT_SUPPORTED &&
           !ok("RF0;") && !ok("RF01;"), "unknown radio: no width or roofing");

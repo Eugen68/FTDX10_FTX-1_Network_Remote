@@ -1,0 +1,92 @@
+/* SPDX-License-Identifier: MIT */
+// RTTY decoder (DeepRTTY): the parts that need no model - the worker source the page builds, the front end
+// that moves the pair to 800 Hz, ITA2, the window step, the overlap merger, the mirror pad and A-TUNE.
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const vm = require('node:vm');
+const page = fs.readFileSync(require('node:path').join(__dirname, '../../main/index.html'), 'utf8');
+const script = (id) => {
+  const a = page.indexOf('<script type="text/plain" id="' + id + '">');
+  assert.ok(a >= 0, id);
+  return page.slice(page.indexOf('>', a) + 1, page.indexOf('</script>', a));
+};
+const section = (from, to) => {
+  const a = page.indexOf(from), b = page.indexOf(to, a);
+  assert.ok(a >= 0 && b > a, 'section ' + from);
+  return page.slice(a, b);
+};
+const same = (a, b, msg) => assert.deepEqual(JSON.parse(JSON.stringify(a)), JSON.parse(JSON.stringify(b)), msg);
+
+// 1. The worker the page builds: the CW worker's constants and runtime, then the RTTY part
+const ctxPage = vm.createContext({ document: { getElementById: (id) => ({ textContent: script(id) }) } });
+vm.runInContext(section('function rttyWorkerSource() {', 'function rttyGetWorker()') + 'this.src = rttyWorkerSource();', ctxPage);
+const src = ctxPage.src;
+for (const name of ['CW_ASSETS', 'cwFetchAsset', 'cwLoadModel', 'cwRun', 'class RtFrontEnd', 'class RtMerger', 'self.onmessage'])
+  assert.ok(src.includes(name), 'worker source has ' + name);
+assert.ok(!src.includes('const cwChans'), 'no CW streaming state in the RTTY worker');
+const posted = [];
+const w = vm.createContext({ self: { postMessage: (m) => posted.push(m) }, setInterval: () => 0, setTimeout: () => 0,
+                             crypto: {}, caches: undefined, fetch: () => { throw new Error('no network in tests'); }, URL, Blob: class {} });
+vm.runInContext(src + '\nthis.api = { RtFrontEnd, rtIta2, rtHop, RtMerger, rtMirror, rtSpectrogram, CW_ASSETS, RT_RATE, RT_TOL, RT_EDGE, RT_WINDOW };', w);
+const api = w.api;
+assert.match(api.CW_ASSETS.rtty.path, /^\/gh\/e04\/DeepRTTY@[0-9a-f]{40}\/model\.onnx$/);
+assert.match(api.CW_ASSETS.rtty.sha, /^[0-9a-f]{64}$/);
+
+// 2. Front end: a 2125 / 2295 Hz pair (centre 2210) comes out at 715 / 885 Hz; REV mirrors it
+const tonePower = (x, hz, rate) => {
+  let re = 0, im = 0;
+  for (let i = 0; i < x.length; i++) { re += x[i] * Math.cos(2 * Math.PI * hz * i / rate); im += x[i] * Math.sin(2 * Math.PI * hz * i / rate); }
+  return Math.hypot(re, im) / x.length;
+};
+const sine = (hz, n, rate = 9600) => Float32Array.from({ length: n }, (_, i) => 0.3 * Math.sin(2 * Math.PI * hz * i / rate));
+for (const [inHz, nor, rev] of [[2125, 715, 885], [2295, 885, 715]]) {
+  const fe = new api.RtFrontEnd(), feR = new api.RtFrontEnd();
+  const y = fe.process(sine(inHz, 9600), 2210, false).slice(500), yr = feR.process(sine(inHz, 9600), 2210, true).slice(500);
+  assert.equal(y.length, 3200 - 500, '9600 -> 3200');
+  assert.ok(tonePower(y, nor, 3200) > 10 * tonePower(y, rev, 3200), `${inHz} Hz -> ${nor} Hz`);
+  assert.ok(tonePower(yr, rev, 3200) > 10 * tonePower(yr, nor, 3200), `${inHz} Hz REV -> ${rev} Hz`);
+}
+// a tone 1500 Hz away from the pair is filtered out (the front end keeps about +-1000 Hz)
+{
+  const fe = new api.RtFrontEnd(), y = fe.process(sine(3710, 9600), 2210, false).slice(500);
+  let p = 0; for (const v of y) p += v * v;
+  assert.ok(Math.sqrt(p / y.length) < 0.02, 'out-of-band tone rejected');
+}
+
+// 3. ITA2 with LTRS / FIGS kept across calls, USOS, CR dropped
+{
+  const st = { figures: false, usos: true };
+  assert.equal(api.rtIta2(st, [27, 23, 19]), '12');
+  assert.equal(api.rtIta2(st, [1, 10]), '34');
+  assert.equal(api.rtIta2(st, [4, 1]), ' E');
+  assert.equal(api.rtIta2({ figures: false, usos: true }, [8, 2, 31, 14, 23]), '\nCQ');
+}
+
+// 4. Window steps on the 48-sample output grid
+same([2, 4, 8].map(api.rtHop), [6384, 12816, 25584]);   // as HopFor in the owner's C
+for (const s of [1, 2, 3, 4, 8, 12]) assert.equal(api.rtHop(s) % 48, 0);
+
+// 5. Merger: a character seen by two windows comes out once
+{
+  const m = new api.RtMerger(api.RT_EDGE, api.RT_TOL), R = api.RT_RATE;
+  assert.equal(m.push(0, api.RT_WINDOW, [{ sample: 9 * R, code: 1, score: 0.6 }]).length, 0);
+  const out = m.push(4 * R, api.RT_WINDOW, [{ sample: 9 * R + 20, code: 1, score: 0.9 }, { sample: 14 * R, code: 3, score: 0.9 }]);
+  same(out.map((t) => [t.code, t.score]), [[1, 0.9]]);
+}
+
+// 6. Mirror pad
+same(Array.from(api.rtMirror(Float32Array.from([1, 2, 3]), 8)), [1, 2, 3, 3, 2, 1, 1, 2]);
+
+// 7. A-TUNE (page): the pair in a spectrum with two tones 170 Hz apart, and none on noise alone
+const pctx = vm.createContext({});
+vm.runInContext('const RTTY_SHIFT = 170;' + section('function rttyFindPairs(', '// This receiver\'s current spectrum') + 'this.find = rttyFindPairs;', pctx);
+{
+  const binHz = 48000 / 4096, mag = new Array(2048).fill(0).map((_, i) => 0.001 * (1 + 0.3 * Math.sin(i * 7.3)));
+  const put = (hz, a) => { const b = hz / binHz, i = Math.floor(b); mag[i] += a * (1 - (b - i)); mag[i + 1] += a * (b - i); };
+  put(2125, 0.2); put(2295, 0.15); put(1000, 0.3);   // a pair and a lone carrier
+  const pairs = pctx.find(mag, binHz);
+  assert.ok(pairs.length >= 1 && Math.abs(pairs[0].low - 2125) < 6, 'A-TUNE finds 2125 / 2295 (' + (pairs[0] && pairs[0].low) + ')');
+  assert.equal(pctx.find(new Array(2048).fill(0).map((_, i) => 0.001 * (1 + 0.3 * Math.sin(i * 7.3))), binHz).length, 0, 'no pair on noise');
+}
+
+console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE');

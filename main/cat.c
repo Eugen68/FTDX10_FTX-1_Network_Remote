@@ -222,7 +222,7 @@ typedef struct {
     uint32_t freq_max;
     bool dual_rx;             // AG / SQ / BP / S meter exist for a SUB receiver (R = 1)
     bool can_tx;
-    const char *ex_read[10];
+    const char *ex_read[12];
     bool can_control;         // set commands are allowed at all
     bool c4fm;                // mode codes H and I exist
     bool has_ri;              // RI0; (FTX-1 radio information: BUSY and TX)
@@ -242,6 +242,8 @@ typedef struct {
     const char *resync_vfo;   // after SV / AB / BA
     bool scope_span;          // SS0 5 <span> 0000: the scope span (FTDX10, whose ACC scope the page shows)
     const char *sync_filter;  // SH (filter width) and RF (roofing), read with sync_all; NULL = none
+    const char *ex_rtty_mark; // RADIO SETTING / MODE RTTY / MARK FREQUENCY (read only, for the RTTY decoder)
+    const char *ex_rtty_pol;  // ... / POLARITY-RX (FTDX10; the FTX-1 has none); NULL = none
     bool roofing;             // RF0: roofing filter choice (FTDX10; the FTX-1 has no RF command)
 } rig_profile_t;
 
@@ -254,7 +256,7 @@ static const rig_profile_t s_profiles[] = {
     {
         .rig = CAT_RIG_FTX1, .name = "FTX-1", .id = "0840",
         .freq_min = 30000U, .freq_max = 470000000U,
-        .can_tx = true, .ex_read = {"010413", "010414", "010113", "010114", "010213", "010214", "010312", "010313"},
+        .can_tx = true, .ex_read = {"010413", "010414", "010113", "010114", "010213", "010214", "010312", "010313", "010514"},
         .dual_rx = true, .can_control = true, .c4fm = true, .has_ri = true, .has_by_tx = false,
         .meter_side = '0', .sq_max = 255,
         .ex_data_out = "010411",      // RADIO SETTING / MODE DATA / USB OUT LEVEL
@@ -266,12 +268,14 @@ static const rig_profile_t s_profiles[] = {
         .sync_noise = "NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;",
         .nb_switch = false, .dnr_max = 10,
         .sync_filter = "SH0;SH1;",
+        .ex_rtty_mark = "010514",
         .resync_vfo = "FA;FB;MD0;MD1;",
     },
     {
         .rig = CAT_RIG_FTDX10, .name = "FTDX10", .id = "0761",
         .freq_min = 30000U, .freq_max = 75000000U,
-        .can_tx = true, .ex_read = {"010415", "010416", "010417", "010113", "010114", "010115", "010213", "010215", "010216"},
+        .can_tx = true, .ex_read = {"010415", "010416", "010417", "010113", "010114", "010115", "010213", "010215", "010216",
+                                    "010515", "010507"},
         .dual_rx = false, .can_control = true, .c4fm = false, .has_ri = false, .has_by_tx = true,
         .meter_side = '1', .sq_max = 100,
         .ex_data_out = "010413",      // RADIO SETTING / MODE PSK/DATA / DATA OUT LEVEL
@@ -284,6 +288,7 @@ static const rig_profile_t s_profiles[] = {
         .nb_switch = true, .dnr_max = 15,
         .scope_span = true,
         .sync_filter = "SH0;RF0;", .roofing = true,
+        .ex_rtty_mark = "010515", .ex_rtty_pol = "010507",
         .resync_vfo = "FA;FB;MD0;MD1;",
     },
 };
@@ -1112,6 +1117,7 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_state.rx_vfo_sub = false;
         s_state.width_code[0] = s_state.width_code[1] = -1;
         s_state.key_pitch = -1;
+        s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
         frontend_unread();
         s_state.scope_level_known = false;
         s_state.tx_power_w = -1;
@@ -1420,6 +1426,19 @@ static void handle_cat_packet(const char *pkt)
 
     int gain_val = 0;
     int64_t now_pkt_us = esp_timer_get_time();
+
+    // RTTY menus (read only), for the page's RTTY decoder: MARK FREQUENCY and POLARITY-RX
+    if (strlen(pkt) == 10 && strncmp(pkt, "EX", 2) == 0 && pkt[9] == ';' && pkt[8] >= '0' && pkt[8] <= '9') {
+        const bool mark = s_rig->ex_rtty_mark && memcmp(pkt + 2, s_rig->ex_rtty_mark, 6) == 0;
+        const bool pol = s_rig->ex_rtty_pol && memcmp(pkt + 2, s_rig->ex_rtty_pol, 6) == 0;
+        if ((mark || pol) && xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+            if (mark) s_state.rtty_mark_code = (int8_t)(pkt[8] - '0');
+            else s_state.rtty_pol_code = (int8_t)(pkt[8] - '0');
+            s_last_answer_us = now_pkt_us;
+            xSemaphoreGive(s_lock);
+        }
+        if (mark || pol) return;
+    }
 
     // Only consume the single-digit modulation menu readbacks.
     if (strlen(pkt) == 10 && strncmp(pkt, "EX010", 5) == 0 && pkt[9] == ';') {
@@ -2048,6 +2067,13 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             // CW pitch (read only): the page's CW decoder decodes this tone (RIG), and OmniRig reads it in
             // every cycle from the Yaesu CAT server, which answers from this value.
             if (rig->can_control) send_poll(dev, "KP;");
+            // RTTY menus (read only): the page's RTTY decoder centres on the radio's MARK (RIG)
+            if (rig->can_control && rig->ex_rtty_mark) {
+                char ex[32];
+                snprintf(ex, sizeof(ex), "EX%s;%s%s%s", rig->ex_rtty_mark, rig->ex_rtty_pol ? "EX" : "",
+                         rig->ex_rtty_pol ? rig->ex_rtty_pol : "", rig->ex_rtty_pol ? ";" : "");
+                send_poll(dev, ex);
+            }
             if (rig->can_tx && app_config_tx_enabled()) {
                 if (rig->rig == CAT_RIG_FTDX10) {
                     send_poll(dev, "EX010113;EX010114;EX010415;EX010416;");
@@ -2446,6 +2472,7 @@ esp_err_t cat_init(void)
     // Values not read yet, the same as after a disconnect.
     s_state.width_code[0] = s_state.width_code[1] = -1;
     s_state.key_pitch = -1;
+    s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
     frontend_unread();
     s_state.tx_power_w = -1;
     s_cmd_queue = xQueueCreate(10, sizeof(cat_cmd_item_t));
