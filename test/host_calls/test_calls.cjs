@@ -1,0 +1,24 @@
+/* SPDX-License-Identifier: MIT */
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const page = fs.readFileSync(path.join(__dirname, '../../main/index.html'), 'utf8');
+const start = page.indexOf('const DEC_CALL_CORE_RE');
+const end = page.indexOf('const DEC_CALL_KEY', start);
+assert.ok(start >= 0 && end > start, 'callsign function section');
+const context = vm.createContext({});
+vm.runInContext(page.slice(start, end) + '\nthis.find = decFindCalls;', context);
+const find = (text, mine) => context.find(text, mine);
+const check = (text, expected, mine) => assert.equal(find(text, mine).sender, expected);
+check('CQ CQ CQ DE YO9VA YO9VA YO9VA PSE K', 'YO9VA');
+{ const r=find('YO9VA DE DL1ABC UR 599 001 001 BK'); assert.equal(r.sender,'DL1ABC'); assert.ok(r.calls.some(c=>c.call==='YO9VA')); }
+{ const r=find('YO9VA DE DL1ABC UR 599 001 001 BK','YO9VA'); assert.equal(r.sender,'DL1ABC'); assert.ok(r.calls.find(c=>c.call==='YO9VA').score<0); }
+check('CQ TEST OK2XYZ OK2XYZ','OK2XYZ');
+{ const r=find('5NN 599 001 TU 73 QTH PLOIESTI'); assert.equal(r.sender,null); assert.equal(r.calls.length,0); }
+check('CQ DE DL/YO9VA/P','DL/YO9VA/P');
+check('CQ DE YO9VA K YO9VA',null);
+check('CQ DE YO9VA K\nYO9VA DE DL1ABC K','DL1ABC');
+for(const c of ['S50A','4X1AB','A61BK','9A1A','E73A','2E0ABC']) check('CQ DE '+c,c);
+for(const c of ['5NN','599','QRZ','ABC','1234']) check('CQ DE '+c,null);
+console.log('host_calls: all callsign scoring tests passed');
