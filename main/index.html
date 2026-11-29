@@ -6334,8 +6334,13 @@ function rttyOnMessage(m) {
     let done = c.doneEl.textContent;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
     if (m.commit) done = (done + m.commit).replace(/\n{2,}/g, '\n');
-    if (done.length > CW_MAX_TEXT) done = done.slice(done.length - CW_MAX_TEXT);
+    if (done.length > CW_MAX_TEXT) {
+      const trimmed = done.length - CW_MAX_TEXT;
+      done = done.slice(trimmed);
+      decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
+    }
     if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
+    decShowCall(c.idx, done);
     if (m.pending !== null && m.pending !== undefined) c.pendingEl.textContent = m.pending;
     rttyShowInfo();
     if (nearBottom) c.box.scrollTop = c.box.scrollHeight;
