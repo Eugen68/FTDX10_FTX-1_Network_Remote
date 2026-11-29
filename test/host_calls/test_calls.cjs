@@ -17,7 +17,7 @@ check('CQ CQ CQ DE YO9VA YO9VA YO9VA PSE K', 'YO9VA');
 check('CQ TEST OK2XYZ OK2XYZ','OK2XYZ');
 { const r=find('5NN 599 001 TU 73 QTH PLOIESTI'); assert.equal(r.sender,null); assert.equal(r.calls.length,0); }
 check('CQ DE DL/YO9VA/P','DL/YO9VA/P');
-check('CQ DE YO9VA K YO9VA',null);
+check('TU YO9VA TU',null);
 check('CQ DE YO9VA K\nYO9VA DE DL1ABC K','DL1ABC');
 for(const c of ['S50A','4X1AB','A61BK','9A1A','E73A','2E0ABC']) check('CQ DE '+c,c);
 for(const c of ['5NN','599','QRZ','ABC','1234']) check('CQ DE '+c,null);
