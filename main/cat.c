@@ -562,6 +562,18 @@ static bool cat_usb_ready(void)
 static bool s_tune_write;
 static atomic_bool s_tune_pending;
 static bool s_tune_saw_tx;
+static bool s_tune_hiswr;          // the latest Hi-SWR flag read while tuning
+static int64_t s_tune_start_us;
+#define TUNE_START_TIMEOUT_US 6000000   // no TX (FTDX10) or tuning flag (FTX-1) by then: the tune did not start
+
+/** The tune has ended. The result is the radio's last Hi-SWR flag: the SWR is high at the start of every
+ *  tune on purpose, so only the reading at the end counts. Caller holds s_lock. */
+static void tune_end_locked(uint8_t result)
+{
+    s_state.tune_active = false;
+    s_state.tune_result = result ? result : (s_tune_hiswr ? 2 : 1);
+    s_tune_saw_tx = false;
+}
 
 static bool all_digits(const char *s, size_t n)
 {
@@ -1569,15 +1581,10 @@ static void handle_cat_packet(const char *pkt)
             s_last_answer_us = now_pkt_us;
             if (pkt[3] == '1') {
                 s_hi_swr_us = now_pkt_us;
-                if (s_state.tune_active) s_state.tune_result = 2;
             } else {
                 s_normal_swr_us = now_pkt_us;
             }
-            if (s_rig->has_by_tx && s_state.tune_active && s_tune_saw_tx) {
-                s_state.tune_active = false;
-                if (s_state.tune_result != 2) s_state.tune_result = 1;
-                s_tune_saw_tx = false;
-            }
+            if (s_state.tune_active) s_tune_hiswr = pkt[3] == '1';
             xSemaphoreGive(s_lock);
         }
     }
@@ -1587,14 +1594,10 @@ static void handle_cat_packet(const char *pkt)
             s_state.busy = ri_busy;
             if (s_state.tx != ri_tx) record_tx_transition();
             s_state.tx = ri_tx;
+            // FTX-1: RI P6 (pkt[7]) is 1 while the tuner runs
             if (s_state.tune_active) {
-                if (pkt[3] == '1') s_state.tune_result = 2;
                 if (pkt[7] == '1') s_tune_saw_tx = true;
-                if (s_tune_saw_tx && pkt[7] == '0') {
-                    s_state.tune_active = false;
-                    if (s_state.tune_result != 2) s_state.tune_result = 1;
-                    s_tune_saw_tx = false;
-                }
+                else if (s_tune_saw_tx) tune_end_locked(0);
             }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
@@ -1697,13 +1700,10 @@ static void handle_cat_packet(const char *pkt)
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
             if (s_state.tx != tx_on) record_tx_transition();
             s_state.tx = tx_on;
+            // FTDX10: the tune runs while the radio transmits after our start
             if (s_state.tune_active && s_rig->has_by_tx) {
                 if (tx_on) s_tune_saw_tx = true;
-                else if (s_tune_saw_tx) {
-                    s_state.tune_active = false;
-                    if (s_state.tune_result != 2) s_state.tune_result = 1;
-                    s_tune_saw_tx = false;
-                }
+                else if (s_tune_saw_tx) tune_end_locked(0);
             }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
@@ -2101,6 +2101,16 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             }
         }
 
+        // A tune that never started (the radio ignored AC): free the button. Not a limit on a running tune:
+        // the radio and the tuner end that.
+        if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+            if (s_state.tune_active && !s_tune_saw_tx &&
+                esp_timer_get_time() - s_tune_start_us > TUNE_START_TIMEOUT_US) {
+                tune_end_locked(3);
+            }
+            xSemaphoreGive(s_lock);
+        }
+
         // 4. Periodic slow refresh / sync every 5 seconds (50 iterations)
         if ((poll_count % 50) == 0) {
             const int64_t sync_start = esp_timer_get_time();
@@ -2129,6 +2139,8 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                     send_poll(dev, "EX010113;EX010114;EX010415;EX010416;");
                 } else if (rig->rig == CAT_RIG_FTX1) {
                     send_poll(dev, "EX010113;EX010413;");
+                    // The antenna and its tuner can change on the radio: TUNE picks AC003 / AC103 from these
+                    send_poll(dev, "EX030704;EX030701;EX030702;");
                 }
             }
         }
@@ -2903,7 +2915,7 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
             refused = n > CAT_CMD_MAX_BYTES ? "too long" : "too many commands in one line";
         } else if (strncmp(cmd, "TX", 2) == 0 && n > 3 && cmd[2] != '0') {
             refused = "transmit only from the TX panel";
-            } else if (strncmp(cmd, "PC", 2) == 0 && n > 3) {
+        } else if (strncmp(cmd, "PC", 2) == 0 && n > 3) {
             refused = "set the TX power from the TX panel";
         } else if (strncmp(cmd, "AC", 2) == 0 && n > 3) {
             refused = "TUNE only from the web page";
@@ -2942,7 +2954,8 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
     cat_state_t state;
     cat_get_state(&state);
     if (!state.connected || !state.can_control) return ESP_ERR_INVALID_STATE;
-    if (state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
+    // The radio's TX state must be fresh: never start a tune while it may already transmit
+    if (!state.tx_radio_known || state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
     if (state.tune_active) return ESP_ERR_INVALID_STATE;
 
     const char *cmd = "AC002;";
@@ -2968,6 +2981,8 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         s_state.tune_active = true;
         s_state.tune_result = 0;
         s_tune_saw_tx = false;
+        s_tune_hiswr = false;
+        s_tune_start_us = esp_timer_get_time();
         xSemaphoreGive(s_lock);
     }
     return err;

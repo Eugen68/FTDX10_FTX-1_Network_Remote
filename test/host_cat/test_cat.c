@@ -156,7 +156,7 @@ static void test_startup(void)
     reject_notch = true;
     const unsigned rejected = cat_rejected_commands();
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;EX030704;EX030701;EX030702;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
           "FTX-1 reads before first write");
     CHECK(cat_rejected_commands() == rejected + 1 && !poll_rejected("BP00;"),
           "one explicit rejection does not suppress a read");
@@ -196,12 +196,12 @@ static void test_startup(void)
     startup_ai = "AI1;";
     g_sent[0] = '\0';
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;") == 0, "FTDX10 leaves AI1 alone");
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RI0;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;") == 0, "FTDX10 leaves AI1 alone");
     startup_ai = NULL;
     g_sent[0] = '\0';
     const int64_t before = g_now_us;
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;AI1;") == 0 &&
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RI0;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;AI1;") == 0 &&
           g_now_us - before >= ANSWER_TIMEOUT_MS * 1000, "silent AI enables it after timeout and all reads");
     startup_ai = "AI2;";
     g_sent[0] = '\0';
@@ -630,6 +630,7 @@ int main(void) {
     s_state.tx = false;
     s_state.tx_radio = false;
     s_state.tune_active = false;
+    s_last_tx_status_us = g_now_us;   // the radio's TX state is fresh
     s_state.rig = CAT_RIG_FTX1;
     s_state.antenna_select = 0;
     s_state.tuner_type[0] = 1;
@@ -645,16 +646,59 @@ int main(void) {
     s_state.tuner_type[1] = 3;
     CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    use("0761");
     s_state.rig = CAT_RIG_FTDX10;
+    s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
           "FTDX10 starts selected tuner");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
     s_state.tx_cat = true;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused during PTT");
     s_state.tx_cat = false;
-    s_state.tx_radio = true;
+    s_state.tx = true;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while radio is transmitting");
-    s_state.tx_radio = false;
+    s_state.tx = false;
+    s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while the radio's TX state is stale");
+    s_last_tx_status_us = g_now_us;
+
+    // FTDX10: the tune runs while TX is on; the result is the last Hi-SWR flag, not the high SWR at the start
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_active, "FTDX10 tune starts");
+    handle_cat_packet("TX2;");
+    handle_cat_packet("RI01;");
+    CHECK(s_state.tune_active, "Hi-SWR at the start does not end the tune");
+    handle_cat_packet("RI00;");
+    CHECK(s_state.tune_active, "an RI answer while TX is on does not end the tune");
+    handle_cat_packet("TX0;");
+    CHECK(!s_state.tune_active && s_state.tune_result == 1, "TX off ends it: TUNE OK");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "second tune starts");
+    handle_cat_packet("TX2;");
+    handle_cat_packet("RI01;");
+    handle_cat_packet("TX0;");
+    CHECK(!s_state.tune_active && s_state.tune_result == 2, "Hi-SWR at the end: HI-SWR");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "third tune starts");
+    handle_cat_packet("TX0;");
+    CHECK(s_state.tune_active, "TX off before the tune went on air does not end it");
+    g_now_us += TUNE_START_TIMEOUT_US + 1;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    if (s_state.tune_active && !s_tune_saw_tx && g_now_us - s_tune_start_us > TUNE_START_TIMEOUT_US) tune_end_locked(3);
+    xSemaphoreGive(s_lock);
+    CHECK(!s_state.tune_active && s_state.tune_result == 3, "no TX within 6 s: did not start");
+
+    // FTX-1: RI P6 is the tuning flag
+    use("0840");
+    s_state.rig = CAT_RIG_FTX1; s_state.connected = true; s_state.can_control = true;
+    s_state.antenna_select = 0; s_state.tuner_type[0] = 0;
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC003;") == 0, "FTX-1 tune starts");
+    handle_cat_packet("RI01001100;");
+    CHECK(s_state.tune_active, "FTX-1 tuning flag on, Hi-SWR at the start");
+    handle_cat_packet("RI00000000;");
+    CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 tuning flag off: TUNE OK");
+    s_state.tx = false;
     g_queue_send_hook = NULL;
     tx_enabled = tx_password = false;
     s_state.connected = false;

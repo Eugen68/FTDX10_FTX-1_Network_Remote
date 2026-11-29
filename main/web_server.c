@@ -966,7 +966,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.busy ? "true" : "false",
              st.tx ? "true" : "false",
              st.tune_active ? "true" : "false",
-             st.tune_result == 1 ? "ok" : st.tune_result == 2 ? "hi-swr" : "",
+             st.tune_result == 1 ? "ok" : st.tune_result == 2 ? "hi-swr" : st.tune_result == 3 ? "no-start" : "",
              st.antenna_select, st.tuner_type[0], st.tuner_type[1],
              st.s_main, st.s_sub,
              (unsigned long)st.freq_main, (unsigned long)st.freq_sub,

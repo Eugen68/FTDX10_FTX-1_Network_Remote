@@ -5498,10 +5498,11 @@ function updateTuneState(d) {
   } else if (tuneActive) {
     tuneActive = false;
     const result = d.tune_result;
-    if (result === 'ok' || result === 'hi-swr') {
-      tuneInfo.textContent = result === 'ok' ? 'TUNE OK' : 'HI-SWR';
+    if (result === 'ok' || result === 'hi-swr' || result === 'no-start') {
+      const label = result === 'ok' ? 'TUNE OK' : result === 'hi-swr' ? 'HI-SWR' : 'TUNE did not start';
+      tuneInfo.textContent = label;
       tuneInfo.classList.remove('is-tuning');
-      tuneButton.textContent = result === 'ok' ? 'TUNE OK' : 'HI-SWR';
+      tuneButton.textContent = result === 'no-start' ? 'TUNE' : label;
       tuneButton.classList.remove('is-tuning');
       tuneResultTimer = setTimeout(() => {
         tuneInfo.textContent = '';
