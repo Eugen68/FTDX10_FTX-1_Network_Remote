@@ -89,3 +89,6 @@ certs/
 
 # Audio recordings (third-party / personal, not redistributable)
 *.wav
+
+# Host test data downloaded by test/host_calls/run.sh
+test/host_calls/data/

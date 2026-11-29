@@ -15,7 +15,7 @@ const code = section('const CW_QSY_BREAK_HZ', '// ---- end of the QSY tracking')
 
 const rx = [{ f: 0, m: '' }, { f: 0, m: '' }];
 const sent = [];
-const chan = (idx) => ({ idx, fixedHz: null, hz: null, rxFreq: 0, rxMode: '', pendingEl: { textContent: '' } });
+const chan = (idx) => ({ idx, fixedHz: null, hz: null, rxFreq: 0, rxMode: '', pendingEl: { textContent: '' }, doneEl: { textContent: '' } });
 const context = vm.createContext({
   cwReady: true,
   cwSettings: { on: [true, false] },
