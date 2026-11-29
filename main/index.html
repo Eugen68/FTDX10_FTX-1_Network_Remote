@@ -7008,7 +7008,7 @@ function decRenderConfirmed(el, confirmedText, idx) {
     const country = entity
       ? 'Country: ' + entity.name + '; continent: ' + entity.continent + '; CQ zone: ' + entity.cqZone + '; ITU zone: ' + entity.ituZone
       : hamCallLoadState === 'ready' ? 'Country: unknown; no DXCC prefix match'
-        : 'Country data not loaded';
+        : 'country data not loaded';
     span.title = country + '. Status: ' + status + '. Click: copy full callsign. Double-click: open QRZ.com.';
     span.setAttribute('role','link');
     fragment.appendChild(span);
