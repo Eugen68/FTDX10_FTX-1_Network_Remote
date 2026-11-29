@@ -119,17 +119,23 @@ assert.equal(rctx.f('FM', 1500, 145000000, 2125), null);
 // 9. A-TUNE takes the pair nearest to where the decoder listens
 {
   const c9 = vm.createContext({});
-  vm.runInContext(section('function rttyNearestPair(', 'async function rttyAtune(') + 'this.f = rttyNearestPair;', c9);
+  vm.runInContext(section('const RTTY_ON_PAIR_HZ', 'async function rttyAtune(') + 'this.f = rttyNearestPair; this.next = rttyNextPair;', c9);
   const pairs = [{ low: 2125, snr: 30 }, { low: 1500, snr: 10 }, { low: 2600, snr: 20 }];
   assert.equal(c9.f(pairs, 1450).low, 1500, 'nearest, not strongest');
   assert.equal(c9.f(pairs, 2500).low, 2600);
+  // already on a pair (within 15 Hz): the next one up, then back to the lowest
+  assert.equal(c9.next(pairs, 1450).low, 1500, 'off a pair: the nearest');
+  assert.equal(c9.next(pairs, 1505).low, 2125, 'on 1500: the next up');
+  assert.equal(c9.next(pairs, 2125).low, 2600, 'on 2125: the next up');
+  assert.equal(c9.next(pairs, 2598).low, 1500, 'on the highest: back to the lowest');
+  assert.equal(c9.next([{ low: 2125, score: 1 }], 2125).low, 2125, 'one pair: stays');
 }
 
 // 10. A-TUNE on the ACC scope: a pair in the RF spectrum, the radio tuned so its Mark lands on the decoder's Mark
 {
   const c10 = vm.createContext({ ACC_POINTS: 850, RTTY_SHIFT: 170 });
   vm.runInContext(section('function rttyAudioToRf(', 'function rttyWorkerSource()') + section('function rttyFindPairs(', "// This receiver's current spectrum") +
-                  section('function rttyNearestPair(', 'async function rttyAtuneAcc()').replace('const ACC_STEP_DB', 'var ACC_STEP_DB') + 'this.pick = rttyAccPick;', c10);
+                  section('const RTTY_ON_PAIR_HZ', 'async function rttyAtuneAcc()').replace('const ACC_STEP_DB', 'var ACC_STEP_DB') + 'this.pick = rttyAccPick;', c10);
   // 10 kHz span around 5.3655 MHz, VFO 5.365500; a station with tones at 5.364830 / 5.365000 (as in the owner's
   // screenshot, 500 Hz below the VFO); levels in ACC steps: noise ~60, the station ~95
   const row = { center: 5365500, span: 10000, vfo: 5365500 };

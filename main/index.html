@@ -1502,7 +1502,7 @@
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnMain">CLEAR</button>
-            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio. On the FTDX10's ACC scope: find the nearest pair in the RF spectrum and tune the radio onto it">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio; pressed again while on a pair, the next pair up. On the FTDX10's ACC scope: the same in the RF spectrum, and the radio is tuned onto it">A-TUNE</button>
             <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnMain">CLEAR</button>
           </div>
         </div>
@@ -1557,7 +1557,7 @@
           <div class="ft8-ctrls">
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnSub">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnSub">CLEAR</button>
-            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio. On the FTDX10's ACC scope: find the nearest pair in the RF spectrum and tune the radio onto it">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio; pressed again while on a pair, the next pair up. On the FTDX10's ACC scope: the same in the RF spectrum, and the radio is tuned onto it">A-TUNE</button>
             <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnSub">CLEAR</button>
           </div>
         </div>
@@ -6487,10 +6487,21 @@ function rttySetLow(idx, low) {
 }
 
 // A-TUNE: the pair nearest to where the decoder listens now, among the pairs at least 5 % (-26 dB) of the best
-function rttyNearestPair(pairs, low) {
+const RTTY_ON_PAIR_HZ = 15;   // closer than this, the decoder is already on that pair
+function rttyStrongPairs(pairs) {
   const top = pairs.reduce((m, p) => Math.max(m, p.score || 0), 0);
-  return pairs.filter((p) => !top || (p.score || 0) >= 0.05 * top)
-              .reduce((best, p) => !best || Math.abs(p.low - low) < Math.abs(best.low - low) ? p : best, null);
+  return pairs.filter((p) => !top || (p.score || 0) >= 0.05 * top);
+}
+function rttyNearestPair(pairs, low) {
+  return rttyStrongPairs(pairs).reduce((best, p) => !best || Math.abs(p.low - low) < Math.abs(best.low - low) ? p : best, null);
+}
+// Already on a pair: the next one up in frequency (after the highest, the lowest), so repeated presses step
+// through the signals; otherwise the nearest
+function rttyNextPair(pairs, low) {
+  const near = rttyNearestPair(pairs, low);
+  if (!near || Math.abs(near.low - low) > RTTY_ON_PAIR_HZ) return near;
+  const up = rttyStrongPairs(pairs).sort((a, b) => a.low - b.low);
+  return up.find((p) => p.low > low + RTTY_ON_PAIR_HZ) || up[0];
 }
 
 // ---- A-TUNE on the FTDX10's ACC scope: the RTTY pair nearest to where the decoder listens, found in the
@@ -6509,7 +6520,7 @@ function rttyAccPick(levels, row, mode, markRef, lowAudio) {
   if (at0 === null) return null;
   const nowLowRf = rttyAudioToRf(mode, lowAudio, row.vfo, markRef);
   const nowCentre = up ? nowLowRf + RTTY_SHIFT / 2 : nowLowRf - RTTY_SHIFT / 2;
-  const best = rttyNearestPair(pairs.map((p) => ({ ...p, low: p.low + RTTY_SHIFT / 2 })), nowCentre);   // by centre
+  const best = rttyNextPair(pairs.map((p) => ({ ...p, low: p.low + RTTY_SHIFT / 2 })), nowCentre);   // by centre
   if (!best) return { pairs: 0 };
   const lowRf = best.low - RTTY_SHIFT / 2;
   return { pairs: pairs.length, vfo: Math.round((up ? lowRf : lowRf + RTTY_SHIFT) - at0) };
@@ -6555,7 +6566,7 @@ async function rttyAtune(idx) {
     return;
   }
   c.atuneBtn.textContent = 'A-TUNE';
-  rttySetLow(idx, rttyNearestPair(pairs, rttyLowFor(idx)).low);
+  rttySetLow(idx, rttyNextPair(pairs, rttyLowFor(idx)).low);
 }
 
 // Click on the scope: the RTTY pair nearest to the click (within 150 Hz of either tone), else the click is the Mark
