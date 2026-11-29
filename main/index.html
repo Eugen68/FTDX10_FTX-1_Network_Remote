@@ -6685,6 +6685,7 @@ function decCallCore(token) {
 }
 function decFindCalls(text, myCall) {
   const scores = new Map(), lastLine = new Map();
+  let latestDeCall = null;
   const mine = String(myCall || '').trim().toUpperCase(), myCore = decCallCore(mine) ? mine : '';
   const lines = String(text || '').toUpperCase().split(/[\r\n]+/);
   lines.forEach((line, lineNo) => {
@@ -6697,7 +6698,7 @@ function decFindCalls(text, myCall) {
       if (!scores.has(display)) scores.set(display, 0);
       lastLine.set(display, lineNo);
       let add = 1;
-      if (tokens[i - 1] === 'DE') add = 4;
+      if (tokens[i - 1] === 'DE') { add = 4; latestDeCall = display; }
       else if (tokens[i - 1] === 'CQ' || (tokens[i - 1] === 'TEST' && tokens[i - 2] === 'CQ')) add = 2;
       else if (parsed[i - 1] === call || parsed[i + 1] === call) add = 2;
       if (myCore && display === myCore) add = -5;
@@ -6708,7 +6709,9 @@ function decFindCalls(text, myCall) {
   const calls = [...scores.entries()].map(([call, score]) => ({call, score: score * Math.pow(0.85, newest - (lastLine.get(call) || 0))}))
     .sort((a,b) => b.score-a.score || a.call.localeCompare(b.call));
   const best = calls[0];
-  return {sender: best && best.score >= 4 ? best.call : null, calls};
+  const explicit = latestDeCall && calls.find((c) => c.call === latestDeCall);
+  const sender = explicit && explicit.score >= 4 ? explicit.call : best && best.score >= 4 ? best.call : null;
+  return {sender, calls};
 }
 const DEC_CALL_KEY = 'ftx1.mycall';
 const decCallState = [{from:0},{from:0}];
