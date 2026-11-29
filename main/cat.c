@@ -2927,6 +2927,13 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
     return ESP_OK;
 }
 
+static const char *ftx1_tune_command(int tuner_type)
+{
+    if (tuner_type == 0 || tuner_type == 1) return "AC003;";
+    if (tuner_type == 2) return "AC103;";
+    return NULL;  // ATAS and unknown tuner types are not supported
+}
+
 esp_err_t cat_tune_start(int ftx1_tuner_p1)
 {
     if (!app_config_tx_enabled() || !s_rig->can_tx) return ESP_ERR_INVALID_STATE;
@@ -2944,10 +2951,8 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
             if (state.antenna_select < 0 || state.antenna_select > 1) return ESP_ERR_INVALID_STATE;
             tuner = state.tuner_type[(unsigned)state.antenna_select];
         }
-        if (tuner == 3) return ESP_ERR_NOT_SUPPORTED;  // ATAS
-        if (tuner == 0 || tuner == 1) cmd = "AC003;";
-        else if (tuner == 2) cmd = "AC103;";
-        else return ESP_ERR_INVALID_STATE;
+        cmd = ftx1_tune_command(tuner);
+        if (!cmd) return tuner == 3 ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_STATE;
     } else if (state.rig != CAT_RIG_FTDX10) {
         return ESP_ERR_NOT_SUPPORTED;
     }
