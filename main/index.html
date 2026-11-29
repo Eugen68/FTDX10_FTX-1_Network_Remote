@@ -7060,7 +7060,6 @@ function decRefresh() {
   document.body.classList.toggle('uses-ft8', used('ft8'));
   document.body.classList.toggle('uses-cw', used('cw'));
   document.body.classList.toggle('uses-rtty', used('rtty'));
-  if (used('cw') || used('rtty')) hamCallEnsureData();
 }
 
 // FT8 was turned on or off from the board's prefs or the radio profile: CW on the same receiver stops
@@ -7079,6 +7078,7 @@ function decFt8Changed(idx) {
 }
 
 function decChoose(idx, kind) {
+  if (kind === 'cw' || kind === 'rtty') hamCallEnsureData();
   const current = decCurrent(idx);
   if (current !== kind) {
     const text = kind === 'rtty' ? rttyChans[idx].doneEl.textContent
