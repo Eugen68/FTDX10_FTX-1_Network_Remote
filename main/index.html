@@ -3013,6 +3013,7 @@ const AUDIO_OUT_KEY = 'ftx1.audioOut';
 const MIC_IN_KEY = 'ftx1.micIn';
 let audioOutputDevices = [], audioInputDevices = [], savedAudioOut = null, savedMicIn = null;
 let pendingMicDeviceChange = false;
+let micDeviceFallback = false;
 function readAudioChoice(key) {
   try { const value = JSON.parse(localStorage.getItem(key) || 'null'); return value && typeof value === 'object' ? value : null; }
   catch (e) { return null; }
@@ -3085,16 +3086,24 @@ async function refreshAudioDevices(fromDeviceChange = false) {
       if (match) { savedAudioOut = {id: match.deviceId, label: match.label}; writeAudioChoice(AUDIO_OUT_KEY, match); }
     }
     if (fromDeviceChange && previousOut && !audioOutputDevices.some(device => device.deviceId === previousOut) && !chosenOut) {
-      audioOutInfo.textContent = 'Output disconnected; using the system default';
       if (ctx && typeof ctx.setSinkId === 'function') await applyAudioOutput(ctx);
+      audioOutInfo.textContent = 'Output disconnected; using the system default';
     } else if (fromDeviceChange && chosenOut && ctx && typeof ctx.setSinkId === 'function') {
       await applyAudioOutput(ctx);
     }
-    const selectedMic = micInSel.value || '';
-    const micChanged = mic && selectedMic !== mic.deviceId;
+    const chosenMic = micInSel.value || '';
+    if (chosenMic && savedMicIn && chosenMic !== savedMicIn.id) {
+      const match = audioInputDevices.find(device => device.deviceId === chosenMic);
+      if (match) { savedMicIn = {id: match.deviceId, label: match.label}; writeAudioChoice(MIC_IN_KEY, match); }
+    }
+    const micChanged = mic && chosenMic !== mic.deviceId;
     if (micChanged) {
       if (audioTxActive()) pendingMicDeviceChange = true;
-      else { stopMic(); enableMic(); }
+      else {
+        micDeviceFallback = !!(fromDeviceChange && savedMicIn?.id && !audioInputDevices.some(device => device.deviceId === savedMicIn.id));
+        stopMic();
+        enableMic();
+      }
     } else if (pendingMicDeviceChange && !audioTxActive()) maybeReopenMic();
   } catch (error) {
     audioOutInfo.textContent = 'Could not list audio devices';
@@ -3128,7 +3137,7 @@ micInSel.addEventListener('change', () => {
   const device = audioInputDevices.find(item => item.deviceId === micInSel.value);
   savedMicIn = device ? {id: device.deviceId, label: device.label} : {id: '', label: ''};
   writeAudioChoice(MIC_IN_KEY, device || null);
-  if (mic) { stopMic(); enableMic(); }
+  if (mic) { micDeviceFallback = false; stopMic(); enableMic(); }
 });
 document.getElementById('audioOutRefresh').addEventListener('click', () => refreshAudioDevices());
 document.getElementById('micInRefresh').addEventListener('click', () => refreshAudioDevices());
@@ -5151,7 +5160,8 @@ async function enableMic() {
       micInfo.textContent = 'Microphone disconnected';
     }, {once: true}));
     micGain.dispatchEvent(new Event('input'));
-    micInfo.textContent = micFallback ? 'The chosen microphone is not connected: using the default' : 'Microphone ready';
+    micInfo.textContent = micFallback || micDeviceFallback ? 'The chosen microphone is not connected: using the default' : 'Microphone ready';
+    micDeviceFallback = false;
     micToggle.textContent = 'Disable microphone';
   } catch (error) {
     if (generation === micGeneration) {
