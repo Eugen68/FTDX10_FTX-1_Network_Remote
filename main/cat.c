@@ -1140,6 +1140,7 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_last_ptt_status_us = 0;
         s_ptt_mode = 0;
         s_state.tx_cat = false;
+        atomic_store(&s_tune_pending, false);
         s_state.tune_active = false;
         s_state.tune_result = 0;
         s_state.antenna_select = -1;
