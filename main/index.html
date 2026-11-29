@@ -6752,8 +6752,12 @@ function decShowCall(idx, confirmedText) {
 decMyCallInput.addEventListener('change', () => {
   decMyCallInput.value = decMyCallInput.value.trim().toUpperCase().slice(0,11);
   try { localStorage.setItem(DEC_CALL_KEY, decMyCallInput.value); } catch(e) {}
-  cwChans.forEach(c => decShowCall(c.idx,c.doneEl.textContent));
-  rttyChans.forEach(c => decShowCall(c.idx,c.doneEl.textContent));
+  [0, 1].forEach(idx => {
+    const kind = decCurrent(idx);
+    if (kind === 'cw') decShowCall(idx, cwChans[idx].doneEl.textContent);
+    else if (kind === 'rtty') decShowCall(idx, rttyChans[idx].doneEl.textContent);
+    else decResetCall(idx, '');
+  });
 });
 
 // ============================================================================
