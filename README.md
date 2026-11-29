@@ -726,6 +726,11 @@ listens: it never keys the radio and sends no CAT command.
 
 - Text appears word by word; the last word, still uncertain, is shown in grey
   until it is confirmed. A new station or the end of a transmission starts a new line. `CLEAR` empties the panel.
+- The `DE …` badge shows the likely transmitting station, scored from confirmed text only (after `DE`,
+  repeated calls and calls after a `CQ` group). It ignores provisional grey text and only uses the last 400
+  confirmed characters since the last QSY, decoder change or `CLEAR`. Click the badge to copy the callsign.
+- **My call** is optional and saved in this browser; setting it lowers your own callsign's score. The badge
+  appears for CW and RTTY, not FT8.
 - **Model**: `Narrow` (default) decodes one signal, the tone at the pitch; `Wide` decodes the strongest
   signal between 400 and 1200 Hz, is heavier and needs more CPU (a phone may struggle).
 - **Stream**: how the text is confirmed (the same for MAIN and SUB, kept in this browser).
@@ -787,6 +792,11 @@ front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68
 - **45.45 baud, 170 Hz shift** only (what the model was trained on), ITA2 with LTRS / FIGS and USOS.
 - Text is confirmed in fixed 12 s windows: grey until then. **Stream** `Rapid` / `Normal` / `Precise`: a window
   every 2 / 4 / 8 s, text confirmed after about 4 / 7 / 13 s (`Normal` gives practically the same text as `Precise`).
+- The `DE …` badge shows the likely transmitting station, scored from confirmed text only (after `DE`,
+  repeated calls and calls after a `CQ` group). It ignores provisional grey text and only uses the last 400
+  confirmed characters since the last QSY, decoder change or `CLEAR`. Click the badge to copy the callsign.
+- **My call** is optional and saved in this browser; setting it lowers your own callsign's score. The badge
+  is shared with CW and appears only while CW or RTTY is selected for that receiver.
 - **Mark**: the lower tone of the pair in the audio (Mark in NOR), 2125 Hz by default; the decoder listens at Mark and
   Mark + 170 Hz, shown as **M** (red) and **S** (orange) lines on the receiver's audio scope.
 - **RIG** (on by default): the board reads the radio's **MARK FREQUENCY** menu (both radios) and **POLARITY-RX**
