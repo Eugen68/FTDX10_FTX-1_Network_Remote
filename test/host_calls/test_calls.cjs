@@ -11,7 +11,7 @@ const context = vm.createContext({});
 vm.runInContext(page.slice(start, end) + '\nthis.find = decFindCalls; this.split = decSplitCalls; this.core = decCallCore;', context);
 const find = (text, mine) => context.find(text, mine);
 const check = (text, expected, mine) => assert.equal(find(text, mine).sender, expected);
-const split = (text, mine, sender) => context.split(text, mine, sender).map(s => ({text:s.text,kind:s.kind}));
+const split = (text, mine, sender) => Array.from(context.split(text, mine, sender), s => ({text:s.text,kind:s.kind}));
 const kinds = (text, mine, sender) => split(text,mine,sender).filter(s=>s.kind!=='plain').map(s=>[s.text,s.kind]);
 check('CQ CQ CQ DE YO9VA YO9VA YO9VA PSE K', 'YO9VA');
 { const r=find('YO9VA DE DL1ABC UR 599 001 001 BK'); assert.equal(r.sender,'DL1ABC'); assert.ok(r.calls.some(c=>c.call==='YO9VA')); }
