@@ -645,6 +645,10 @@
   .tx-card #txPanel button:disabled { opacity: .45; cursor: default; }
   .audio-device-row { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .15rem; }
   .audio-device-line { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; }
+  /* FTDX10: in TX & RX SETTINGS it looks like the Microphone row of the TX panel */
+  .tx-card #audioOutPanel { display: flex; width: 100%; margin: 0 0 .6rem; font-size: .7rem; color: #cbd5e1; }
+  .tx-card #audioOutPanel .audio-device-line { width: 100%; }
+  .tx-card #audioOutPanel #audioOutSel { flex: 1 1 auto; max-width: none; }
   .audio-device-row label, #txPanel label:has(#micInSel) { display: inline-flex; align-items: center; gap: .25rem; }
   .audio-device-row select, #txPanel #micInSel { max-width: 12rem; min-width: 5rem; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; font: inherit; font-size: .62rem; padding: .1rem .15rem; }
   .audio-device-row button, #txPanel .audio-device-refresh, #txPanel .audio-device-permission { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; border-radius: 3px; padding: .08rem .3rem; font: inherit; cursor: pointer; }
