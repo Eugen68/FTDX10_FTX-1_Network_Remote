@@ -3056,32 +3056,48 @@ function fillAudioSelect(select, devices, saved, needsPermission) {
   return chosen;
 }
 function audioTxActive() { return txHeld || txKeyed || txOwnsKey || txStopping; }
-async function applyAudioOutput(target = ctx) {
-  if (!target || target.state === 'closed' || typeof target.setSinkId !== 'function') return;
-  try {
-    await target.setSinkId(audioOutSel.value || '');
-    audioOutInfo.textContent = '';
-  } catch (error) {
-    try { await target.setSinkId(''); } catch (ignored) {}
+// A chosen output plays through an <audio> element (HTMLMediaElement.setSinkId) fed by the context, and the
+// context itself renders to no device (sinkId {type: 'none'}). Moving the AudioContext with
+// AudioContext.setSinkId left the sound on the PC speakers as well as on the chosen card in Chrome.
+let playbackEl = null;
+function chosenOutputId() {
+  return audioOutSel.disabled ? '' : (audioOutSel.value || '');
+}
+function newPlaybackContext(rate) {
+  const out = chosenOutputId();
+  let created = null;
+  if (out) {
+    try { created = new AudioContext({ sampleRate: rate, sinkId: { type: 'none' } }); }
+    catch (error) { created = null; }   // no silent sink in this browser: the destination is left unconnected
+  }
+  if (!created) created = new AudioContext({ sampleRate: rate });
+  created.playbackOut = out;
+  return created;
+}
+function closePlaybackElement() {
+  if (!playbackEl) return;
+  try { playbackEl.pause(); playbackEl.srcObject = null; } catch (e) {}
+  playbackEl = null;
+}
+// The end of the playback graph: the context's own output (default device) or the element on the chosen one
+function connectPlaybackOutput(node) {
+  closePlaybackElement();
+  const out = ctx.playbackOut || '';
+  if (!out) { node.connect(ctx.destination); audioOutInfo.textContent = ''; return; }
+  const dest = ctx.createMediaStreamDestination();
+  node.connect(dest);
+  const el = document.createElement('audio');
+  el.autoplay = true;
+  el.srcObject = dest.stream;
+  playbackEl = el;
+  el.setSinkId(out).then(() => el.play()).then(() => {
+    if (playbackEl === el) audioOutInfo.textContent = '';
+  }).catch(() => {
+    if (playbackEl !== el) return;
     audioOutSel.value = '';
     audioOutInfo.textContent = 'Output unavailable; using the system default';
-  }
-}
-// The playback context is created on the chosen output (sinkId) rather than moved there while it runs:
-// moving a running context with setSinkId could leave the sound on the old device as well.
-function newPlaybackContext(rate) {
-  const sinkId = audioOutSel.disabled ? '' : (audioOutSel.value || '');
-  if (sinkId) {
-    try {
-      const created = new AudioContext({ sampleRate: rate, sinkId });
-      audioOutInfo.textContent = '';
-      return created;
-    } catch (error) {
-      audioOutSel.value = '';
-      audioOutInfo.textContent = 'Output unavailable; using the system default';
-    }
-  }
-  return new AudioContext({ sampleRate: rate });
+    restartForOutput();
+  });
 }
 // A new output while playing: restart the stream, so a new context opens on the new device
 function restartForOutput() {
@@ -3104,7 +3120,7 @@ async function refreshAudioDevices(fromDeviceChange = false) {
     const chosenOut = fillAudioSelect(audioOutSel, audioOutputDevices, savedAudioOut, needsPermission);
     fillAudioSelect(micInSel, audioInputDevices, savedMicIn, needsPermission);
     audioOutPermission.hidden = micPermission.hidden = !needsPermission;
-    audioOutSel.disabled = !(window.AudioContext && typeof AudioContext.prototype.setSinkId === 'function');
+    audioOutSel.disabled = !(window.HTMLMediaElement && typeof HTMLMediaElement.prototype.setSinkId === 'function');
     audioOutSel.title = audioOutSel.disabled
       ? 'This browser cannot choose the output: the system chooses it (on Android a USB card is used automatically when plugged in)'
       : 'Where receive audio (MAIN, SUB and AI NR) is played';
@@ -3115,7 +3131,7 @@ async function refreshAudioDevices(fromDeviceChange = false) {
     if (fromDeviceChange && previousOut && !audioOutputDevices.some(device => device.deviceId === previousOut) && !chosenOut) {
       restartForOutput();
       audioOutInfo.textContent = 'Output disconnected; using the system default';
-    } else if (fromDeviceChange && chosenOut && ctx && (ctx.sinkId || '') !== chosenOut) {
+    } else if (fromDeviceChange && chosenOut && ctx && (ctx.playbackOut || '') !== chosenOut) {
       restartForOutput();
     }
     const chosenMic = micInSel.value || '';
@@ -3202,13 +3218,13 @@ async function start() {
     const width = +res.headers.get('X-Bytes-Per-Sample');
     document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' + (width * 8) + 'bit';
 
-    if (ctx && ctx.state !== 'closed' && ctx.sampleRate !== rate) {
-      ctx.close();          // the scope and the decoders assume the context runs at the stream's rate
-      ctx = null;
+    if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
+      ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
+      ctx = null;           // a new output needs a context made for it (see newPlaybackContext)
     }
     if (!ctx || ctx.state === 'closed') {
       ctx = newPlaybackContext(rate);
-    } else await applyAudioOutput(ctx);
+    }
     await ctx.resume();
 
     // Playback bus: the source is split per channel (left = MAIN, right = SUB;
@@ -3227,7 +3243,7 @@ async function start() {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.15;
     merger.connect(limiter);
-    limiter.connect(ctx.destination);
+    connectPlaybackOutput(limiter);
     mediaSessionUpdate(true);
     speakerGains = [0, 1].map((i) => {
       const g = ctx.createGain();
@@ -3381,6 +3397,7 @@ function stop() {
   isUserStopped = true;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
+  closePlaybackElement();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }
   hnBus = null;
   hnRebuild();

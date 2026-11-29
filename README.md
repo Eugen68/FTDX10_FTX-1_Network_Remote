@@ -1138,11 +1138,11 @@ default to 20 ms. `CONFIG_FT8_NTP_SERVER` configures the SNTP server.
 The browser page lets you choose **Audio out** (receive audio, including MAIN, SUB and AI NR) and **Microphone** (the voice source selected by **TX audio → Microphone**). Choices are saved in this browser only. Use the refresh button after connecting a device. Device names may require microphone permission; the page requests it once and immediately stops the permission stream.
 
 - **Chrome / Edge on a PC:** microphone and output-device selection are supported.
-- **Firefox:** microphone selection is supported; output selection is available only in some versions.
+- **Firefox:** microphone and output selection (recent versions).
 - **Safari / iOS:** microphone selection only; output follows the system.
 - **Android:** microphone selection is supported; output follows the USB sound card automatically when plugged in.
 
-Changing **Audio out** while playing restarts the audio stream (a short gap): the page opens its audio on the new device instead of moving the running audio, which could leave the sound on both devices. If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
+A chosen **Audio out** device plays through an audio element on that device, while the page's own audio output stays silent (moving the page's audio with `AudioContext.setSinkId` left the sound on the PC speakers too in Chrome). Changing it while playing restarts the audio stream (a short gap). If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
 
 ### Audio and connection
 
