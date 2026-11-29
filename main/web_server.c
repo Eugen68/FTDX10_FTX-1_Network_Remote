@@ -901,6 +901,29 @@ static esp_err_t status_handler(httpd_req_t *req)
     return send_json(req, json, n, sizeof(json));
 }
 
+static esp_err_t tune_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
+    if (!app_config_tx_enabled()) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX disabled\"}");
+    }
+    cat_state_t state;
+    cat_get_state(&state);
+    if (state.tx_cat || state.tx_radio) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"PTT active\"}");
+    }
+    const esp_err_t err = cat_tune_start(-1);
+    if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
+    if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
+}
+
 static esp_err_t cat_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
@@ -929,7 +952,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
     int n = snprintf(json, sizeof(json),
              "{\"connected\":%s,\"rig\":\"%s\",\"rig_id\":\"%s\",\"dual_rx\":%s,\"can_control\":%s,"
              "\"c4fm\":%s,\"sq_max\":%u,\"freq_min\":%lu,\"freq_max\":%lu,"
-             "\"busy\":%s,\"tx\":%s,\"s_main\":%u,\"s_sub\":%u,"
+             "\"busy\":%s,\"tx\":%s,\"tune_active\":%s,\"tune_result\":\"%s\",\"antenna_select\":%d,\"tuner_type\":[%d,%d],\"s_main\":%u,\"s_sub\":%u,"
              "\"freq_main\":%lu,\"freq_sub\":%lu,"
              "\"mode_main\":\"%s\",\"mode_sub\":\"%s\","
              "\"mode_main_raw\":\"%c\",\"mode_sub_raw\":\"%c\","
@@ -942,6 +965,9 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.sq_max, (unsigned long)st.freq_min, (unsigned long)st.freq_max,
              st.busy ? "true" : "false",
              st.tx ? "true" : "false",
+             st.tune_active ? "true" : "false",
+             st.tune_result == 1 ? "ok" : st.tune_result == 2 ? "hi-swr" : "",
+             st.antenna_select, st.tuner_type[0], st.tuner_type[1],
              st.s_main, st.s_sub,
              (unsigned long)st.freq_main, (unsigned long)st.freq_sub,
              st.mode_main, st.mode_sub,
@@ -2111,6 +2137,7 @@ esp_err_t web_server_start(void)
         {.uri = "/status",     .method = HTTP_GET,  .handler = status_handler},
         {.uri = "/prefs",      .method = HTTP_GET,  .handler = prefs_get_handler},
         {.uri = "/prefs",      .method = HTTP_POST, .handler = prefs_post_handler},
+        {.uri = "/tune",       .method = HTTP_POST, .handler = tune_post_handler},
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
