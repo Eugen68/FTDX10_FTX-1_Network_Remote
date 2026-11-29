@@ -643,7 +643,13 @@
   .tx-card #txPanel button { background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); border: 1px solid #334155;
                              color: #e2e8f0; border-radius: 4px; padding: .3rem .5rem; font: inherit; font-weight: 700; cursor: pointer; }
   .tx-card #txPanel button:disabled { opacity: .45; cursor: default; }
+  .tx-card .tx-action-row { display: flex; gap: .4rem; }
+  .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
+  .tx-card #txTune { border-color: #0d9488; }
+  .tx-card #txTune.is-tuning { background: #991b1b; border-color: #ef4444; color: #fff; }
+  .tx-card #txTuneInfo { color: #94a3b8; }
+  .tx-card #txTuneInfo.is-tuning { color: #f87171; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
@@ -1880,7 +1886,12 @@
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
-    <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+    <div class="tx-action-row">
+      <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+      <button id="txTune" type="button" disabled hidden
+              title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
+    </div>
+    <span id="txTuneInfo" role="status" aria-live="polite"></span>
     <span id="txInfo" role="status"></span>
     <output id="txMeters"></output>
   </section>
@@ -4771,10 +4782,15 @@ freqSubInput.addEventListener('blur', () => { isUserEditingSub = false; });
 // Applied once per change of the reported radio. Nothing here is a safety check: the firmware enforces
 // the frequency range, the squelch range and which receiver exists on its own.
 let rigProfileKey = '';
+let txTuneEnabled = false;
 const txPanel = document.getElementById('txPanel');
 const txPass = document.getElementById('txPass');
 const txConnect = document.getElementById('txConnect');
 const ptt = document.getElementById('txPtt');
+const tuneButton = document.getElementById('txTune');
+const tuneInfo = document.getElementById('txTuneInfo');
+let tuneActive = false;
+let tuneResultTimer = null;
 const txInfo = document.getElementById('txInfo');
 const txTone = document.getElementById('txTone');
 const txLevel = document.getElementById('txLevel');
@@ -4899,6 +4915,9 @@ function txPowerApply(d) {
 
 function updateTxControls() {
   const voice = txTone.value === 'voice';
+  tuneButton.disabled = !txTuneEnabled || tuneActive || txHeld || txKeyed || txStopping;
+  ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
+    (voice && !txHeld && (!mic || voiceSource !== 2));
   micControls.hidden = !voice;
   document.getElementById('txToneLevel').hidden = voice || txTone.value === 'off';
   micToggle.disabled = !txAuthenticated || micOpening;
@@ -4907,8 +4926,6 @@ function updateTxControls() {
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
-  ptt.disabled = !txAuthenticated || txStopping || ft8Pending || ft8Armed ||
-    (voice && !txHeld && (!mic || voiceSource !== 2));
 }
 
 function stopMic() {
@@ -5235,8 +5252,66 @@ function layoutRightColumn(single) {
   }
 }
 
+function updateTuneState(d) {
+  const active = d.tune_active === true;
+  if (active) {
+    clearTimeout(tuneResultTimer);
+    tuneActive = true;
+    tuneInfo.textContent = 'TUNING…';
+    tuneInfo.classList.add('is-tuning');
+    tuneButton.textContent = 'TUNING…';
+    tuneButton.classList.add('is-tuning');
+  } else if (tuneActive) {
+    tuneActive = false;
+    const result = d.tune_result;
+    if (result === 'ok' || result === 'hi-swr') {
+      tuneInfo.textContent = result === 'ok' ? 'TUNE OK' : 'HI-SWR';
+      tuneInfo.classList.remove('is-tuning');
+      tuneButton.textContent = result === 'ok' ? 'TUNE OK' : 'HI-SWR';
+      tuneButton.classList.remove('is-tuning');
+      tuneResultTimer = setTimeout(() => {
+        tuneInfo.textContent = '';
+        tuneButton.textContent = 'TUNE';
+      }, 4000);
+    } else {
+      tuneInfo.textContent = '';
+      tuneButton.textContent = 'TUNE';
+      tuneButton.classList.remove('is-tuning');
+    }
+  }
+  updateTxControls();
+}
+
+tuneButton.addEventListener('click', async () => {
+  if (!txTuneEnabled || tuneActive || txHeld || txKeyed || txStopping || tuneButton.disabled) return;
+  tuneButton.disabled = true;
+  tuneInfo.textContent = 'Starting TUNE…';
+  try {
+    const res = await fetch('/tune', {method: 'POST', headers: CAT_POST_HEADERS, cache: 'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+    tuneActive = true;
+    tuneInfo.textContent = 'TUNING…';
+    tuneInfo.classList.add('is-tuning');
+    tuneButton.textContent = 'TUNING…';
+    tuneButton.classList.add('is-tuning');
+  } catch (error) {
+    tuneInfo.textContent = error.message || 'TUNE failed';
+    tuneButton.textContent = 'TUNE';
+  }
+  updateTxControls();
+});
+
 function applyRigProfile(d) {
   voiceSource = d.connected ? d.tx_voice_source : 0;
+  txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
+  tuneButton.hidden = !d.tx_enabled;
+  const atas = d.rig === 'FTX-1' && d.antenna_select >= 0 &&
+    d.tuner_type?.[d.antenna_select] === 3;
+  tuneButton.title = atas ? 'ATAS is not supported' :
+    'Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.';
+  if (atas) tuneButton.disabled = true;
+  updateTuneState(d);
   micSource.textContent = voiceSource === 2 ? '' : voiceSource !== 1 ? 'Waiting for SSB modulation source'
     : d.rig === 'FTDX10' ? 'Set SSB MOD SOURCE to REAR and REAR SELECT to USB'
     : 'Set SSB MOD SOURCE to USB or AUTO';
