@@ -806,8 +806,11 @@
   .dec-panel:not([data-dec="rtty"]) .dec-rtty { display: none !important; }
   body:not(.uses-ft8) .dec-any-ft8, body:not(.uses-cw) .dec-any-cw, body:not(.uses-rtty) .dec-any-rtty { display: none !important; }
   body:not(.uses-cw):not(.uses-rtty) .dec-any-text { display: none !important; }
-  .dec-panel:not([data-dec="cw"]):not([data-dec="rtty"]) .dec-call { display: none !important; }
-  .dec-call { cursor: pointer; }
+  .dec-call { cursor: pointer; font-weight: bold; white-space: nowrap; }
+  .dec-call-sender { color: #4ade80; }
+  .dec-call-other { color: #fbbf24; }
+  .dec-call-mine { color: #fb923c; }
+  .dec-call.copied::after { content: " COPIED"; color: #94a3b8; font-size: .68em; font-weight: normal; }
   .dec-mycall { width: 5.2em; }
   .rtty-mark { width: 4.6em; }
 
@@ -1481,7 +1484,6 @@
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeMain">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneMain" title="Tone being decoded">—</span>
             <span class="ft8-sync-badge dec-rtty" id="rttyToneMain" title="RTTY tones being decoded (Mark / Space)">—</span>
-            <span class="ft8-sync-badge dec-call" id="decCallMain" title="No confident sender" role="button" tabindex="0">—</span>
           </div>
           <div class="ft8-ctrls">
             <!-- shared by MAIN and SUB: shown while either receiver uses that decoder -->
@@ -1560,7 +1562,6 @@
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeSub">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneSub" title="Tone being decoded">—</span>
             <span class="ft8-sync-badge dec-rtty" id="rttyToneSub" title="RTTY tones being decoded (Mark / Space)">—</span>
-            <span class="ft8-sync-badge dec-call" id="decCallSub" title="No confident sender" role="button" tabindex="0">—</span>
           </div>
           <div class="ft8-ctrls">
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnSub">CLEAR</button>
@@ -6721,42 +6722,76 @@ function decFindCalls(text, myCall) {
   const sender = explicit && explicit.score >= 4 ? explicit.call : best && best.score >= 4 ? best.call : null;
   return {sender, calls};
 }
+function decSplitCalls(text, myCall, sender) {
+  const source = String(text || ''), mine = decCallCore(String(myCall || '').trim().toUpperCase()) || '';
+  const senderCore = decCallCore(String(sender || '').toUpperCase()) || '';
+  const segments = [];
+  const re = /[A-Z0-9]+(?:\\/[A-Z0-9]+){0,2}/gi;
+  let last = 0, match;
+  while ((match = re.exec(source))) {
+    const core = decCallCore(match[0].toUpperCase());
+    if (!core) continue;
+    if (match.index > last) segments.push({text: source.slice(last, match.index), kind: 'plain'});
+    const kind = mine && core === mine ? 'mine' : senderCore && core === senderCore ? 'sender' : 'call';
+    segments.push({text: match[0], kind});
+    last = match.index + match[0].length;
+  }
+  if (last < source.length) segments.push({text: source.slice(last), kind: 'plain'});
+  return segments;
+}
 const DEC_CALL_KEY = 'ftx1.mycall';
 const decCallState = [{from:0},{from:0}];
 const decMyCallInput = document.getElementById('decMyCall');
 try { decMyCallInput.value = localStorage.getItem(DEC_CALL_KEY) || ''; } catch(e) {}
 function decResetCall(idx, confirmedText) {
   decCallState[idx].from = String(confirmedText || '').length;
-  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
-  if (badge) { badge.textContent = '—'; badge.title = 'No confident sender'; }
 }
-function decShowCall(idx, confirmedText) {
+function decRenderConfirmed(el, confirmedText, idx) {
   const text = String(confirmedText || ''), start = Math.max(decCallState[idx].from, text.length - 400);
   const found = decFindCalls(text.slice(start), decMyCallInput.value);
-  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
-  if (!badge) return;
-  badge.textContent = found.sender ? 'DE ' + found.sender : '—';
-  badge.title = 'Also heard: ' + found.calls.filter(c => c.call !== found.sender).map(c => c.call + ' (' + Math.round(c.score*100)/100 + ')').join(', ');
+  const parts = decSplitCalls(text, decMyCallInput.value, found.sender);
+  const fragment = document.createDocumentFragment();
+  parts.forEach((part) => {
+    if (part.kind === 'plain') fragment.appendChild(document.createTextNode(part.text));
+    else {
+      const span = document.createElement('span');
+      span.className = 'dec-call dec-call-' + part.kind;
+      span.textContent = part.text;
+      span.dataset.call = part.text;
+      span.dataset.core = decCallCore(part.text.toUpperCase()) || '';
+      span.title = 'Click: copy · Double-click: QRZ.com';
+      span.setAttribute('role', 'link');
+      fragment.appendChild(span);
+    }
+  });
+  el.replaceChildren(fragment);
 }
-['Main','Sub'].forEach((name,idx) => {
-  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
-  badge.addEventListener('click', () => {
-    const call = badge.textContent.startsWith('DE ') ? badge.textContent.slice(3) : '';
-    if (!call || !navigator.clipboard || !navigator.clipboard.writeText) return;
-    navigator.clipboard.writeText(call).then(() => {
-      const label = 'DE ' + call; badge.textContent = 'COPIED';
-      setTimeout(() => { if (badge.textContent === 'COPIED') badge.textContent = label; }, 900);
+function decBindCallActions(el) {
+  el.addEventListener('click', (event) => {
+    const span = event.target.closest && event.target.closest('.dec-call');
+    if (!span || !el.contains(span)) return;
+    if (!navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(span.dataset.call).then(() => {
+      span.classList.add('copied');
+      setTimeout(() => span.classList.remove('copied'), 850);
     }).catch(() => {});
   });
-});
+  el.addEventListener('dblclick', (event) => {
+    const span = event.target.closest && event.target.closest('.dec-call');
+    if (!span || !el.contains(span)) return;
+    event.preventDefault();
+    const core = span.dataset.core;
+    if (core) window.open('https://www.qrz.com/db/' + encodeURIComponent(core), '_blank', 'noopener,noreferrer');
+  });
+}
+document.querySelectorAll('.cw-done').forEach(decBindCallActions);
 decMyCallInput.addEventListener('change', () => {
   decMyCallInput.value = decMyCallInput.value.trim().toUpperCase().slice(0,11);
   try { localStorage.setItem(DEC_CALL_KEY, decMyCallInput.value); } catch(e) {}
   [0, 1].forEach(idx => {
     const kind = decCurrent(idx);
-    if (kind === 'cw') decShowCall(idx, cwChans[idx].doneEl.textContent);
-    else if (kind === 'rtty') decShowCall(idx, rttyChans[idx].doneEl.textContent);
-    else decResetCall(idx, '');
+    if (kind === 'cw') decRenderConfirmed(cwChans[idx].doneEl, cwChans[idx].doneEl.textContent, idx);
+    else if (kind === 'rtty') decRenderConfirmed(rttyChans[idx].doneEl, rttyChans[idx].doneEl.textContent, idx);
   });
 });
 
