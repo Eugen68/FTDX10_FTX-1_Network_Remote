@@ -6726,7 +6726,7 @@ function decSplitCalls(text, myCall, sender) {
   const source = String(text || ''), mine = decCallCore(String(myCall || '').trim().toUpperCase()) || '';
   const senderCore = decCallCore(String(sender || '').toUpperCase()) || '';
   const segments = [];
-  const re = /[A-Z0-9]+(?:\\/[A-Z0-9]+){0,2}/gi;
+  const re = /[A-Z0-9]+(?:\/[A-Z0-9]+){0,2}/gi;
   let last = 0, match;
   while ((match = re.exec(source))) {
     const core = decCallCore(match[0].toUpperCase());
