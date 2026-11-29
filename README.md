@@ -1142,7 +1142,7 @@ The browser page lets you choose **Audio out** (receive audio, including MAIN, S
 - **Safari / iOS:** microphone selection only; output follows the system.
 - **Android:** microphone selection is supported; output follows the USB sound card automatically when plugged in.
 
-A chosen **Audio out** device plays through an audio element on that device, while the page's own audio output stays silent (moving the page's audio with `AudioContext.setSinkId` left the sound on the PC speakers too in Chrome). Changing it while playing restarts the audio stream (a short gap). If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
+A chosen **Audio out** device plays through an audio element on that device, while the page's own audio output stays silent (moving the page's audio with `AudioContext.setSinkId` left the sound on the PC speakers too in Chrome). Changing it while playing restarts the audio stream (a short gap). If the sound plays on the chosen device and on the PC speakers at the same time, check for an audio mixer program on the PC (for example a Logitech mixer utility): it can copy the browser's sound to other outputs. If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
 
 ### Audio and connection
 
