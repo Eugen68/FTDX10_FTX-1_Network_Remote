@@ -1134,6 +1134,17 @@ default to 20 ms. `CONFIG_FT8_NTP_SERVER` configures the SNTP server.
 - You cannot log in (401), or `Too many failed attempts` (429) is shown: check the ID and password. After 5 failures in a row from the same device (IP address), requests are refused for 60 seconds.
 
 ### Audio and connection
+### Audio / TX panel
+
+The browser page lets you choose **Audio out** (receive audio, including MAIN, SUB and AI NR) and **Microphone** (the voice source selected by **TX audio → Microphone**). Choices are saved in this browser only. Use the refresh button after connecting a device. Device names may require microphone permission; the page requests it once and immediately stops the permission stream.
+
+- **Chrome / Edge on a PC:** microphone and output-device selection are supported.
+- **Firefox:** microphone selection is supported; output selection is available only in some versions.
+- **Safari / iOS:** microphone selection only; output follows the system.
+- **Android:** microphone selection is supported; output follows the USB sound card automatically when plugged in.
+
+If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
+
 
 - `No USB audio device streaming` (HTTP 503): no USB audio input device is connected or recognized. Check `usb_audio` in the serial log.
 - Audio drops out: open `/status` and check the following.
