@@ -6691,7 +6691,7 @@ function decCallCore(token) {
 function decFindCalls(text, myCall) {
   const scores = new Map(), lastLine = new Map();
   let latestDeCall = null;
-  const mine = String(myCall || '').trim().toUpperCase(), myCore = decCallCore(mine) ? mine : '';
+  const mine = String(myCall || '').trim().toUpperCase(), myCore = decCallCore(mine) || '';
   const lines = String(text || '').toUpperCase().split(/[\r\n]+/);
   lines.forEach((line, lineNo) => {
     const tokens = line.split(/[\s,.?=+]+/).filter(Boolean);
