@@ -643,7 +643,8 @@
   .tx-card #txPanel button { background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); border: 1px solid #334155;
                              color: #e2e8f0; border-radius: 4px; padding: .3rem .5rem; font: inherit; font-weight: 700; cursor: pointer; }
   .tx-card #txPanel button:disabled { opacity: .45; cursor: default; }
-  .audio-device-row { display: inline-flex; align-items: center; flex-wrap: wrap; gap: .2rem; }
+  .audio-device-row { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .15rem; }
+  .audio-device-line { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; }
   .audio-device-row label, #txPanel label:has(#micInSel) { display: inline-flex; align-items: center; gap: .25rem; }
   .audio-device-row select, #txPanel #micInSel { max-width: 12rem; min-width: 5rem; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; font: inherit; font-size: .62rem; padding: .1rem .15rem; }
   .audio-device-row button, #txPanel .audio-device-refresh, #txPanel .audio-device-permission { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; border-radius: 3px; padding: .08rem .3rem; font: inherit; cursor: pointer; }
@@ -1461,10 +1462,11 @@
           </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">
-          <label title="Where receive audio (MAIN, SUB and AI NR) is played">Audio out
+          <label for="audioOutSel" class="audio-device-title" title="Where receive audio (MAIN, SUB and AI NR) is played">Audio out</label>
+          <span class="audio-device-line">
             <select id="audioOutSel"><option value="">Default (system)</option></select>
-          </label>
-          <button type="button" id="audioOutRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+            <button type="button" id="audioOutRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+          </span>
           <button type="button" id="audioPermission" class="audio-device-permission" hidden>Allow microphone to see names</button>
           <output id="audioOutInfo" role="status"></output>
         </span>
@@ -3061,6 +3063,26 @@ async function applyAudioOutput(target = ctx) {
     audioOutInfo.textContent = 'Output unavailable; using the system default';
   }
 }
+// The playback context is created on the chosen output (sinkId) rather than moved there while it runs:
+// moving a running context with setSinkId could leave the sound on the old device as well.
+function newPlaybackContext(rate) {
+  const sinkId = audioOutSel.disabled ? '' : (audioOutSel.value || '');
+  if (sinkId) {
+    try {
+      const created = new AudioContext({ sampleRate: rate, sinkId });
+      audioOutInfo.textContent = '';
+      return created;
+    } catch (error) {
+      audioOutSel.value = '';
+      audioOutInfo.textContent = 'Output unavailable; using the system default';
+    }
+  }
+  return new AudioContext({ sampleRate: rate });
+}
+// A new output while playing: restart the stream, so a new context opens on the new device
+function restartForOutput() {
+  if (abort && ctx) { stop(); start(); }
+}
 function maybeReopenMic() {
   if (!pendingMicDeviceChange || audioTxActive()) return;
   pendingMicDeviceChange = false;
@@ -3087,10 +3109,10 @@ async function refreshAudioDevices(fromDeviceChange = false) {
       if (match) { savedAudioOut = {id: match.deviceId, label: match.label}; writeAudioChoice(AUDIO_OUT_KEY, match); }
     }
     if (fromDeviceChange && previousOut && !audioOutputDevices.some(device => device.deviceId === previousOut) && !chosenOut) {
-      if (ctx && typeof ctx.setSinkId === 'function') await applyAudioOutput(ctx);
+      restartForOutput();
       audioOutInfo.textContent = 'Output disconnected; using the system default';
-    } else if (fromDeviceChange && chosenOut && ctx && typeof ctx.setSinkId === 'function') {
-      await applyAudioOutput(ctx);
+    } else if (fromDeviceChange && chosenOut && ctx && (ctx.sinkId || '') !== chosenOut) {
+      restartForOutput();
     }
     const chosenMic = micInSel.value || '';
     if (chosenMic && savedMicIn && chosenMic !== savedMicIn.id) {
@@ -3127,7 +3149,7 @@ audioOutSel.addEventListener('change', () => {
   const device = audioOutputDevices.find(item => item.deviceId === audioOutSel.value);
   savedAudioOut = device ? {id: device.deviceId, label: device.label} : {id: '', label: ''};
   writeAudioChoice(AUDIO_OUT_KEY, device || null);
-  applyAudioOutput(ctx);
+  restartForOutput();
 });
 micInSel.addEventListener('change', () => {
   if (audioTxActive()) {
@@ -3181,9 +3203,8 @@ async function start() {
       ctx = null;
     }
     if (!ctx || ctx.state === 'closed') {
-      ctx = new AudioContext({ sampleRate: rate });
-    }
-    await applyAudioOutput(ctx);
+      ctx = newPlaybackContext(rate);
+    } else await applyAudioOutput(ctx);
     await ctx.resume();
 
     // Playback bus: the source is split per channel (left = MAIN, right = SUB;

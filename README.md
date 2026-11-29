@@ -1142,7 +1142,7 @@ The browser page lets you choose **Audio out** (receive audio, including MAIN, S
 - **Safari / iOS:** microphone selection only; output follows the system.
 - **Android:** microphone selection is supported; output follows the USB sound card automatically when plugged in.
 
-If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
+Changing **Audio out** while playing restarts the audio stream (a short gap): the page opens its audio on the new device instead of moving the running audio, which could leave the sound on both devices. If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
 
 ### Audio and connection
 
