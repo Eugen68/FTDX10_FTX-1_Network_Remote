@@ -3056,22 +3056,30 @@ function fillAudioSelect(select, devices, saved, needsPermission) {
   return chosen;
 }
 function audioTxActive() { return txHeld || txKeyed || txOwnsKey || txStopping; }
-// A chosen output plays through an <audio> element (HTMLMediaElement.setSinkId) fed by the context, and the
-// context itself renders to no device (sinkId {type: 'none'}). Moving the AudioContext with
-// AudioContext.setSinkId left the sound on the PC speakers as well as on the chosen card in Chrome.
+// A chosen output: where AudioContext takes a sinkId (Chrome, Edge) the context is created on that device.
+// Elsewhere (Firefox) it plays through an <audio> element (HTMLMediaElement.setSinkId) fed by the context,
+// whose own output is not connected. In Chrome the element path stayed silent on one PC, so it is only
+// the fallback. The context is created for its device, never moved while it runs.
 let playbackEl = null;
 function chosenOutputId() {
   return audioOutSel.disabled ? '' : (audioOutSel.value || '');
 }
 function newPlaybackContext(rate) {
   const out = chosenOutputId();
-  let created = null;
-  if (out) {
-    try { created = new AudioContext({ sampleRate: rate, sinkId: { type: 'none' } }); }
-    catch (error) { created = null; }   // no silent sink in this browser: the destination is left unconnected
+  let created = null, direct = false;
+  if (out && typeof AudioContext.prototype.setSinkId === 'function') {
+    try { created = new AudioContext({ sampleRate: rate, sinkId: out }); direct = true; }
+    catch (error) { created = null; }   // the element path below
   }
   if (!created) created = new AudioContext({ sampleRate: rate });
   created.playbackOut = out;
+  created.playbackDirect = direct;
+  if (direct) created.addEventListener('error', () => {   // the device went away or cannot be opened
+    if (ctx !== created) return;
+    audioOutSel.value = '';
+    audioOutInfo.textContent = 'Output unavailable; using the system default';
+    restartForOutput();
+  });
   return created;
 }
 function closePlaybackElement() {
@@ -3083,7 +3091,7 @@ function closePlaybackElement() {
 function connectPlaybackOutput(node) {
   closePlaybackElement();
   const out = ctx.playbackOut || '';
-  if (!out) { node.connect(ctx.destination); audioOutInfo.textContent = ''; return; }
+  if (!out || ctx.playbackDirect) { node.connect(ctx.destination); audioOutInfo.textContent = ''; return; }
   const dest = ctx.createMediaStreamDestination();
   node.connect(dest);
   const el = document.createElement('audio');
@@ -3120,7 +3128,8 @@ async function refreshAudioDevices(fromDeviceChange = false) {
     const chosenOut = fillAudioSelect(audioOutSel, audioOutputDevices, savedAudioOut, needsPermission);
     fillAudioSelect(micInSel, audioInputDevices, savedMicIn, needsPermission);
     audioOutPermission.hidden = micPermission.hidden = !needsPermission;
-    audioOutSel.disabled = !(window.HTMLMediaElement && typeof HTMLMediaElement.prototype.setSinkId === 'function');
+    audioOutSel.disabled = !(typeof AudioContext.prototype.setSinkId === 'function' ||
+                             (window.HTMLMediaElement && typeof HTMLMediaElement.prototype.setSinkId === 'function'));
     audioOutSel.title = audioOutSel.disabled
       ? 'This browser cannot choose the output: the system chooses it (on Android a USB card is used automatically when plugged in)'
       : 'Where receive audio (MAIN, SUB and AI NR) is played';
