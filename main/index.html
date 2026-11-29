@@ -1502,7 +1502,7 @@
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnMain">CLEAR</button>
-            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio. On the FTDX10's ACC scope: find the nearest pair in the RF spectrum and tune the radio onto it">A-TUNE</button>
             <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnMain">CLEAR</button>
           </div>
         </div>
@@ -1557,7 +1557,7 @@
           <div class="ft8-ctrls">
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnSub">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnSub">CLEAR</button>
-            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio. On the FTDX10's ACC scope: find the nearest pair in the RF spectrum and tune the radio onto it">A-TUNE</button>
             <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnSub">CLEAR</button>
           </div>
         </div>
@@ -6493,9 +6493,57 @@ function rttyNearestPair(pairs, low) {
               .reduce((best, p) => !best || Math.abs(p.low - low) < Math.abs(best.low - low) ? p : best, null);
 }
 
+// ---- A-TUNE on the FTDX10's ACC scope: the RTTY pair nearest to where the decoder listens, found in the
+// radio's RF spectrum (the whole span, not only the audio passband), then the radio is tuned onto it so the
+// pair lands on the decoder's tones (RIG / Mark): in RTTY-L the VFO goes on its Mark, the upper RF tone.
+const ACC_STEP_DB = 0.42;   // one ACC level step (see ACC_MIN_RANGE)
+
+function rttyAccPick(levels, row, mode, markRef, lowAudio) {
+  const f0 = row.center - 425 * row.span / 791, f1 = row.center + 424 * row.span / 791;
+  const step = (f1 - f0) / (ACC_POINTS - 1);
+  const mag = Array.from(levels, (v) => Math.pow(10, v * ACC_STEP_DB / 20));
+  const pairs = rttyFindPairs(mag, step, 0, (ACC_POINTS - 1) * step - RTTY_SHIFT, RTTY_SHIFT, 16, 25, 2.5)
+    .map((p) => ({ ...p, low: f0 + p.low }));                              // lower RF tone
+  // Which RF tone is the decoder's lower audio tone, and where that tone sits for VFO = 0
+  const at0 = rttyAudioToRf(mode, markRef, 0, markRef), up = rttyAudioToRf(mode, markRef + RTTY_SHIFT, 0, markRef) > at0;
+  if (at0 === null) return null;
+  const nowLowRf = rttyAudioToRf(mode, lowAudio, row.vfo, markRef);
+  const nowCentre = up ? nowLowRf + RTTY_SHIFT / 2 : nowLowRf - RTTY_SHIFT / 2;
+  const best = rttyNearestPair(pairs.map((p) => ({ ...p, low: p.low + RTTY_SHIFT / 2 })), nowCentre);   // by centre
+  if (!best) return { pairs: 0 };
+  const lowRf = best.low - RTTY_SHIFT / 2;
+  return { pairs: pairs.length, vfo: Math.round((up ? lowRf : lowRf + RTTY_SHIFT) - at0) };
+}
+
+async function rttyAtuneAcc() {
+  const c = rttyChans[0], r0 = accState.row;
+  const fail = (text) => { c.atuneBtn.textContent = text; setTimeout(() => { c.atuneBtn.textContent = 'A-TUNE'; }, 2000); };
+  if (!r0) return fail('NO ACC');
+  if (r0.span > 20000) return fail('SPAN <= 20k');
+  c.atuneBtn.disabled = true;
+  c.atuneBtn.textContent = '…';
+  // About 1 s of the ACC levels (already a short running average), averaged again
+  const sum = new Float64Array(ACC_POINTS);
+  let n = 0;
+  for (; n < 10; n++) {
+    if (!accState.row || accState.row.center !== r0.center || accState.row.span !== r0.span) break;
+    accState.refined.forEach((v, i) => { sum[i] += v; });
+    await new Promise((res) => setTimeout(res, 100));
+  }
+  c.atuneBtn.disabled = false;
+  c.atuneBtn.textContent = 'A-TUNE';
+  if (n < 3) return fail('MOVED');
+  const markRef = (rttySettings.rig && rttyRadio.mark) || rttySettings.mark;
+  const pick = rttyAccPick(Array.from(sum, (v) => v / n), accState.row, rxMode(0), markRef, rttyLowFor(0));
+  if (!pick || !pick.vfo) return fail(pick ? 'NO PAIR' : 'RTTY MODE');
+  rttySetLow(0, null);             // the decoder goes back to RIG / Mark: the pair lands there after the QSY
+  if (pick.vfo > 30000 && pick.vfo < 75000000) setFreq(false, pick.vfo);
+}
+
 async function rttyAtune(idx) {
   const c = rttyChans[idx];
   if (c.atuneBtn.disabled) return;
+  if (idx === 0 && scopes[0] && scopes[0].source === 'acc') { rttyAtuneAcc(); return; }
   c.atuneBtn.disabled = true;
   c.atuneBtn.textContent = '…';
   const s = await rttyAveragedSpectrum(idx);

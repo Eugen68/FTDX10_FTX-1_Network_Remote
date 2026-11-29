@@ -125,4 +125,23 @@ assert.equal(rctx.f('FM', 1500, 145000000, 2125), null);
   assert.equal(c9.f(pairs, 2500).low, 2600);
 }
 
-console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE (nearest pair), ACC RF mapping');
+// 10. A-TUNE on the ACC scope: a pair in the RF spectrum, the radio tuned so its Mark lands on the decoder's Mark
+{
+  const c10 = vm.createContext({ ACC_POINTS: 850, RTTY_SHIFT: 170 });
+  vm.runInContext(section('function rttyAudioToRf(', 'function rttyWorkerSource()') + section('function rttyFindPairs(', "// This receiver's current spectrum") +
+                  section('function rttyNearestPair(', 'async function rttyAtuneAcc()').replace('const ACC_STEP_DB', 'var ACC_STEP_DB') + 'this.pick = rttyAccPick;', c10);
+  // 10 kHz span around 5.3655 MHz, VFO 5.365500; a station with tones at 5.364830 / 5.365000 (as in the owner's
+  // screenshot, 500 Hz below the VFO); levels in ACC steps: noise ~60, the station ~95
+  const row = { center: 5365500, span: 10000, vfo: 5365500 };
+  const f0 = row.center - 425 * row.span / 791, step = (row.span * 849 / 791) / 849;
+  let sd = 9; const rnd = () => { sd = (sd * 1103515245 + 12345) >>> 0; return sd / 4294967296; };
+  const lv = Array.from({ length: 850 }, () => 60 + 4 * rnd());
+  [5364830, 5365000].forEach((hz) => { const i = Math.round((hz - f0) / step); lv[i] = 95; lv[i - 1] = 85; lv[i + 1] = 85; });
+  const pRttyL = c10.pick(lv, row, 'RTTY-LSB', 2125, 2125);
+  assert.ok(Math.abs(pRttyL.vfo - 5365000) <= 13, 'RTTY-L: VFO on the upper (Mark) tone (' + pRttyL.vfo + ')');
+  const pRttyU = c10.pick(lv, row, 'RTTY-USB', 2125, 2125);
+  assert.ok(Math.abs(pRttyU.vfo - 5364830) <= 13, 'RTTY-U: VFO on the lower tone (' + pRttyU.vfo + ')');
+  assert.equal(c10.pick(lv, row, 'FM', 2125, 2125), null, 'no QSY outside a mode with a known audio <-> RF map');
+}
+
+console.log('RTTY decoder: worker source, front end (NOR / REV), ITA2, steps, merger, mirror, A-TUNE (nearest pair, audio and ACC), ACC RF mapping');

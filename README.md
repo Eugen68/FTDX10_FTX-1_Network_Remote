@@ -799,7 +799,10 @@ front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68
 - On the FTDX10's **ACC scope** (the radio's RF spectrum) the M / S lines are drawn at their RF frequencies: in RTTY
   the radio shows the Mark frequency, so the MARK FREQUENCY tone is the VFO line and Space is 170 Hz below it in
   RTTY-L (above in RTTY-U). A click on the ACC scope still tunes the radio: click a signal's Mark trace and, in RTTY
-  mode, it lands on the decoder's tones. A-TUNE works on the receiver's audio (the signal must be in the passband).
+  mode, it lands on the decoder's tones. **A-TUNE on the ACC scope** looks for the RTTY pair nearest to the decoder in the
+  radio's RF spectrum (the whole span, up to SPAN 20k; averaged over about 1 s) and **tunes the radio** onto it: in RTTY-L
+  the VFO goes on the pair's Mark (the upper RF tone), so the pair lands on the decoder's tones (RIG / Mark). On the audio
+  scope A-TUNE only moves the decoder and never changes the radio's frequency.
 - Changing frequency (150 Hz or more), mode or VFO starts a new line and forgets a tuned pair.
 - Like the CW decoder, the model (5.7 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
   versions on first use, checked against their SHA-256 and kept in the browser's cache.
