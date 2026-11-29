@@ -82,7 +82,11 @@ typedef struct {
     bool tx_cat;
     bool tx_radio;
     bool tx_radio_known;
-    bool tx;                /*!< The radio is transmitting (RI P4 = 1) */
+    bool tx;
+    bool tune_active;       /*!< Antenna tuner is running */
+    uint8_t tune_result;    /*!< 0 none, 1 OK, 2 HI-SWR */
+    int8_t antenna_select;  /*!< FTX-1 EX030704: 0 ANT1, 1 ANT2, -1 unread */
+    int8_t tuner_type[2];   /*!< FTX-1 EX030701/EX030702: 0 INT, 1 INT(FAST), 2 EXT, 3 ATAS, -1 unread */                /*!< The radio is transmitting (RI P4 = 1) */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */
     uint8_t s_sub;          /*!< S meter, SUB side, 0-255 */
     uint32_t freq_main;     /*!< Frequency in Hz (MAIN/VFO-A) */
@@ -213,6 +217,9 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size);
  * reports. Only with remote TX enabled, and called only from the authenticated TX panel. It never keys the radio.
  */
 esp_err_t cat_set_tx_power(unsigned watts);
+
+/** Start the radio's selected antenna tuner. FTX-1: -1 auto-select, 0 internal, 1 external. */
+esp_err_t cat_tune_start(int ftx1_tuner_p1);
 
 /** @brief Swap the MAIN and SUB VFOs (CAT "SV") */
 esp_err_t cat_swap_vfo(void);
