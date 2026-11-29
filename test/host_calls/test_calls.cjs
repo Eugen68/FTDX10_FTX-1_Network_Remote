@@ -14,6 +14,8 @@ const check = (text, expected, mine) => assert.equal(find(text, mine).sender, ex
 check('CQ CQ CQ DE YO9VA YO9VA YO9VA PSE K', 'YO9VA');
 { const r=find('YO9VA DE DL1ABC UR 599 001 001 BK'); assert.equal(r.sender,'DL1ABC'); assert.ok(r.calls.some(c=>c.call==='YO9VA')); }
 { const r=find('YO9VA DE DL1ABC UR 599 001 001 BK','YO9VA'); assert.equal(r.sender,'DL1ABC'); assert.ok(r.calls.find(c=>c.call==='YO9VA').score<0); }
+{ const r=find('CQ DE YO9VA/P YO9VA/P','YO9VA'); assert.ok(r.calls.find(c=>c.call==='YO9VA/P').score<0); }
+{ const r=find('CQ DE YO9VA/P YO9VA/P','YO9VA/P'); assert.ok(r.calls.find(c=>c.call==='YO9VA/P').score<0); }
 check('CQ TEST OK2XYZ OK2XYZ','OK2XYZ');
 { const r=find('5NN 599 001 TU 73 QTH PLOIESTI'); assert.equal(r.sender,null); assert.equal(r.calls.length,0); }
 check('CQ DE DL/YO9VA/P','DL/YO9VA/P');
