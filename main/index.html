@@ -6860,7 +6860,7 @@ function hamCallRecognize(word, myCall, data) {
 function hamCallSplitText(text, myCall, data) {
   const source = String(text || ''), out = [];
   let last = 0, m;
-  const re = /\S+/g;
+  const re = /[^ \n\r\t]+/g;
   while ((m = re.exec(source))) {
     const match = hamCallRecognize(m[0], myCall, data);
     if (!match) continue;
