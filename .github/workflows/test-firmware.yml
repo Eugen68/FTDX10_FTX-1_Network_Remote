@@ -1,0 +1,40 @@
+name: Test firmware 1.9.90
+
+on:
+  push:
+    branches:
+      - feature/decoder-callsign
+  pull_request:
+    branches:
+      - main
+    paths:
+      - 'main/**'
+      - 'components/**'
+      - 'managed_components/**'
+      - 'sdkconfig.defaults'
+      - 'partitions.csv'
+      - 'dependencies.lock'
+      - 'tools/make_test_zip.sh'
+      - '.github/workflows/test-firmware.yml'
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Build test firmware in ESP-IDF 6.1
+        run: |
+          docker run --rm \
+            -v "$GITHUB_WORKSPACE:/project" \
+            -w /project \
+            espressif/idf:v6.1 \
+            bash -lc "apt-get update && apt-get install -y zip && idf.py set-target esp32s3 && tools/make_test_zip.sh 1.9.90"
+      - name: Upload test firmware ZIP
+        uses: actions/upload-artifact@v4
+        with:
+          name: ftdx10-ftx1-test-firmware-1.9.90
+          path: dist/fw-1.9.90.zip
+          if-no-files-found: error
+          retention-days: 14
