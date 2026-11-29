@@ -4783,6 +4783,7 @@ freqSubInput.addEventListener('blur', () => { isUserEditingSub = false; });
 // the frequency range, the squelch range and which receiver exists on its own.
 let rigProfileKey = '';
 let txTuneEnabled = false;
+let tuneUnsupported = false;
 const txPanel = document.getElementById('txPanel');
 const txPass = document.getElementById('txPass');
 const txConnect = document.getElementById('txConnect');
@@ -4915,7 +4916,7 @@ function txPowerApply(d) {
 
 function updateTxControls() {
   const voice = txTone.value === 'voice';
-  tuneButton.disabled = !txTuneEnabled || tuneActive || txHeld || txKeyed || txStopping;
+  tuneButton.disabled = !txTuneEnabled || tuneUnsupported || tuneActive || txHeld || txKeyed || txStopping;
   ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
     (voice && !txHeld && (!mic || voiceSource !== 2));
   micControls.hidden = !voice;
@@ -5306,11 +5307,13 @@ function applyRigProfile(d) {
   voiceSource = d.connected ? d.tx_voice_source : 0;
   txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
   tuneButton.hidden = !d.tx_enabled;
-  const atas = d.rig === 'FTX-1' && d.antenna_select >= 0 &&
-    d.tuner_type?.[d.antenna_select] === 3;
-  tuneButton.title = atas ? 'ATAS is not supported' :
+  const selectedTuner = d.rig === 'FTX-1' && d.antenna_select >= 0
+    ? d.tuner_type?.[d.antenna_select] : null;
+  const atas = selectedTuner === 3;
+  tuneUnsupported = d.rig === 'FTX-1' && selectedTuner !== 0 && selectedTuner !== 1 && selectedTuner !== 2;
+  tuneButton.title = atas ? 'ATAS is not supported' : tuneUnsupported
+    ? 'Waiting for the radio tuner selection' :
     'Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.';
-  if (atas) tuneButton.disabled = true;
   updateTuneState(d);
   micSource.textContent = voiceSource === 2 ? '' : voiceSource !== 1 ? 'Waiting for SSB modulation source'
     : d.rig === 'FTDX10' ? 'Set SSB MOD SOURCE to REAR and REAR SELECT to USB'
