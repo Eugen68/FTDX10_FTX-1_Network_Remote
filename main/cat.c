@@ -560,6 +560,7 @@ static bool cat_usb_ready(void)
 
 /* Set only by cat_tune_start(): AC tuning writes never pass through network CAT or the console. */
 static bool s_tune_write;
+static atomic_bool s_tune_pending;
 static bool s_tune_saw_tx;
 
 static bool all_digits(const char *s, size_t n)
@@ -941,7 +942,10 @@ static bool side_answer_expected_locked(int kind, unsigned side)
 
 static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_kind_t kind, bool keyed_poll)
 {
-    if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS)) {
+    const bool tune_cmd = atomic_load(&s_tune_pending) &&
+                          (strcmp(cmds, "AC002;") == 0 || strcmp(cmds, "AC003;") == 0 ||
+                           strcmp(cmds, "AC103;") == 0);
+    if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS) && !tune_cmd) {
         ESP_LOGE(TAG, "Blocked a CAT command that is not on the allow-list");
         if (cmds != NULL) {
             log_cmds('T', CAT_LOG_BLOCKED, cmds);
@@ -2024,6 +2028,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             }
             ESP_LOGI(TAG, "Sending CAT command: %s", item.cmd);
             const esp_err_t err = cat_tx(dev, item.cmd);
+            if (strncmp(item.cmd, "AC", 2) == 0) atomic_store(&s_tune_pending, false);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "CAT write failed (%s): %s", item.cmd, esp_err_to_name(err));
                 report_queued_write_failure(item.cmd, err);
@@ -2790,6 +2795,10 @@ static bool s_power_write;
 
 static esp_err_t cat_enqueue_item(const char *cmd, unsigned ticket, bool sub, bool require_active)
 {
+    if (strncmp(cmd, "AC", 2) == 0 && cmd[2] != ';' && !s_tune_write) {
+        ESP_LOGE(TAG, "Refused a tuner write outside the authenticated web action");
+        return ESP_ERR_NOT_SUPPORTED;
+    }
     if (strncmp(cmd, "PC", 2) == 0 && cmd[2] != ';' && !s_power_write) {
         ESP_LOGE(TAG, "Refused a TX power write outside the TX panel");
         return ESP_ERR_NOT_SUPPORTED;
@@ -2944,8 +2953,10 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
     }
 
     s_tune_write = true;
+    atomic_store(&s_tune_pending, true);
     const esp_err_t err = cat_enqueue(cmd);
     s_tune_write = false;
+    if (err != ESP_OK) atomic_store(&s_tune_pending, false);
     if (err == ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_state.tune_active = true;
