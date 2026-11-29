@@ -24,6 +24,7 @@ const context = vm.createContext({
   rxFreq: (idx) => rx[idx].f,
   rxMode: (idx) => rx[idx].m,
   cwShowTone: () => {},
+  decResetCall: () => {},
 });
 vm.runInContext(code, context);
 const poll = (f, m, idx = 0) => { rx[idx].f = f; rx[idx].m = m; const n = sent.length; context.cwTrackRx(); return sent.length - n; };
