@@ -8618,6 +8618,7 @@ const RT_STEP_S = { fast: 2, normal: 4, precise: 8 };
 const RT_PREVIEW_MS = 2000;
 const RT_BUF = RT_WINDOW + 20 * RT_RATE;            // kept audio: a window and the steps behind it
 const RT_RETUNE_HZ = 20;                            // a larger move of the tones restarts the stream
+const RT_GAP = 2 * RT_RATE;                         // no character for 2 s: the next text starts after a space
 const rtHop = (s) => Math.min(Math.max(Math.round(s * RT_RATE / RT_OUT_HOP), 1), RT_WINDOW / RT_OUT_HOP) * RT_OUT_HOP;
 
 // ---- Front end (port of RttyFrontEnd.cs): the pair centred on `centre` Hz -> complex baseband, low-pass
@@ -8809,6 +8810,22 @@ function rtIta2(state, codes) {
   return text.replace(/\x07/g, '').replace(/\r/g, '');
 }
 
+// ITA2 for confirmed tokens. A pause on air (no printed character for `gap` samples) becomes a space, so
+// the next over does not run into the last word ("YO3YX" then "RST 599" gave "YO3YXRST 599").
+// state.lastSample / state.lastChar carry across calls.
+function rtIta2Gaps(state, tokens, gap) {
+  let text = '';
+  for (const t of tokens) {
+    const ch = rtIta2(state, [t.code]);
+    if (!ch) continue;
+    if (state.lastSample !== undefined && t.sample - state.lastSample > gap &&
+        !/\s/.test(state.lastChar) && !/^\s/.test(ch)) text += ' ';
+    text += ch;
+    state.lastSample = t.sample; state.lastChar = ch.slice(-1);
+  }
+  return text;
+}
+
 // Mirror-pad to `length` (numpy "symmetric"), for the preview of a tail shorter than a window
 function rtMirror(x, length) {
   if (x.length >= length) return x.subarray(x.length - length);
@@ -8879,7 +8896,7 @@ async function rtProcess(c) {
     c.nextWin = start + rtHop(RT_STEP_S[rtCfg.stream] || RT_STEP_S.normal);
     if (committed.length) c.lastCommitted = committed[committed.length - 1].sample;
     rtDrop(c, c.lastWin);
-    const commit = rtIta2(c.ita2, committed.map((t) => t.code));
+    const commit = rtIta2Gaps(c.ita2, committed, RT_GAP);
     // The grey text shown so far may hold what was just confirmed: until the next preview, show only the
     // merger's tokens still waiting
     const after = Math.max(c.merger.cutoff, c.lastCommitted + RT_TOL);

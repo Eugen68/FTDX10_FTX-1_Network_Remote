@@ -27,7 +27,7 @@ assert.ok(!src.includes('const cwChans'), 'no CW streaming state in the RTTY wor
 const posted = [];
 const w = vm.createContext({ self: { postMessage: (m) => posted.push(m) }, setInterval: () => 0, setTimeout: () => 0,
                              crypto: {}, caches: undefined, fetch: () => { throw new Error('no network in tests'); }, URL, Blob: class {} });
-vm.runInContext(src + '\nthis.api = { RtFrontEnd, rtIta2, rtHop, RtMerger, rtMirror, rtSpectrogram, CW_ASSETS, RT_RATE, RT_TOL, RT_EDGE, RT_WINDOW };', w);
+vm.runInContext(src + '\nthis.api = { RtFrontEnd, rtIta2, rtIta2Gaps, rtHop, RtMerger, rtMirror, rtSpectrogram, CW_ASSETS, RT_RATE, RT_TOL, RT_EDGE, RT_WINDOW, RT_GAP };', w);
 const api = w.api;
 assert.match(api.CW_ASSETS.rtty.path, /^\/gh\/e04\/DeepRTTY@[0-9a-f]{40}\/model\.onnx$/);
 assert.match(api.CW_ASSETS.rtty.sha, /^[0-9a-f]{64}$/);
@@ -60,6 +60,26 @@ for (const [inHz, nor, rev] of [[2125, 715, 885], [2295, 885, 715]]) {
   assert.equal(api.rtIta2(st, [1, 10]), '34');
   assert.equal(api.rtIta2(st, [4, 1]), ' E');
   assert.equal(api.rtIta2({ figures: false, usos: true }, [8, 2, 31, 14, 23]), '\nCQ');
+}
+
+// 3b. A pause of more than 2 s between printed characters starts the next text after a space
+{
+  const C = 7.5 / 45.45 * api.RT_RATE;   // one character
+  const toks = (codes, from) => codes.map((code, i) => ({ code, sample: from + i * C }));
+  const st = { figures: false, usos: true };
+  // YO3YX, then RST after a 3 s pause: a space between them
+  assert.equal(api.rtIta2Gaps(st, toks([21, 24, 27, 1, 31, 21, 29], 0), api.RT_GAP), 'YO3YX');
+  assert.equal(api.rtIta2Gaps(st, toks([10, 5, 16], 6 * C + 3 * api.RT_RATE), api.RT_GAP), ' RST');
+  // back to back (and a short pause): no space added
+  const st2 = { figures: false, usos: true };
+  assert.equal(api.rtIta2Gaps(st2, toks([14, 23], 0).concat(toks([14, 23], 1 * C + api.RT_RATE)), api.RT_GAP), 'CQCQ');
+  // a pause after a space or before a new line adds nothing
+  const st3 = { figures: false, usos: true };
+  assert.equal(api.rtIta2Gaps(st3, toks([14, 23, 4], 0).concat(toks([2, 14], 3 * C + 5 * api.RT_RATE)), api.RT_GAP), 'CQ \nC');
+  // LTRS / FIGS (idle) do not count as printed characters: the gap is measured between letters
+  const st4 = { figures: false, usos: true };
+  const idle = toks(Array(30).fill(31), 2 * C);   // 30 x LTRS, about 5 s
+  assert.equal(api.rtIta2Gaps(st4, toks([14, 23], 0).concat(idle, toks([15], 32 * C)), api.RT_GAP), 'CQ K');
 }
 
 // 4. Window steps on the 48-sample output grid
