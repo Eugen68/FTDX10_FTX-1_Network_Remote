@@ -13,7 +13,7 @@ const scoreStart = page.indexOf('function decFindCalls(text)', portEnd);
 const scoreEnd = page.indexOf('function decRenderConfirmed', scoreStart);
 assert.ok(scoreStart > portEnd && scoreEnd > scoreStart, 'sender scoring section');
 const context = vm.createContext({ console, Math, Set, Map, TextDecoder });
-vm.runInContext(port + '\nconst decMyCallInput={value:""};\n' +
+vm.runInContext(port + '\nlet hamCallData=null;\nconst decMyCallInput={value:""};\n' +
   page.slice(scoreStart, scoreEnd) +
   '\nthis.api={hamCallParse,hamCallAndroidFormat,hamCallLoadCty,hamCallLoadMaster,hamCallRecognize,hamCallSplitText,decFindCalls};', context);
 const api = context.api;
@@ -54,7 +54,7 @@ assert.deepEqual(fallbackSegments, [
   ['CQ DE ',null], ['YO9VA','FormatOnly'], [', 599\n73',null]
 ]);
 const senderCtx = vm.createContext({ console, Math, Set, Map });
-vm.runInContext(port + '\nconst decMyCallInput={value:"YO9VA"};\n' +
+vm.runInContext(port + '\nlet hamCallData=null;\nconst decMyCallInput={value:"YO9VA"};\n' +
   page.slice(scoreStart, scoreEnd) + '\nthis.find=decFindCalls;', senderCtx);
 const find = (text) => senderCtx.find(text);
 assert.equal(find('CQ CQ TEST DE DL1ABC DL1ABC K').sender, 'DL1ABC');
