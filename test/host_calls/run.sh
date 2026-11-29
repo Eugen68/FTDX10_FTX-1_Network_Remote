@@ -4,6 +4,7 @@ set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 data="$here/data"
 mkdir -p "$data"
+rm -f "$data/cty.dat" "$data/master.scp" "$data/android_callsigns.txt"
 commit=be00a709e2cc16dbb4eb59c16e0c491cfd89239f
 base="https://cdn.jsdelivr.net/gh/Eugen68/HamCallsign@$commit/src/HamCallsign/Data"
 download_ok=1
