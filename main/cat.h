@@ -59,6 +59,8 @@ typedef struct {
     bool rx_vfo_sub;
     int8_t width_code[2];     /*!< SH code for each receiver, -1 if unavailable */
     int8_t key_pitch;         /*!< CW key pitch, KP code 0-75 (300-1050 Hz in 10 Hz steps), -1 if unread */
+    int8_t rtty_mark_code;    /*!< RTTY MARK FREQUENCY menu digit as read (see cat_rtty_mark_hz), -1 if unread */
+    int8_t rtty_pol_code;     /*!< RTTY POLARITY-RX menu digit (FTDX10: 0 NOR, 1 REV), -1 if unread or none */
     uint8_t pa_bands;         /*!< PA P1 values: 1 (FTDX10), 3 (FTX-1: HF/50, VHF, UHF), 0 = no front-end controls */
     uint8_t att_max;          /*!< Highest attenuator value: 3 (FTDX10: 6/12/18 dB), 1 (FTX-1: ON) */
     int8_t preamp[3];         /*!< PA per P1: 0 IPO, 1 AMP1, 2 AMP2 (HF/50); VHF/UHF 0 OFF, 1 ON; -1 unread */
@@ -257,6 +259,16 @@ esp_err_t cat_zero_in(bool sub);
 
 /** @brief IF shift (CAT "IS"), -1200..+1200 Hz in 20 Hz steps */
 esp_err_t cat_set_if_shift(bool sub, int hz);
+
+/**
+ * @brief The RTTY mark tone in Hz from the MARK FREQUENCY menu digit, or 0 if unknown.
+ * FTX-1: 0 = 1275, 1 = 2125. The FTDX10 manual lists "1: 1275 Hz 2: 2125 Hz" next to a 0-based SHIFT list
+ * with two "1:" entries, so 0 / 1 are read as on the FTX-1 and 2 as 2125 too.
+ */
+static inline int cat_rtty_mark_hz(const cat_state_t *s)
+{
+    return s->rtty_mark_code == 0 ? 1275 : (s->rtty_mark_code == 1 || s->rtty_mark_code == 2) ? 2125 : 0;
+}
 
 /** @brief Receiver filter width (CAT "SH"): code 0 (the mode's default) - 23, see the radio's bandwidth chart */
 esp_err_t cat_set_width(bool sub, uint8_t code);

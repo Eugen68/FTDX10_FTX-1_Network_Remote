@@ -991,7 +991,8 @@ static esp_err_t cat_handler(httpd_req_t *req)
                       "\"pa_bands\":%u,\"att_max\":%u,\"preamp\":[%d,%d,%d],\"att\":%d,\"rfg\":[%d,%d],\"agc\":[%d,%d],"
                       "\"nb_switch\":%s,\"dnr_max\":%u,\"nb\":[%d,%d],\"nb_level\":[%d,%d],\"dnr\":[%d,%d],"
                       "\"dnr_level\":[%d,%d],\"dnf\":[%d,%d],\"ifs\":[%s,%s],\"scope_level_x10\":%s,\"tx_power\":%s,\"tx_power_max\":%u,"
-                      "\"key_pitch_hz\":%s,\"width\":[%d,%d],\"roofing\":%d}",
+                      "\"key_pitch_hz\":%s,\"width\":[%d,%d],\"roofing\":%d,"
+                      "\"rtty_mark_hz\":%d,\"rtty_mark_code\":%d,\"rtty_rev\":%d}",
                       app_config_cat_console_enabled() ? "true" : "false",
                       (unsigned)st.voice_source, app_config_tx_enabled() ? "true" : "false",
                       st.tx_cat ? "true" : "false", st.tx_radio ? "true" : "false",
@@ -1001,7 +1002,9 @@ static esp_err_t cat_handler(httpd_req_t *req)
                       st.nb_switch ? "true" : "false", st.connected ? st.dnr_max : 0u,
                       st.nb_on[0], st.nb_on[1], st.nb_level[0], st.nb_level[1], st.dnr_on[0], st.dnr_on[1],
                       st.dnr_level[0], st.dnr_level[1], st.dnf[0], st.dnf[1], ifs[0], ifs[1], level, power, power_max,
-                      pitch, width[0], width[1], st.connected ? st.roofing : -1);
+                      pitch, width[0], width[1], st.connected ? st.roofing : -1,
+                      st.connected ? cat_rtty_mark_hz(&st) : 0, st.connected ? st.rtty_mark_code : -1,
+                      st.connected ? st.rtty_pol_code : -1);
     }
     return send_json(req, json, n, sizeof(json));
 }
