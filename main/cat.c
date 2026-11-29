@@ -256,7 +256,8 @@ static const rig_profile_t s_profiles[] = {
     {
         .rig = CAT_RIG_FTX1, .name = "FTX-1", .id = "0840",
         .freq_min = 30000U, .freq_max = 470000000U,
-        .can_tx = true, .ex_read = {"010413", "010414", "010113", "010114", "010213", "010214", "010312", "010313", "010514"},
+        .can_tx = true, .ex_read = {"010413", "010414", "010113", "010114", "010213", "010214", "010312", "010313", "010514",
+                                    "030704", "030701", "030702"},
         .dual_rx = true, .can_control = true, .c4fm = true, .has_ri = true, .has_by_tx = false,
         .meter_side = '0', .sq_max = 255,
         .ex_data_out = "010411",      // RADIO SETTING / MODE DATA / USB OUT LEVEL
@@ -280,7 +281,7 @@ static const rig_profile_t s_profiles[] = {
         .meter_side = '1', .sq_max = 100,
         .ex_data_out = "010413",      // RADIO SETTING / MODE PSK/DATA / DATA OUT LEVEL
         .poll_fast = "RM1;",
-        .poll_status = "BY;TX;",
+        .poll_status = "BY;TX;RI0;",
         .sync_all = "FA;FB;MD0;MD1;AG0;SQ0;BP00;BP01;SS04;",
         .sync_frontend = "PA0;RA0;RG0;GT0;",
         .pa_bands = 1, .att_max = 3,
@@ -557,6 +558,10 @@ static bool cat_usb_ready(void)
 
 #define CAT_TWO(a, b)       ((unsigned)(((unsigned char)(a) << 8) | (unsigned char)(b)))
 
+/* Set only by cat_tune_start(): AC tuning writes never pass through network CAT or the console. */
+static bool s_tune_write;
+static bool s_tune_saw_tx;
+
 static bool all_digits(const char *s, size_t n)
 {
     for (size_t i = 0; i < n; i++) {
@@ -634,6 +639,12 @@ static bool cat_cmd_allowed(const char *c, size_t len)
         return ctl && (pl == 0 || (pl == 1 && p[0] == '1'));
     case CAT_TWO('R', 'I'):         // radio information (read), including Hi-SWR
         return rig->can_tx && pl == 1 && p[0] == '0';
+    case CAT_TWO('A', 'C'):         // tuner: reads are safe; writes only via cat_tune_start()
+        if (pl == 0) return rig->can_tx;
+        return s_tune_write && app_config_tx_enabled() && rig->can_tx &&
+               ((rig->rig == CAT_RIG_FTDX10 && pl == 3 && memcmp(p, "002", 3) == 0) ||
+                (rig->rig == CAT_RIG_FTX1 && pl == 3 &&
+                 (memcmp(p, "003", 3) == 0 || memcmp(p, "103", 3) == 0)));
     case CAT_TWO('B', 'Y'):         // busy (read), FTDX10
         return rig->has_by_tx && pl == 0;
     case CAT_TWO('F', 'T'):         // transmitter selection (does not key it)
@@ -1125,6 +1136,11 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_last_ptt_status_us = 0;
         s_ptt_mode = 0;
         s_state.tx_cat = false;
+        s_state.tune_active = false;
+        s_state.tune_result = 0;
+        s_state.antenna_select = -1;
+        s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
+        s_tune_saw_tx = false;
         s_state.s_main = 0;
         s_state.s_sub = 0;
         s_state.freq_main = 0;
@@ -1431,13 +1447,18 @@ static void handle_cat_packet(const char *pkt)
     if (strlen(pkt) == 10 && strncmp(pkt, "EX", 2) == 0 && pkt[9] == ';' && pkt[8] >= '0' && pkt[8] <= '9') {
         const bool mark = s_rig->ex_rtty_mark && memcmp(pkt + 2, s_rig->ex_rtty_mark, 6) == 0;
         const bool pol = s_rig->ex_rtty_pol && memcmp(pkt + 2, s_rig->ex_rtty_pol, 6) == 0;
-        if ((mark || pol) && xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        const bool antenna = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030704", 6) == 0;
+        const bool tuner1 = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030701", 6) == 0;
+        const bool tuner2 = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030702", 6) == 0;
+        if ((mark || pol || antenna || tuner1 || tuner2) && xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
             if (mark) s_state.rtty_mark_code = (int8_t)(pkt[8] - '0');
-            else s_state.rtty_pol_code = (int8_t)(pkt[8] - '0');
+            else if (pol) s_state.rtty_pol_code = (int8_t)(pkt[8] - '0');
+            else if (antenna) s_state.antenna_select = (int8_t)(pkt[8] - '0');
+            else s_state.tuner_type[tuner2 ? 1 : 0] = (int8_t)(pkt[8] - '0');
             s_last_answer_us = now_pkt_us;
             xSemaphoreGive(s_lock);
         }
-        if (mark || pol) return;
+        if (mark || pol || antenna || tuner1 || tuner2) return;
     }
 
     // Only consume the single-digit modulation menu readbacks.
@@ -1543,8 +1564,14 @@ static void handle_cat_packet(const char *pkt)
             s_last_answer_us = now_pkt_us;
             if (pkt[3] == '1') {
                 s_hi_swr_us = now_pkt_us;
+                if (s_state.tune_active) s_state.tune_result = 2;
             } else {
                 s_normal_swr_us = now_pkt_us;
+            }
+            if (s_rig->has_by_tx && s_state.tune_active && s_tune_saw_tx) {
+                s_state.tune_active = false;
+                if (s_state.tune_result != 2) s_state.tune_result = 1;
+                s_tune_saw_tx = false;
             }
             xSemaphoreGive(s_lock);
         }
@@ -1555,6 +1582,15 @@ static void handle_cat_packet(const char *pkt)
             s_state.busy = ri_busy;
             if (s_state.tx != ri_tx) record_tx_transition();
             s_state.tx = ri_tx;
+            if (s_state.tune_active) {
+                if (pkt[3] == '1') s_state.tune_result = 2;
+                if (pkt[7] == '1') s_tune_saw_tx = true;
+                if (s_tune_saw_tx && pkt[7] == '0') {
+                    s_state.tune_active = false;
+                    if (s_state.tune_result != 2) s_state.tune_result = 1;
+                    s_tune_saw_tx = false;
+                }
+            }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
             s_last_tx_status_us = s_last_answer_us;
@@ -1656,6 +1692,14 @@ static void handle_cat_packet(const char *pkt)
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
             if (s_state.tx != tx_on) record_tx_transition();
             s_state.tx = tx_on;
+            if (s_state.tune_active && s_rig->has_by_tx) {
+                if (tx_on) s_tune_saw_tx = true;
+                else if (s_tune_saw_tx) {
+                    s_state.tune_active = false;
+                    if (s_state.tune_result != 2) s_state.tune_result = 1;
+                    s_tune_saw_tx = false;
+                }
+            }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
             s_last_tx_status_us = s_last_answer_us;
@@ -2108,6 +2152,7 @@ static void initialize_reads(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig)
     if (rig->can_control) {
         read_poll(dev, rig->dual_rx ? "AG0;AG1;SQ0;SQ1;" : "AG0;SQ0;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_status, ANSWER_TIMEOUT_MS, false);
+        if (rig->rig == CAT_RIG_FTX1) read_poll(dev, "EX030704;EX030701;EX030702;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_fast, ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->dual_rx ? "BP00;BP01;BP10;BP11;" : "BP00;BP01;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, "FT;", ANSWER_TIMEOUT_MS, false);
@@ -2472,6 +2517,8 @@ esp_err_t cat_init(void)
     // Values not read yet, the same as after a disconnect.
     s_state.width_code[0] = s_state.width_code[1] = -1;
     s_state.key_pitch = -1;
+    s_state.antenna_select = -1;
+    s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
     s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
     frontend_unread();
     s_state.tx_power_w = -1;
@@ -2846,8 +2893,10 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
             refused = n > CAT_CMD_MAX_BYTES ? "too long" : "too many commands in one line";
         } else if (strncmp(cmd, "TX", 2) == 0 && n > 3 && cmd[2] != '0') {
             refused = "transmit only from the TX panel";
-        } else if (strncmp(cmd, "PC", 2) == 0 && n > 3) {
+            } else if (strncmp(cmd, "PC", 2) == 0 && n > 3) {
             refused = "set the TX power from the TX panel";
+        } else if (strncmp(cmd, "AC", 2) == 0 && n > 3) {
+            refused = "TUNE only from the web page";
         } else if (!cat_cmds_allowed(cmd, 1)) {
             refused = "not on the allow-list";
         }
@@ -2867,6 +2916,44 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
         }
     }
     return ESP_OK;
+}
+
+esp_err_t cat_tune_start(int ftx1_tuner_p1)
+{
+    if (!app_config_tx_enabled() || !s_rig->can_tx) return ESP_ERR_INVALID_STATE;
+    if (ftx1_tuner_p1 < -1 || ftx1_tuner_p1 > 1) return ESP_ERR_INVALID_ARG;
+    cat_state_t state;
+    cat_get_state(&state);
+    if (!state.connected || !state.can_control) return ESP_ERR_INVALID_STATE;
+    if (state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
+    if (state.tune_active) return ESP_ERR_INVALID_STATE;
+
+    const char *cmd = "AC002;";
+    if (state.rig == CAT_RIG_FTX1) {
+        int tuner = ftx1_tuner_p1;
+        if (tuner < 0) {
+            if (state.antenna_select < 0 || state.antenna_select > 1) return ESP_ERR_INVALID_STATE;
+            tuner = state.tuner_type[(unsigned)state.antenna_select];
+        }
+        if (tuner == 3) return ESP_ERR_NOT_SUPPORTED;  // ATAS
+        if (tuner == 0 || tuner == 1) cmd = "AC003;";
+        else if (tuner == 2) cmd = "AC103;";
+        else return ESP_ERR_INVALID_STATE;
+    } else if (state.rig != CAT_RIG_FTDX10) {
+        return ESP_ERR_NOT_SUPPORTED;
+    }
+
+    s_tune_write = true;
+    const esp_err_t err = cat_enqueue(cmd);
+    s_tune_write = false;
+    if (err == ESP_OK) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_state.tune_active = true;
+        s_state.tune_result = 0;
+        s_tune_saw_tx = false;
+        xSemaphoreGive(s_lock);
+    }
+    return err;
 }
 
 esp_err_t cat_set_tx_power(unsigned watts)
