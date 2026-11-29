@@ -6700,7 +6700,6 @@ function decFindCalls(text, myCall) {
       if (tokens[i - 1] === 'DE') add = 4;
       else if (tokens[i - 1] === 'CQ' || (tokens[i - 1] === 'TEST' && tokens[i - 2] === 'CQ')) add = 2;
       else if (parsed[i - 1] === call || parsed[i + 1] === call) add = 2;
-      else if (tokens[i + 1] === 'DE') add = 0;
       if (myCore && display === myCore) add = -5;
       scores.set(display, scores.get(display) + add);
     }
