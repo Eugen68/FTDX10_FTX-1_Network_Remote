@@ -6342,7 +6342,7 @@ function rttyOnMessage(m) {
       decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
     }
     if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
-    decShowCall(c.idx, done);
+    decRenderConfirmed(c.doneEl, done, c.idx);
     if (m.pending !== null && m.pending !== undefined) c.pendingEl.textContent = m.pending;
     rttyShowInfo();
     if (nearBottom) c.box.scrollTop = c.box.scrollHeight;
@@ -6955,14 +6955,16 @@ function decFindCalls(text) {
     const parsed = tokens.map((t) => hamCallRecognize(t, decMyCallInput.value, hamCallData));
     let cqContext = -1;
     for (let i = 0; i < tokens.length; i++) {
-      const bare = tokens[i].replace(/^[.,;:!?'"()< >-=\/]+|[.,;:!?'"()< >-=\/]+$/g, '').toUpperCase();
+      const bareTrim = hamCallTrim(tokens[i]);
+      const bare = tokens[i].slice(bareTrim.start, bareTrim.start + bareTrim.length).toUpperCase();
       if (bare === 'CQ') { cqContext = i; continue; }
       const match = parsed[i], call = match && match.callsign.full;
       if (!call) continue;
       if (!scores.has(call)) scores.set(call, 0);
       lastLine.set(call, lineNo);
       let add = 1;
-      const previous = tokens[i - 1] ? tokens[i - 1].replace(/^[.,;:!?'"()< >-=\/]+|[.,;:!?'"()< >-=\/]+$/g, '').toUpperCase() : '';
+      const previousTrim = tokens[i - 1] ? hamCallTrim(tokens[i - 1]) : {start:0,length:0};
+      const previous = tokens[i - 1] ? tokens[i - 1].slice(previousTrim.start, previousTrim.start + previousTrim.length).toUpperCase() : '';
       if (previous === 'DE') { add = 4; latestDeCall = call; }
       else if (cqContext >= 0 && i - cqContext <= 4) add = 2;
       else if (parsed[i - 1] && parsed[i - 1].callsign.full === call) add = 2;
