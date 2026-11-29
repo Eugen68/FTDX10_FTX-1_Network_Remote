@@ -616,6 +616,48 @@ int main(void) {
         CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
               strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
     }
+    CHECK(strcmp(ftx1_tune_command(0), "AC003;") == 0 &&
+          strcmp(ftx1_tune_command(1), "AC003;") == 0 &&
+          strcmp(ftx1_tune_command(2), "AC103;") == 0 &&
+          ftx1_tune_command(3) == NULL && ftx1_tune_command(-1) == NULL,
+          "FTX-1 INT / INT(FAST) / EXT / ATAS mapping");
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE requires TX enabled in serial menu");
+
+    tx_enabled = tx_password = true;
+    s_state.connected = true;
+    s_state.can_control = true;
+    s_state.tx_cat = false;
+    s_state.tx = false;
+    s_state.tx_radio = false;
+    s_state.tune_active = false;
+    s_state.rig = CAT_RIG_FTX1;
+    s_state.antenna_select = 0;
+    s_state.tuner_type[0] = 1;
+    s_state.tuner_type[1] = 2;
+    g_queue_send_hook = capture_cat_item;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC003;") == 0,
+          "FTX-1 selected internal tuner starts");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.antenna_select = 1;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
+          "FTX-1 selected external tuner starts");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tuner_type[1] = 3;
+    CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.rig = CAT_RIG_FTDX10;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
+          "FTDX10 starts selected tuner");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tx_cat = true;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused during PTT");
+    s_state.tx_cat = false;
+    s_state.tx_radio = true;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while radio is transmitting");
+    s_state.tx_radio = false;
+    g_queue_send_hook = NULL;
+    tx_enabled = tx_password = false;
+    s_state.connected = false;
 
     // nothing before identification except ID;
     use(NULL);
