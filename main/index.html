@@ -3043,7 +3043,8 @@ function fillAudioSelect(select, devices, saved, needsPermission) {
   select.replaceChildren();
   audioDeviceOption(select, '', 'Default (system)');
   if (needsPermission) audioDeviceOption(select, '__permission__', 'Allow the microphone to see the names', true);
-  for (const device of devices) audioDeviceOption(select, device.deviceId, device.label || 'Audio device');
+  // Before permission Chrome lists one nameless entry with an empty id: it is the default, already listed.
+  for (const device of devices) if (device.deviceId) audioDeviceOption(select, device.deviceId, device.label || 'Audio device');
   const chosen = pickDevice(devices, saved);
   select.value = chosen;
   return chosen;
