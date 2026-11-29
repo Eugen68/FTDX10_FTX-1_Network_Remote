@@ -10,10 +10,12 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 1. **Transmit.** Nothing reachable from the network CAT servers (rigctld, Yaesu CAT) may key the
    radio. Do not add `TX1`/`TX2`, PTT or any transmit path to them. Transmit is only allowed from
    the authenticated web TX panel, behind the TX password, the time limit and the heartbeat.
+   Exception: AC tuner start is allowed only from the authenticated web page with TX enabled; approved by the owner (2026-11-29).
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
+   Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
