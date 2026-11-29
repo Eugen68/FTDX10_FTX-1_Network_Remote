@@ -1,0 +1,23 @@
+name: Host callsign tests
+
+on:
+  push:
+    branches:
+      - main
+      - feature/decoder-callsign
+  pull_request:
+    branches:
+      - main
+
+jobs:
+  host-calls:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Run host callsign tests
+        run: sh test/host_calls/run.sh
