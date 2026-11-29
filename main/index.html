@@ -6987,7 +6987,10 @@ function decRenderConfirmed(el, confirmedText, idx) {
   const sender = decFindCalls(text.slice(scoreStart)).sender;
   const parts = hamCallSplitText(text, decMyCallInput.value, hamCallData);
   const fragment = document.createDocumentFragment();
+  let renderedAt = 0;
   parts.forEach((part) => {
+    const partStart = renderedAt;
+    renderedAt += part.text.length;
     if (!part.match) {
       fragment.appendChild(document.createTextNode(part.text));
       return;
@@ -6995,7 +6998,7 @@ function decRenderConfirmed(el, confirmedText, idx) {
     const match = part.match, call = match.callsign;
     const span = document.createElement('span');
     span.className = 'ham-call ham-call-' + match.status.toLowerCase();
-    if (sender && call.full === sender) span.classList.add('ham-call-sender');
+    if (sender && call.full === sender && partStart >= scoreStart) span.classList.add('ham-call-sender');
     span.textContent = part.text;
     span.dataset.call = call.full;
     span.dataset.home = call.homeCall;
