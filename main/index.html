@@ -6696,7 +6696,9 @@ function decFindCalls(text, myCall) {
   lines.forEach((line, lineNo) => {
     const tokens = line.split(/[\s,.?=+]+/).filter(Boolean);
     const parsed = tokens.map((t) => DEC_CALL_EXCLUDED.has(t) ? null : decCallCore(t));
+    let cqContext = -1;
     for (let i = 0; i < tokens.length; i++) {
+      if (tokens[i] === 'CQ') { cqContext = i; continue; }
       const call = parsed[i];
       if (!call) continue;
       const display = tokens[i];
@@ -6704,10 +6706,11 @@ function decFindCalls(text, myCall) {
       lastLine.set(display, lineNo);
       let add = 1;
       if (tokens[i - 1] === 'DE') { add = 4; latestDeCall = display; }
-      else if (tokens[i - 1] === 'CQ' || (tokens[i - 1] === 'TEST' && tokens[i - 2] === 'CQ')) add = 2;
-      else if (parsed[i - 1] === call || parsed[i + 1] === call) add = 2;
+      else if (cqContext >= 0 && i - cqContext <= 4) add = 2;
+      else if (parsed[i - 1] === call) add = 2;
       if (myCore && display === myCore) add = -5;
       scores.set(display, scores.get(display) + add);
+      cqContext = -1;
     }
   });
   const newest = lines.length - 1;
