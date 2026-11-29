@@ -805,6 +805,10 @@
   .dec-panel:not([data-dec="ft8"]) .dec-ft8, .dec-panel:not([data-dec="cw"]) .dec-cw,
   .dec-panel:not([data-dec="rtty"]) .dec-rtty { display: none !important; }
   body:not(.uses-ft8) .dec-any-ft8, body:not(.uses-cw) .dec-any-cw, body:not(.uses-rtty) .dec-any-rtty { display: none !important; }
+  body:not(.uses-cw):not(.uses-rtty) .dec-any-text { display: none !important; }
+  .dec-panel:not([data-dec="cw"]):not([data-dec="rtty"]) .dec-call { display: none !important; }
+  .dec-call { cursor: pointer; }
+  .dec-mycall { width: 5.2em; }
   .rtty-mark { width: 4.6em; }
 
   /* Control Card (Left / Right Column Hardware Panels) */
@@ -1476,6 +1480,7 @@
             </select>
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeMain">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneMain" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-call" id="decCallMain" title="No confident sender" role="button" tabindex="0">—</span>
             <span class="ft8-sync-badge dec-rtty" id="rttyToneMain" title="RTTY tones being decoded (Mark / Space)">—</span>
           </div>
           <div class="ft8-ctrls">
@@ -1498,6 +1503,8 @@
               <input type="number" class="ft8-dtcorr rtty-mark" id="rttyMark" min="300" max="2800" step="5" value="2125"></label>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRevBtn" title="RTTY: reverse (Mark is the higher tone). With RIG it is relative to the radio's POLARITY-RX">REV</button>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRigBtn" title="RTTY: use the radio's MARK FREQUENCY (and POLARITY-RX on the FTDX10), read from the radio">RIG</button>
+            <label class="ft8-dtcorr-label dec-any-text" title="Your callsign is excluded from the received-station score. Saved in this browser">My call
+              <input type="text" class="ft8-dtcorr dec-mycall" id="decMyCall" maxlength="11" autocomplete="off" spellcheck="false"></label>
             <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 5.7 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
@@ -1552,6 +1559,7 @@
             </select>
             <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeSub">SYNC: 00s</span>
             <span class="ft8-sync-badge dec-cw" id="cwToneSub" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-call" id="decCallSub" title="No confident sender" role="button" tabindex="0">—</span>
             <span class="ft8-sync-badge dec-rtty" id="rttyToneSub" title="RTTY tones being decoded (Mark / Space)">—</span>
           </div>
           <div class="ft8-ctrls">
@@ -5990,8 +5998,13 @@ function cwOnMessage(m) {
     let done = c.doneEl.textContent;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
     if (m.commit) done += (done && !/\s$/.test(done) ? ' ' : '') + m.commit;
-    if (done.length > CW_MAX_TEXT) done = done.slice(done.length - CW_MAX_TEXT);
+    if (done.length > CW_MAX_TEXT) {
+      const trimmed = done.length - CW_MAX_TEXT;
+      done = done.slice(trimmed);
+      decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
+    }
     if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
+    decShowCall(c.idx, done);
     c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) ? ' ' : '') + m.pending : '';
     c.hz = m.hz || null;
     cwShowTone(c);
@@ -6068,6 +6081,7 @@ const CW_QSY_BREAK_HZ = 150;
 function cwQsy(idx) {
   if (!cwReady || !cwSettings.on[idx] || !cwWorker) return;
   const c = cwChans[idx];
+  decResetCall(idx, c.doneEl.textContent);
   c.fixedHz = null;          // a tone chosen on the scope belonged to the old station
   c.hz = null;
   c.pendingEl.textContent = '';
@@ -6168,7 +6182,7 @@ cwPitchInput.addEventListener('change', () => {
 });
 cwChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => cwSetTone(c.idx, null));
-  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; cwShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
 });
 
 // 4th-order Butterworth low-pass (two biquads) against aliasing, then linear interpolation to 9600 Hz
@@ -6591,6 +6605,7 @@ function rttyTrackRx() {
     const c = rttyChans[idx];
     const changed = c.rxFreq > 0 && (Math.abs(f - c.rxFreq) >= CW_QSY_BREAK_HZ || m !== c.rxMode);
     if (changed) {
+      decResetCall(idx, c.doneEl.textContent);
       c.pendingEl.textContent = '';
       if (c.fixedLow) { c.fixedLow = null; rttyApply(); }   // a new centre restarts the worker's stream
       else rttyWorker?.postMessage({ type: 'qsy', ch: idx });
@@ -6644,12 +6659,92 @@ rttyRigBtn.addEventListener('click', () => {
 rttyChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => { if (c.fixedLow) rttySetLow(c.idx, null); });
   c.atuneBtn.addEventListener('click', () => rttyAtune(c.idx));
-  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; rttyShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); rttyShowInfo(); });
 });
 
 rttyReady = true;
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rttyApply);
 else rttyApply();
+
+// Callsign recognition for the confirmed CW / RTTY text only.
+const DEC_CALL_CORE_RE = /^(?:[A-Z]{1,2}|[A-Z][0-9]|[0-9][A-Z])[0-9][A-Z]{1,4}$/;
+const DEC_CALL_SUFFIXES = ['P', 'M', 'MM', 'QRP', 'A', '1', '2', '3', '4', '5', '6', '7', '8', '9'];
+const DEC_CALL_EXCLUDED = new Set(['5NN', '599', '579', '001', 'TU', 'QTH', 'QSL', 'QRZ', '73', '88', 'CQ', 'DE', 'TEST', 'PSE']);
+function decCallCore(token) {
+  if (!token || token.length > 10 || !/[A-Z]/.test(token) || !/[0-9]/.test(token) || DEC_CALL_EXCLUDED.has(token)) return null;
+  const parts = token.split('/');
+  if (parts.length > 3 || parts.some((p) => !p)) return null;
+  let core = parts[0];
+  if (parts.length > 1 && DEC_CALL_SUFFIXES.includes(parts[parts.length - 1])) core = parts.length === 3 ? parts[1] : parts[0];
+  else if (parts.length === 2) core = parts[1];
+  else if (parts.length === 3) return null;
+  if (!DEC_CALL_CORE_RE.test(core)) return null;
+  if (parts.length === 3 && (!DEC_CALL_SUFFIXES.includes(parts[2]) || !/^[A-Z0-9]{1,4}$/.test(parts[0]))) return null;
+  if (parts.length === 2 && !/^[A-Z0-9]{1,4}$/.test(parts[0] === core ? parts[1] : parts[0])) return null;
+  return core;
+}
+function decFindCalls(text, myCall) {
+  const scores = new Map(), lastLine = new Map();
+  const mine = String(myCall || '').trim().toUpperCase(), myCore = decCallCore(mine) ? mine : '';
+  const lines = String(text || '').toUpperCase().split(/[\r\n]+/);
+  lines.forEach((line, lineNo) => {
+    const tokens = line.split(/[\s,.?=+]+/).filter(Boolean);
+    const parsed = tokens.map((t) => DEC_CALL_EXCLUDED.has(t) ? null : decCallCore(t));
+    for (let i = 0; i < tokens.length; i++) {
+      const call = parsed[i];
+      if (!call) continue;
+      const display = tokens[i];
+      if (!scores.has(display)) scores.set(display, 0);
+      lastLine.set(display, lineNo);
+      let add = 1;
+      if (tokens[i - 1] === 'DE') add = 4;
+      else if (tokens[i - 1] === 'CQ' || (tokens[i - 1] === 'TEST' && tokens[i - 2] === 'CQ')) add = 2;
+      else if (parsed[i - 1] === call || parsed[i + 1] === call) add = 2;
+      else if (tokens[i + 1] === 'DE') add = 0;
+      if (myCore && display === myCore) add = -5;
+      scores.set(display, scores.get(display) + add);
+    }
+  });
+  const newest = lines.length - 1;
+  const calls = [...scores.entries()].map(([call, score]) => ({call, score: score * Math.pow(0.85, newest - (lastLine.get(call) || 0))}))
+    .sort((a,b) => b.score-a.score || a.call.localeCompare(b.call));
+  const best = calls[0];
+  return {sender: best && best.score >= 4 ? best.call : null, calls};
+}
+const DEC_CALL_KEY = 'ftx1.mycall';
+const decCallState = [{from:0},{from:0}];
+const decMyCallInput = document.getElementById('decMyCall');
+try { decMyCallInput.value = localStorage.getItem(DEC_CALL_KEY) || ''; } catch(e) {}
+function decResetCall(idx, confirmedText) {
+  decCallState[idx].from = String(confirmedText || '').length;
+  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
+  if (badge) { badge.textContent = '—'; badge.title = 'No confident sender'; }
+}
+function decShowCall(idx, confirmedText) {
+  const text = String(confirmedText || ''), start = Math.max(decCallState[idx].from, text.length - 400);
+  const found = decFindCalls(text.slice(start), decMyCallInput.value);
+  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
+  if (!badge) return;
+  badge.textContent = found.sender ? 'DE ' + found.sender : '—';
+  badge.title = 'Also heard: ' + found.calls.filter(c => c.call !== found.sender).map(c => c.call + ' (' + Math.round(c.score*100)/100 + ')').join(', ');
+}
+['Main','Sub'].forEach((name,idx) => {
+  const badge = document.getElementById(idx ? 'decCallSub' : 'decCallMain');
+  badge.addEventListener('click', () => {
+    const call = badge.textContent.startsWith('DE ') ? badge.textContent.slice(3) : '';
+    if (!call || !navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(call).then(() => {
+      const label = 'DE ' + call; badge.textContent = 'COPIED';
+      setTimeout(() => { if (badge.textContent === 'COPIED') badge.textContent = label; }, 900);
+    }).catch(() => {});
+  });
+});
+decMyCallInput.addEventListener('change', () => {
+  decMyCallInput.value = decMyCallInput.value.trim().toUpperCase().slice(0,11);
+  try { localStorage.setItem(DEC_CALL_KEY, decMyCallInput.value); } catch(e) {}
+  cwChans.forEach(c => decShowCall(c.idx,c.doneEl.textContent));
+  rttyChans.forEach(c => decShowCall(c.idx,c.doneEl.textContent));
+});
 
 // ============================================================================
 // Decoder selector: one decoder per receiver (OFF, FT8, CW, RTTY). Choosing one starts it.
@@ -6692,6 +6787,13 @@ function decFt8Changed(idx) {
 }
 
 function decChoose(idx, kind) {
+  const current = decCurrent(idx);
+  if (current !== kind) {
+    const text = kind === 'rtty' ? rttyChans[idx].doneEl.textContent
+      : kind === 'cw' ? cwChans[idx].doneEl.textContent
+      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].doneEl.textContent;
+    decResetCall(idx, text);
+  }
   const f = ft8Chans[idx];
   if (f.enabled !== (kind === 'ft8')) {
     setFt8Decoder(f, kind === 'ft8');
