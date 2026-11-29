@@ -595,6 +595,28 @@ int main(void) {
     s_rig = &s_profile_unknown;
     CHECK(cat_cmds_allowed(s_rig->sync_all, 16) && cat_cmds_allowed(s_rig->poll_status, 16), "unknown polls");
 
+    // TUNE: AC reads are safe; only the web-only scoped flag admits the model's exact start command.
+    use("0840");
+    CHECK(ok("AC;"), "FTX-1 AC read is allowed");
+    CHECK(!ok("AC003;") && !ok("AC103;") && !ok("AC002;"), "FTX-1 AC writes refused without web flag");
+    s_tune_write = true;
+    tx_enabled = false; tx_password = false;
+    CHECK(!ok("AC003;") && !ok("AC103;"), "FTX-1 tuner writes refused when TX disabled");
+    tx_enabled = tx_password = true;
+    CHECK(ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only internal/external tuner start");
+    CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
+    use("0761");
+    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
+    CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
+    s_tune_write = false;
+    tx_enabled = tx_password = false;
+    use("0840");
+    {
+        char why[96] = "";
+        CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
+              strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
+    }
+
     // nothing before identification except ID;
     use(NULL);
     CHECK(ok("ID;"), "ID before ident");
