@@ -3061,9 +3061,9 @@ async function applyAudioOutput(target = ctx) {
   }
 }
 function maybeReopenMic() {
-  if (!pendingMicDeviceChange || audioTxActive() || !mic) return;
+  if (!pendingMicDeviceChange || audioTxActive()) return;
   pendingMicDeviceChange = false;
-  stopMic();
+  if (mic) stopMic();
   enableMic();
 }
 async function refreshAudioDevices(fromDeviceChange = false) {
@@ -5157,7 +5157,10 @@ async function enableMic() {
     stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
       releasePtt();
       stopMic();
-      micInfo.textContent = 'Microphone disconnected';
+      micDeviceFallback = true;
+      micInfo.textContent = 'Microphone disconnected; switching to the default';
+      if (audioTxActive()) pendingMicDeviceChange = true;
+      else enableMic();
     }, {once: true}));
     micGain.dispatchEvent(new Event('input'));
     micInfo.textContent = micFallback || micDeviceFallback ? 'The chosen microphone is not connected: using the default' : 'Microphone ready';
