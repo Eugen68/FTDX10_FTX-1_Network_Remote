@@ -6708,7 +6708,7 @@ function decFindCalls(text, myCall) {
       if (tokens[i - 1] === 'DE') { add = 4; latestDeCall = display; }
       else if (cqContext >= 0 && i - cqContext <= 4) add = 2;
       else if (parsed[i - 1] === call) add = 2;
-      if (myCore && display === myCore) add = -5;
+      if (myCore && call === myCore) add = -5;
       scores.set(display, scores.get(display) + add);
       cqContext = -1;
     }
