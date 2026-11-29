@@ -48,6 +48,10 @@ const fallback = api.hamCallRecognize('(YO9VA),', '', null);
 assert.equal(fallback.status, 'FormatOnly');
 assert.equal(fallback.callsign.full, 'YO9VA');
 assert.equal(api.hamCallRecognize('599', '', null), null);
+assert.equal(api.hamCallParse('S50A', null), null);
+assert.equal(api.hamCallRecognize('S50A', '', null), null);
+assert.equal(api.hamCallRecognize('DL/YO9VA', '', null).entity, null);
+assert.equal(api.hamCallRecognize('DL/YO9VA', '', null).status, 'FormatOnly');
 const fallbackSegments = Array.from(api.hamCallSplitText('CQ DE YO9VA, 599\n73', '', null),
   x => [x.text, x.match && x.match.status]);
 assert.deepEqual(fallbackSegments, [
@@ -58,6 +62,7 @@ vm.runInContext(port + '\nlet hamCallData=null;\nconst decMyCallInput={value:"YO
   page.slice(scoreStart, scoreEnd) + '\nthis.find=decFindCalls;', senderCtx);
 const find = (text) => senderCtx.find(text);
 assert.equal(find('CQ CQ TEST DE DL1ABC DL1ABC K').sender, 'DL1ABC');
+assert.equal(find('CQ DL1ABC DL1ABC K').sender, 'DL1ABC');
 assert.equal(find('599 5NN 73 QTH PLOIESTI').sender, null);
 assert.equal(find('CQ DE YO9VA YO9VA K').sender, null);
 assert.equal(find('CQ DE DL/YO9VA/P').sender, null);
