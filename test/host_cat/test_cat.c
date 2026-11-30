@@ -703,6 +703,14 @@ int main(void) {
     s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
           "antenna and tuner controls refuse stale TX status");
+    g_sent[0] = '\\0'; atomic_store(&s_ant_pending, true);
+    CHECK(cat_tx((void *)1, "EX0307040;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks pending antenna writes with stale status");
+    atomic_store(&s_ant_pending, false);
+    g_sent[0] = '\\0'; atomic_store(&s_tuner_pending, true);
+    CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks pending tuner writes with stale status");
+    atomic_store(&s_tuner_pending, false);
     s_last_tx_status_us = g_now_us;
     s_state.tx_power_head = 1;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED, "FIELD has no antenna selector");
