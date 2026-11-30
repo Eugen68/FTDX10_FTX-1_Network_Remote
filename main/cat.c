@@ -544,9 +544,8 @@ static bool cat_usb_ready(void)
 // Every byte sent to the radio goes through cat_tx(), and cat_tx() only lets the commands below pass,
 // checked against the profile of the radio that is connected. Anything else (TX with a parameter, MX, KY,
 // PB, VX, FT, GP, ...) is dropped. TX1 and PC (TX power) pass only with remote TX enabled, and are queued
-// only from the authenticated TX panel (PTT / FT8, and cat_set_tx_power()). EX (menu) is
-// allowed for exactly one item per radio (the audio level sent to the PC in DATA mode), and nothing else
-// in the radio's menu.
+// only from the authenticated TX panel (PTT / FT8, and cat_set_tx_power()). EX menu writes are limited to
+// the DATA audio output level and the FTX-1 OPTIMA antenna selector, the latter web-only.
 #define CAT_TX_MAX_BYTES    64      // matches out_buffer_size of the CDC port
 #define CAT_CMD_MAX_BYTES   12      // longest allowed command: "FA" + 9 digits + ";"
 #define CAT_TX_MAX_CMDS     16      // commands in one internal batch
