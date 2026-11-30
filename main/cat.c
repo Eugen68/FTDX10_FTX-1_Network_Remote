@@ -2063,6 +2063,8 @@ static bool run_rigctl_write(cdc_acm_dev_hdl_t dev, cat_cmd_item_t item)
     return true;
 }
 
+static const char *ftx1_state_reads(uint8_t head);
+
 static void poll_loop(cdc_acm_dev_hdl_t dev)
 {
     const rig_profile_t *rig = s_rig;
