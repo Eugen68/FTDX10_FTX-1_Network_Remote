@@ -715,6 +715,8 @@ int main(void) {
     use("0761");
     s_state.rig = CAT_RIG_FTDX10;
     s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED && cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED,
+          "FTDX10 has no antenna selector or TUNER ON/OFF action");
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
           "FTDX10 starts selected tuner");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
