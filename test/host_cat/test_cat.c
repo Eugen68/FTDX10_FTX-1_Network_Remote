@@ -696,7 +696,10 @@ int main(void) {
     s_state.tx_cat = true;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
           "antenna and tuner controls refuse during PTT");
-    s_state.tx_cat = false; s_state.tune_active = true;
+    s_state.tx_cat = false; s_state.tx = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during radio TX");
+    s_state.tx = false; s_state.tune_active = true;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
           "antenna and tuner controls refuse during TUNE");
     s_state.tune_active = false;
