@@ -1004,7 +1004,7 @@ These controls require the authenticated web-page login, not the TX password or 
 They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 applies
 to HF only (the current page limit excludes 50 MHz pending confirmation on the radio); it is disabled
 on 144 / 430 MHz. A change made on the radio is reflected on the page within about 5 seconds. Neither
-antenna selection nor tuner ON / OFF can be sent from the CAT console, rigctld or Yaesu CAT / OmniRig.
+antenna selection nor tuner ON / OFF can be sent from the CAT console, rigctld or Yaesu CAT / OmniRig. The FTDX10 gets no antenna/tuner controls; its existing TUNE action is unchanged.
 
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN
 for remote PTT. The firmware waits for fresh
