@@ -562,17 +562,42 @@ static bool cat_usb_ready(void)
 static bool s_tune_write;
 static atomic_bool s_tune_pending;
 static bool s_tune_saw_tx;
-static bool s_tune_hiswr;          // the latest Hi-SWR flag read while tuning
+static bool s_tune_hiswr;          // Hi-SWR: the last reading while tuning, or any reading after the end
 static int64_t s_tune_start_us;
+static int64_t s_tune_judge_until_us;   // after the end: Hi-SWR readings still count until then (0 = tuning)
 #define TUNE_START_TIMEOUT_US 6000000   // no TX (FTDX10) or tuning flag (FTX-1) by then: the tune did not start
+#define TUNE_JUDGE_US         1500000   // a failed tune can last 0.4 s: the HIGH SWR flag may come just after
 
-/** The tune has ended. The result is the radio's last Hi-SWR flag: the SWR is high at the start of every
- *  tune on purpose, so only the reading at the end counts. Caller holds s_lock. */
+/** The tune is over: TUNE OK, HI-SWR, or 3 = did not start. Caller holds s_lock. */
 static void tune_end_locked(uint8_t result)
 {
     s_state.tune_active = false;
     s_state.tune_result = result ? result : (s_tune_hiswr ? 2 : 1);
     s_tune_saw_tx = false;
+    s_tune_judge_until_us = 0;
+}
+
+/** The radio stopped tuning. The SWR is high at the start of every tune on purpose, so the result is the
+ *  last Hi-SWR reading while tuning plus any in the next TUNE_JUDGE_US. Caller holds s_lock. */
+static void tune_stopped_locked(int64_t now)
+{
+    if (!s_tune_judge_until_us) s_tune_judge_until_us = now + TUNE_JUDGE_US;
+}
+
+/** A Hi-SWR reading (RI P2) during or just after a tune. Caller holds s_lock. */
+static void tune_swr_locked(bool hi)
+{
+    if (!s_state.tune_active) return;
+    if (s_tune_judge_until_us) s_tune_hiswr = s_tune_hiswr || hi;
+    else s_tune_hiswr = hi;
+}
+
+/** Called every CAT loop: ends a tune after its judging time, or one the radio never started. */
+static void tune_poll_locked(int64_t now)
+{
+    if (!s_state.tune_active) return;
+    if (s_tune_judge_until_us && now >= s_tune_judge_until_us) tune_end_locked(0);
+    else if (!s_tune_saw_tx && now - s_tune_start_us > TUNE_START_TIMEOUT_US) tune_end_locked(3);
 }
 
 static bool all_digits(const char *s, size_t n)
@@ -1409,6 +1434,19 @@ static void handle_cat_packet(const char *pkt)
         return;
     }
 
+    // FTX-1 "AC P1 P2 P3;": P3 = 3 while the tuner runs (AC103 echoed at the start, AC101 / AC100 at the end).
+    // A short tune (0.4 s) can fall between two RI reads, so these mark its start and end too.
+    if (s_rig && s_rig->rig == CAT_RIG_FTX1 && strlen(pkt) == 6 && strncmp(pkt, "AC", 2) == 0 && pkt[5] == ';') {
+        if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+            if (s_state.tune_active) {
+                if (pkt[4] == '3') s_tune_saw_tx = true;
+                else if (s_tune_saw_tx) tune_stopped_locked(esp_timer_get_time());
+            }
+            xSemaphoreGive(s_lock);
+        }
+        return;
+    }
+
     uint32_t f = 0;
     if (parse_freq(pkt, "FA", &f)) {
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
@@ -1583,7 +1621,7 @@ static void handle_cat_packet(const char *pkt)
             } else {
                 s_normal_swr_us = now_pkt_us;
             }
-            if (s_state.tune_active) s_tune_hiswr = pkt[3] == '1';
+            tune_swr_locked(pkt[3] == '1');
             xSemaphoreGive(s_lock);
         }
     }
@@ -1596,7 +1634,7 @@ static void handle_cat_packet(const char *pkt)
             // FTX-1: RI P6 (pkt[7]) is 1 while the tuner runs
             if (s_state.tune_active) {
                 if (pkt[7] == '1') s_tune_saw_tx = true;
-                else if (s_tune_saw_tx) tune_end_locked(0);
+                else if (s_tune_saw_tx) tune_stopped_locked(now_pkt_us);
             }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
@@ -1702,7 +1740,7 @@ static void handle_cat_packet(const char *pkt)
             // FTDX10: the tune runs while the radio transmits after our start
             if (s_state.tune_active && s_rig->has_by_tx) {
                 if (tx_on) s_tune_saw_tx = true;
-                else if (s_tune_saw_tx) tune_end_locked(0);
+                else if (s_tune_saw_tx) tune_stopped_locked(esp_timer_get_time());
             }
             s_state.connected = true;
             s_last_answer_us = esp_timer_get_time();
@@ -2100,15 +2138,16 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             }
         }
 
-        // A tune that never started (the radio ignored AC): free the button. Not a limit on a running tune:
-        // the radio and the tuner end that.
+        // TUNE: read the Hi-SWR flag every loop while tuning (a failed tune can take 0.4 s), end a tune after
+        // its judging time, and free the button when the radio never started it. Not a limit on a running
+        // tune: the radio and the tuner end that.
+        bool tuning = false;
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
-            if (s_state.tune_active && !s_tune_saw_tx &&
-                esp_timer_get_time() - s_tune_start_us > TUNE_START_TIMEOUT_US) {
-                tune_end_locked(3);
-            }
+            tune_poll_locked(esp_timer_get_time());
+            tuning = s_state.tune_active;
             xSemaphoreGive(s_lock);
         }
+        if (tuning && rig->can_tx) send_poll(dev, "RI0;");
 
         // 4. Periodic slow refresh / sync every 5 seconds (50 iterations)
         if ((poll_count % 50) == 0) {
@@ -2983,6 +3022,7 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         s_state.tune_result = 0;
         s_tune_saw_tx = false;
         s_tune_hiswr = false;
+        s_tune_judge_until_us = 0;
         s_tune_start_us = esp_timer_get_time();
         xSemaphoreGive(s_lock);
     }
