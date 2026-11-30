@@ -240,6 +240,8 @@ int main(void)
     check("M USB 2400 extra", "RPRT -1\n", true, false);
     check("F 7133000;TX1;", "RPRT -1\n", true, false);
     check("garbage", "RPRT -11\n", true, false);
+    check("EX0307041", "RPRT -11\n", true, false);
+    check("AC101", "RPRT -11\n", true, false);
     check("T 1", "RPRT -11\n", true, false);
     check("T 0", "RPRT -11\n", true, false);
     check("\\set_ptt 1", "RPRT -11\n", true, false);
