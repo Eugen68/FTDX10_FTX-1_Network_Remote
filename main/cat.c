@@ -1007,7 +1007,7 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
     const bool protected_write = ant_cmd || tuner_cmd;
     const int64_t now = esp_timer_get_time();
     const bool protected_blocked = protected_write &&
-        (!s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
+        (!s_state.connected || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
          s_state.tx_cat || s_state.tx || s_state.tune_active);
     const bool blocked = protected_blocked || (keyed_poll && (!keyed || s_unkey_requested)) ||
                          (keyed && !keyed_poll && strcmp(cmds, "TX0;") != 0);
