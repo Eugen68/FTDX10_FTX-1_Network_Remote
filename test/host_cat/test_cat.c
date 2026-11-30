@@ -74,7 +74,7 @@ static void startup_reply(const char *cmd, size_t len)
         {"MD0;", "MD0C;"}, {"MD1;", "MD11;"},
         {"AG0;", "AG0010;"}, {"AG1;", "AG1010;"},
         {"SQ0;", "SQ0000;"}, {"SQ1;", "SQ1000;"},
-        {"RI0;", "RI00000000;"}, {"TX;", "TX0;"},
+        {"RI0;", "RI00000000;"}, {"TX;", "TX0;"}, {"PC;", "PC2050;"},
         {"BY;", "BY00;"}, {"RM0;", "RM0000000;"}, {"RM1;", "RM1000000;"},
         {"BP00;", "BP00000;"}, {"BP01;", "BP01150;"},
         {"BP10;", "BP10000;"}, {"BP11;", "BP11150;"}, {"FT;", "FT0;"},
@@ -119,6 +119,7 @@ static void test_startup(void)
     g_write_result = ESP_OK;
     s_state.tx_cat = false;
     s_state.tx = false;
+    s_state.tx_power_head = 0;
     atomic_store(&s_transition_ms, 0);
     s_unkey_requested = false;
     use(NULL);
@@ -156,7 +157,7 @@ static void test_startup(void)
     reject_notch = true;
     const unsigned rejected = cat_rejected_commands();
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;EX030704;EX030701;EX030702;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;PC;RI0;TX;EX030704;EX030701;EX030702;EX030703;AC;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
           "FTX-1 reads before first write");
     CHECK(cat_rejected_commands() == rejected + 1 && !poll_rejected("BP00;"),
           "one explicit rejection does not suppress a read");
@@ -605,6 +606,18 @@ int main(void) {
     tx_enabled = tx_password = true;
     CHECK(!ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only the AC103 tuner start");
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
+    CHECK(!ok("AC100;") && !ok("AC101;"), "FTX-1 tuner ON/OFF writes refused without web flag");
+    s_tuner_write = true;
+    CHECK(ok("AC100;") && ok("AC101;") && !ok("AC000;") && !ok("AC001;") && !ok("AC120;") && !ok("AC123;"), "FTX-1 web flag admits only tuner ON/OFF");
+    s_tuner_write = false;
+    s_state.tx_power_head = 2;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused without web flag");
+    s_ant_write = true;
+    CHECK(ok("EX0307040;") && ok("EX0307041;") && !ok("EX0307042;") && !ok("EX0307050;") && !ok("EX0307011;") && !ok("EX0301040;"), "web flag admits only ANT1 / ANT2 on OPTIMA");
+    s_state.tx_power_head = 1;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused on FIELD");
+    s_state.tx_power_head = 2;
+    s_ant_write = false;
     use("0761");
     CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
@@ -614,7 +627,8 @@ int main(void) {
     {
         char why[96] = "";
         CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
-              strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
+              strstr(why, "tuner only from the web page") != NULL, "CAT console refuses tuner writes");
+        CHECK(cat_send_console("EX0307041;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED && strstr(why, "antenna only from the web page") != NULL, "CAT console refuses antenna writes");
     }
     CHECK(strcmp(ftx1_tune_command(0), "AC103;") == 0 &&
           strcmp(ftx1_tune_command(1), "AC103;") == 0 &&
@@ -632,6 +646,7 @@ int main(void) {
     s_state.tune_active = false;
     s_last_tx_status_us = g_now_us;   // the radio's TX state is fresh
     s_state.rig = CAT_RIG_FTX1;
+    s_state.tx_power_head = 2;
     s_state.antenna_select = 0;
     s_state.tuner_type[0] = 1;
     s_state.tuner_type[1] = 2;
