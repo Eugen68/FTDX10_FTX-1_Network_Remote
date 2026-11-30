@@ -657,7 +657,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
         return s_tune_write && app_config_tx_enabled() && rig->can_tx &&
                ((rig->rig == CAT_RIG_FTDX10 && pl == 3 && memcmp(p, "002", 3) == 0) ||
                 (rig->rig == CAT_RIG_FTX1 && pl == 3 &&
-                 (memcmp(p, "003", 3) == 0 || memcmp(p, "103", 3) == 0)));
+                 memcmp(p, "103", 3) == 0));
     case CAT_TWO('B', 'Y'):         // busy (read), FTDX10
         return rig->has_by_tx && pl == 0;
     case CAT_TWO('F', 'T'):         // transmitter selection (does not key it)
@@ -955,8 +955,7 @@ static bool side_answer_expected_locked(int kind, unsigned side)
 static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_kind_t kind, bool keyed_poll)
 {
     const bool tune_cmd = atomic_load(&s_tune_pending) &&
-                          (strcmp(cmds, "AC002;") == 0 || strcmp(cmds, "AC003;") == 0 ||
-                           strcmp(cmds, "AC103;") == 0);
+                          (strcmp(cmds, "AC002;") == 0 || strcmp(cmds, "AC103;") == 0);
     if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS) && !tune_cmd) {
         ESP_LOGE(TAG, "Blocked a CAT command that is not on the allow-list");
         if (cmds != NULL) {
@@ -2139,7 +2138,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                     send_poll(dev, "EX010113;EX010114;EX010415;EX010416;");
                 } else if (rig->rig == CAT_RIG_FTX1) {
                     send_poll(dev, "EX010113;EX010413;");
-                    // The antenna and its tuner can change on the radio: TUNE picks AC003 / AC103 from these
+                    // The antenna and its tuner can change on the radio: TUNE is refused on an ATAS antenna
                     send_poll(dev, "EX030704;EX030701;EX030702;");
                 }
             }
@@ -2942,8 +2941,10 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
 
 static const char *ftx1_tune_command(int tuner_type)
 {
-    if (tuner_type == 0 || tuner_type == 1) return "AC003;";
-    if (tuner_type == 2) return "AC103;";
+    // AC103 starts the tuner of the selected antenna, INT, INT(FAST) or EXT: the radio picks it from the
+    // antenna's menu. AC003 (the manual's "internal tuner") is refused with "?;" on the radio (tested on
+    // an FTX-1 optima; Hamlib's FTX-1 backend uses AC103 the same way).
+    if (tuner_type >= 0 && tuner_type <= 2) return "AC103;";
     return NULL;  // ATAS and unknown tuner types are not supported
 }
 

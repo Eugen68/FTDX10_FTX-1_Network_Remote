@@ -603,7 +603,7 @@ int main(void) {
     tx_enabled = false; tx_password = false;
     CHECK(!ok("AC003;") && !ok("AC103;"), "FTX-1 tuner writes refused when TX disabled");
     tx_enabled = tx_password = true;
-    CHECK(ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only internal/external tuner start");
+    CHECK(!ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only the AC103 tuner start");
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
     use("0761");
     CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
@@ -616,8 +616,8 @@ int main(void) {
         CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
               strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
     }
-    CHECK(strcmp(ftx1_tune_command(0), "AC003;") == 0 &&
-          strcmp(ftx1_tune_command(1), "AC003;") == 0 &&
+    CHECK(strcmp(ftx1_tune_command(0), "AC103;") == 0 &&
+          strcmp(ftx1_tune_command(1), "AC103;") == 0 &&
           strcmp(ftx1_tune_command(2), "AC103;") == 0 &&
           ftx1_tune_command(3) == NULL && ftx1_tune_command(-1) == NULL,
           "FTX-1 INT / INT(FAST) / EXT / ATAS mapping");
@@ -636,7 +636,7 @@ int main(void) {
     s_state.tuner_type[0] = 1;
     s_state.tuner_type[1] = 2;
     g_queue_send_hook = capture_cat_item;
-    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC003;") == 0,
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
           "FTX-1 selected internal tuner starts");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
     s_state.antenna_select = 1;
@@ -693,7 +693,7 @@ int main(void) {
     s_state.rig = CAT_RIG_FTX1; s_state.connected = true; s_state.can_control = true;
     s_state.antenna_select = 0; s_state.tuner_type[0] = 0;
     s_last_tx_status_us = g_now_us;
-    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC003;") == 0, "FTX-1 tune starts");
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 tune starts");
     handle_cat_packet("RI01001100;");
     CHECK(s_state.tune_active, "FTX-1 tuning flag on, Hi-SWR at the start");
     handle_cat_packet("RI00000000;");
