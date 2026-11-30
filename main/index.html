@@ -5604,8 +5604,9 @@ function renderAntennaTuner(d) {
   if (tunerPending !== null && on === tunerPending) tunerPending = null;
   tunerButton.disabled = !known || !Number.isInteger(on) || on < 0 || atas || locked || tunerPending !== null;
   tunerButton.title = atas ? 'ATAS is not supported' : locked ? 'not during transmit' : !known || !Number.isInteger(on) || on < 0 ? 'Waiting for tuner state' : 'Switch tuner ON / OFF';
-  ant1Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : 'Select ANT1';
-  ant2Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : (opNames[d.ant2_op] || 'ANT2 operation unknown') + '; tuner for each antenna is set in the radio menu';
+  const antTooltip = (opNames[d.ant2_op] || 'ANT2 OPERATION unknown') + '; the tuner for each antenna is set in the radio menu';
+  ant1Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : antTooltip;
+  ant2Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : antTooltip;
   if (optima && !hfAllowed) ant1Button.disabled = ant2Button.disabled = true;
   antennaTunerInfo.textContent = locked ? 'not during transmit' : (!hfAllowed && optima ? 'ANT1/ANT2 applies to HF only' : '');
 }
