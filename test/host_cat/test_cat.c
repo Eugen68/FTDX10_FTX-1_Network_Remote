@@ -607,10 +607,11 @@ int main(void) {
     CHECK(!ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only the AC103 tuner start");
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
     CHECK(!ok("AC100;") && !ok("AC101;"), "FTX-1 tuner ON/OFF writes refused without web flag");
+    tx_enabled = tx_password = false;  // tuner switching is not a transmit operation
     s_tuner_write = true;
-    CHECK(ok("AC100;") && ok("AC101;") && !ok("AC000;") && !ok("AC001;") && !ok("AC120;") && !ok("AC123;"), "FTX-1 web flag admits only tuner ON/OFF");
+    CHECK(ok("AC100;") && ok("AC101;") && !ok("AC000;") && !ok("AC001;") && !ok("AC120;") && !ok("AC123;"),
+          "web-only tuner ON/OFF works with TX disabled and admits no other AC writes");
     s_tuner_write = false;
-    s_state.tx_power_head = 2;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused without web flag");
     s_ant_write = true;
     CHECK(ok("EX0307040;") && ok("EX0307041;") && !ok("EX0307042;") && !ok("EX0307050;") && !ok("EX0307011;") && !ok("EX0301040;"), "web flag admits only ANT1 / ANT2 on OPTIMA");
