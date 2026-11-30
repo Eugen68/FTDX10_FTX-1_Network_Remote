@@ -156,7 +156,7 @@ static void test_startup(void)
     reject_notch = true;
     const unsigned rejected = cat_rejected_commands();
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;EX030704;EX030701;EX030702;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
           "FTX-1 reads before first write");
     CHECK(cat_rejected_commands() == rejected + 1 && !poll_rejected("BP00;"),
           "one explicit rejection does not suppress a read");
@@ -196,12 +196,12 @@ static void test_startup(void)
     startup_ai = "AI1;";
     g_sent[0] = '\0';
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;") == 0, "FTDX10 leaves AI1 alone");
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RI0;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;") == 0, "FTDX10 leaves AI1 alone");
     startup_ai = NULL;
     g_sent[0] = '\0';
     const int64_t before = g_now_us;
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;AI1;") == 0 &&
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;SQ0;BY;TX;RI0;RM1;BP00;BP01;FT;PA0;RA0;RG0;GT0;NB0;NL0;NR0;RL0;BC0;IS0;SH0;RF0;AI1;") == 0 &&
           g_now_us - before >= ANSWER_TIMEOUT_MS * 1000, "silent AI enables it after timeout and all reads");
     startup_ai = "AI2;";
     g_sent[0] = '\0';
@@ -594,6 +594,175 @@ int main(void) {
     }
     s_rig = &s_profile_unknown;
     CHECK(cat_cmds_allowed(s_rig->sync_all, 16) && cat_cmds_allowed(s_rig->poll_status, 16), "unknown polls");
+
+    // TUNE: AC reads are safe; only the web-only scoped flag admits the model's exact start command.
+    use("0840");
+    CHECK(ok("AC;"), "FTX-1 AC read is allowed");
+    CHECK(!ok("AC003;") && !ok("AC103;") && !ok("AC002;"), "FTX-1 AC writes refused without web flag");
+    s_tune_write = true;
+    tx_enabled = false; tx_password = false;
+    CHECK(!ok("AC003;") && !ok("AC103;"), "FTX-1 tuner writes refused when TX disabled");
+    tx_enabled = tx_password = true;
+    CHECK(!ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only the AC103 tuner start");
+    CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
+    use("0761");
+    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
+    CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
+    s_tune_write = false;
+    tx_enabled = tx_password = false;
+    use("0840");
+    {
+        char why[96] = "";
+        CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
+              strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
+    }
+    CHECK(strcmp(ftx1_tune_command(0), "AC103;") == 0 &&
+          strcmp(ftx1_tune_command(1), "AC103;") == 0 &&
+          strcmp(ftx1_tune_command(2), "AC103;") == 0 &&
+          ftx1_tune_command(3) == NULL && ftx1_tune_command(-1) == NULL,
+          "FTX-1 INT / INT(FAST) / EXT / ATAS mapping");
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE requires TX enabled in serial menu");
+
+    tx_enabled = tx_password = true;
+    s_state.connected = true;
+    s_state.can_control = true;
+    s_state.tx_cat = false;
+    s_state.tx = false;
+    s_state.tx_radio = false;
+    s_state.tune_active = false;
+    s_last_tx_status_us = g_now_us;   // the radio's TX state is fresh
+    s_state.rig = CAT_RIG_FTX1;
+    s_state.antenna_select = 0;
+    s_state.tuner_type[0] = 1;
+    s_state.tuner_type[1] = 2;
+    g_queue_send_hook = capture_cat_item;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
+          "FTX-1 selected internal tuner starts");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.antenna_select = 1;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
+          "FTX-1 selected external tuner starts");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tuner_type[1] = 3;
+    CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    use("0761");
+    s_state.rig = CAT_RIG_FTDX10;
+    s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
+          "FTDX10 starts selected tuner");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tx_cat = true;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused during PTT");
+    s_state.tx_cat = false;
+    s_state.tx = true;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while radio is transmitting");
+    s_state.tx = false;
+    s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while the radio's TX state is stale");
+    s_last_tx_status_us = g_now_us;
+
+    // FTDX10: the tune runs while TX is on; the result is the last Hi-SWR flag, not the high SWR at the start
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_active, "FTDX10 tune starts");
+    handle_cat_packet("TX2;");
+    handle_cat_packet("RI01;");
+    CHECK(s_state.tune_active, "Hi-SWR at the start does not end the tune");
+    handle_cat_packet("RI00;");
+    CHECK(s_state.tune_active, "an RI answer while TX is on does not end the tune");
+    handle_cat_packet("TX0;");
+    CHECK(s_state.tune_active, "TX off: the result waits for the judging time");
+    handle_cat_packet("RI00;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 1, "then TUNE OK");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "second tune starts");
+    handle_cat_packet("TX2;");
+    handle_cat_packet("RI01;");
+    handle_cat_packet("TX0;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 2, "Hi-SWR at the end: HI-SWR");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "tune with the HIGH SWR flag only after TX off");
+    handle_cat_packet("TX2;");
+    handle_cat_packet("RI00;");
+    handle_cat_packet("TX0;");
+    g_now_us += TUNE_JUDGE_US / 2;
+    handle_cat_packet("RI01;");
+    g_now_us += TUNE_JUDGE_US / 2;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 2, "Hi-SWR just after the end: HI-SWR");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "third tune starts");
+    handle_cat_packet("TX0;");
+    CHECK(s_state.tune_active, "TX off before the tune went on air does not end it");
+    g_now_us += TUNE_START_TIMEOUT_US + 1;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 3, "no TX within 6 s: did not start");
+
+    // FTX-1: RI P6 is the tuning flag
+    use("0840");
+    s_state.rig = CAT_RIG_FTX1; s_state.connected = true; s_state.can_control = true;
+    s_state.antenna_select = 0; s_state.tuner_type[0] = 0;
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 tune starts");
+    handle_cat_packet("RI01001100;");
+    CHECK(s_state.tune_active, "FTX-1 tuning flag on, Hi-SWR at the start");
+    handle_cat_packet("RI00000000;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 tuning flag off: TUNE OK");
+    // The owner's 1.8 MHz case: a 0.4 s failed tune seen only through AC103 / AC101, HIGH SWR read after it
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 short tune starts");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("AC101;");
+    CHECK(s_state.tune_active, "AC101 ends tuning, the result waits");
+    handle_cat_packet("RI01000000;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 2, "FTX-1 failed short tune: HI-SWR");
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 short good tune starts");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("AC101;");
+    handle_cat_packet("RI00000000;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 short good tune: TUNE OK");
+    // The FTX-1 tuner gives up without the Hi-SWR flag: the SWR measured on the tuning carrier decides
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_swr == 0, "FTX-1 tune, SWR meter");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6242000;");     // 5.0
+    handle_cat_packet("AC101;");
+    handle_cat_packet("RI00000000;");
+    handle_cat_packet("RM5000000;");
+    handle_cat_packet("RM6000000;");     // after the end, no carrier: ignored
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 2 && s_state.tune_swr == 500,
+          "high SWR at the end of the tune: HI-SWR (%u)", s_state.tune_swr);
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 tune, matched");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6242000;");     // high at the start
+    g_now_us += 100000;                  // the next meter poll
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6012000;");     // 1.0 when matched
+    handle_cat_packet("AC101;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 1 && s_state.tune_swr == 100,
+          "low SWR at the end: TUNE OK (%u)", s_state.tune_swr);
+    s_state.tx = false;
+    g_queue_send_hook = NULL;
+    tx_enabled = tx_password = false;
+    s_state.connected = false;
 
     // nothing before identification except ID;
     use(NULL);

@@ -984,6 +984,17 @@ Its **Power** slider shows the radio's TX power (CAT `PC`, read every 5 s) and, 
 5–100 W on the FTDX10; on the FTX-1 5–10 W on the field head or 5–100 W with the SPA-1, as the radio reports.
 The power is written only over the authorized TX connection and only with remote TX enabled (never from
 `/cat`, the CAT console or the network CAT servers), and not while transmitting.
+
+The **TUNE** button starts the tuner selected in the radio. It is shown when TX is enabled in the serial
+menu and needs only the authenticated web-page login: it does **not** need **Authorize TX** or the TX
+password. The radio and tuner determine the tuning-carrier duration and SWR protection. On the FTX-1,
+the selected antenna's tuner type is read from the radio; ATAS is not supported. TUNE is a dedicated
+web action and cannot be sent through rigctld / OmniRig or the CAT console.
+It sends `AC002;` on the FTDX10 and `AC103;` on the FTX-1 (INT, INT(FAST) or EXT: the radio starts the tuner
+set for the antenna). The button is white until a tune, orange while tuning, then **green** with **TUNE OK** or **red** with
+**HI-SWR** when the tuner could not match (with the SWR measured at the end of the tune under it). It goes back to white when the TX frequency moves more than
+10 kHz (or to another band), when the FTX-1 antenna changes, when the radio is lost, and on a page
+reload. **TUNE did not start** means the radio did not begin tuning within 6 s.
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN
 for remote PTT. The firmware waits for fresh
 CAT confirmation of the mode and the selected transmitter. Select USB modulation on the radio to use the test tones. The firmware leaves the modulation-source and transmit-gain menus under local control.

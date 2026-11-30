@@ -655,7 +655,17 @@
   .audio-device-refresh { min-width: 1.5rem; }
   .audio-device-row output { color: #fbbf24; font-size: .58rem; }
   .audio-device-row select:disabled, #txPanel #micInSel:disabled { opacity: .45; }
+  .tx-card .tx-action-row { display: flex; gap: .4rem; }
+  .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
+  /* TUNE: white = not tuned here, orange = tuning, green = TUNE OK, red = HI-SWR (both layouts) */
+  #txPanel #txTune { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 700; }
+  #txPanel #txTune.is-tuning { background: #f59e0b; border-color: #fbbf24; color: #111827; }
+  #txPanel #txTune.tune-ok { background: #16a34a; border-color: #22c55e; color: #fff; }
+  #txPanel #txTune.tune-hiswr { background: #dc2626; border-color: #ef4444; color: #fff; }
+  #txPanel #txTune:disabled { opacity: .45; cursor: default; }
+  #txTuneInfo { color: #94a3b8; }
+  #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
@@ -1906,7 +1916,12 @@
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
-    <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+    <div class="tx-action-row">
+      <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+      <button id="txTune" type="button" disabled hidden
+              title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
+    </div>
+    <span id="txTuneInfo" role="status" aria-live="polite"></span>
     <span id="txInfo" role="status"></span>
     <output id="txMeters"></output>
   </section>
@@ -4985,10 +5000,19 @@ freqSubInput.addEventListener('blur', () => { isUserEditingSub = false; });
 // Applied once per change of the reported radio. Nothing here is a safety check: the firmware enforces
 // the frequency range, the squelch range and which receiver exists on its own.
 let rigProfileKey = '';
+let txTuneEnabled = false;
+let tuneUnsupported = false;
 const txPanel = document.getElementById('txPanel');
 const txPass = document.getElementById('txPass');
 const txConnect = document.getElementById('txConnect');
 const ptt = document.getElementById('txPtt');
+const tuneButton = document.getElementById('txTune');
+const tuneInfo = document.getElementById('txTuneInfo');
+let tuneActive = false;
+// The last tune result, kept until the TX frequency moves more than TUNE_KEEP_HZ, the antenna changes
+// (FTX-1) or the radio is lost. Not saved: a reload starts white.
+const TUNE_KEEP_HZ = 10000;
+let tuneMark = null;   // { result: 'ok' | 'hi-swr', hz, ant }
 const txInfo = document.getElementById('txInfo');
 const txTone = document.getElementById('txTone');
 const txLevel = document.getElementById('txLevel');
@@ -5113,6 +5137,9 @@ function txPowerApply(d) {
 
 function updateTxControls() {
   const voice = txTone.value === 'voice';
+  tuneButton.disabled = !txTuneEnabled || tuneUnsupported || tuneActive || txHeld || txKeyed || txStopping;
+  ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
+    (voice && !txHeld && (!mic || voiceSource !== 2));
   micControls.hidden = !voice;
   document.getElementById('txToneLevel').hidden = voice || txTone.value === 'off';
   micToggle.disabled = !txAuthenticated || micOpening;
@@ -5121,8 +5148,6 @@ function updateTxControls() {
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
-  ptt.disabled = !txAuthenticated || txStopping || ft8Pending || ft8Armed ||
-    (voice && !txHeld && (!mic || voiceSource !== 2));
 }
 
 function stopMic() {
@@ -5468,8 +5493,75 @@ function layoutRightColumn(single) {
   }
 }
 
+function tuneTxHz(d) {
+  return d.tx_vfo === 'sub' ? d.freq_sub : d.freq_main;
+}
+function renderTuneButton() {
+  tuneButton.classList.toggle('is-tuning', tuneActive);
+  tuneButton.classList.toggle('tune-ok', !tuneActive && tuneMark?.result === 'ok');
+  tuneButton.classList.toggle('tune-hiswr', !tuneActive && tuneMark?.result === 'hi-swr');
+  tuneButton.textContent = tuneActive ? 'TUNING…' : tuneMark ? (tuneMark.result === 'ok' ? 'TUNE OK' : 'HI-SWR') : 'TUNE';
+  tuneInfo.classList.toggle('is-tuning', tuneActive);
+}
+function updateTuneState(d) {
+  const hz = tuneTxHz(d), ant = d.antenna_select ?? -1;
+  if (d.tune_active === true) {
+    tuneActive = true;
+    tuneMark = null;
+    tuneInfo.textContent = 'TUNING…';
+  } else if (tuneActive) {
+    tuneActive = false;
+    const result = d.tune_result;
+    if (result === 'ok' || result === 'hi-swr') {
+      tuneMark = { result, hz, ant, swr: d.tune_swr || 0 };
+      tuneInfo.textContent = '';
+    } else {
+      tuneInfo.textContent = result === 'no-start' ? 'TUNE did not start' : '';
+    }
+  }
+  // Back to white: another frequency area or band, another antenna, or the radio lost
+  if (tuneMark && (d.connected !== true || !hz || Math.abs(hz - tuneMark.hz) > TUNE_KEEP_HZ || ant !== tuneMark.ant)) {
+    tuneMark = null;
+  }
+  // The measured SWR is shown only with the red button (the tune failed); it goes with it
+  if (!tuneActive && tuneInfo.textContent.startsWith('SWR ') && tuneMark?.result !== 'hi-swr') tuneInfo.textContent = '';
+  if (!tuneActive && tuneMark?.result === 'hi-swr' && tuneMark.swr > 0) {
+    tuneInfo.textContent = 'SWR ' + (tuneMark.swr / 100).toFixed(1);
+  }
+  renderTuneButton();
+  updateTxControls();
+}
+
+tuneButton.addEventListener('click', async () => {
+  if (!txTuneEnabled || tuneActive || txHeld || txKeyed || txStopping || tuneButton.disabled) return;
+  tuneButton.disabled = true;
+  tuneInfo.textContent = 'Starting TUNE…';
+  try {
+    const res = await fetch('/tune', {method: 'POST', headers: CAT_POST_HEADERS, cache: 'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+    tuneActive = true;
+    tuneMark = null;
+    tuneInfo.textContent = 'TUNING…';
+  } catch (error) {
+    tuneInfo.textContent = error.message || 'TUNE failed';
+  }
+  renderTuneButton();
+  updateTxControls();
+});
+
 function applyRigProfile(d) {
   voiceSource = d.connected ? d.tx_voice_source : 0;
+  txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
+  tuneButton.hidden = !d.tx_enabled;
+  const selectedTuner = d.rig === 'FTX-1' && d.antenna_select >= 0
+    ? d.tuner_type?.[d.antenna_select] : null;
+  const atas = selectedTuner === 3;
+  tuneUnsupported = d.rig === 'FTX-1' && selectedTuner !== 0 && selectedTuner !== 1 && selectedTuner !== 2;
+  tuneButton.title = atas ? 'ATAS is not supported' : tuneUnsupported
+    ? 'Waiting for the radio tuner selection' :
+    'Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.';
+  updateTuneState(d);
   micSource.textContent = voiceSource === 2 ? '' : voiceSource !== 1 ? 'Waiting for SSB modulation source'
     : d.rig === 'FTDX10' ? 'Set SSB MOD SOURCE to REAR and REAR SELECT to USB'
     : 'Set SSB MOD SOURCE to USB or AUTO';
