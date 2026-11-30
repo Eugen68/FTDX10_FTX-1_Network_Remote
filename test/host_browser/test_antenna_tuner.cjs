@@ -181,4 +181,4 @@ async function main() {
   console.log('FTX-1 antenna/tuner browser UI: OPTIMA, FIELD, FTDX10, TX-disabled visibility, writes, interlocks, ATAS, HF-only, TUNE reset');
 }
 
-main().catch(e => { console.error(e); process.exitCode = 1; });
+main().catch(e => { console.error(e); process.exit(1); });
