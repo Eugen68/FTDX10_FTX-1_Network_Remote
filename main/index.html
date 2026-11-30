@@ -5513,8 +5513,8 @@ function updateTuneState(d) {
     tuneActive = false;
     const result = d.tune_result;
     if (result === 'ok' || result === 'hi-swr') {
-      tuneMark = { result, hz, ant };
-      tuneInfo.textContent = d.tune_swr > 0 ? 'SWR ' + (d.tune_swr / 100).toFixed(1) : '';
+      tuneMark = { result, hz, ant, swr: d.tune_swr || 0 };
+      tuneInfo.textContent = '';
     } else {
       tuneInfo.textContent = result === 'no-start' ? 'TUNE did not start' : '';
     }
@@ -5522,6 +5522,11 @@ function updateTuneState(d) {
   // Back to white: another frequency area or band, another antenna, or the radio lost
   if (tuneMark && (d.connected !== true || !hz || Math.abs(hz - tuneMark.hz) > TUNE_KEEP_HZ || ant !== tuneMark.ant)) {
     tuneMark = null;
+  }
+  // The measured SWR is shown only with the red button (the tune failed); it goes with it
+  if (!tuneActive && tuneInfo.textContent.startsWith('SWR ') && tuneMark?.result !== 'hi-swr') tuneInfo.textContent = '';
+  if (!tuneActive && tuneMark?.result === 'hi-swr' && tuneMark.swr > 0) {
+    tuneInfo.textContent = 'SWR ' + (tuneMark.swr / 100).toFixed(1);
   }
   renderTuneButton();
   updateTxControls();

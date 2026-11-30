@@ -992,7 +992,7 @@ the selected antenna's tuner type is read from the radio; ATAS is not supported.
 web action and cannot be sent through rigctld / OmniRig or the CAT console.
 It sends `AC002;` on the FTDX10 and `AC103;` on the FTX-1 (INT, INT(FAST) or EXT: the radio starts the tuner
 set for the antenna). The button is white until a tune, orange while tuning, then **green** with **TUNE OK** or **red** with
-**HI-SWR** when the tuner could not match. It goes back to white when the TX frequency moves more than
+**HI-SWR** when the tuner could not match (with the SWR measured at the end of the tune under it). It goes back to white when the TX frequency moves more than
 10 kHz (or to another band), when the FTX-1 antenna changes, when the radio is lost, and on a page
 reload. **TUNE did not start** means the radio did not begin tuning within 6 s.
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN
