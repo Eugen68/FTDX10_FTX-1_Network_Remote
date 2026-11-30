@@ -156,6 +156,8 @@ static void test_writes(void)
     refused_silently(&ftdx10, "TX2");
     refused_silently(&ftdx10, "PS0");
     refused_silently(&ftdx10, "EX010413050");
+    refused_silently(&ftx1, "EX0307041");
+    refused_silently(&ftx1, "AC101");
     refused_silently(&ftdx10, "KY TEST");
 
     yaesu_session_t session = {0};
