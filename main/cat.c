@@ -686,7 +686,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
         return ctl && (pl == 0 || (pl == 1 && p[0] == '1'));
     case CAT_TWO('R', 'I'):         // radio information (read), including Hi-SWR
         return rig->can_tx && pl == 1 && p[0] == '0';
-    case CAT_TWO('A', 'C'):         // tuner: reads are safe; writes only via cat_tune_start()
+    case CAT_TWO('A', 'C'):         // reads are safe; TUNE and FTX-1 TUNER ON/OFF are web-only writes
         if (pl == 0) return rig->can_tx;
         return (s_tune_write && app_config_tx_enabled() && rig->can_tx &&
                 ((rig->rig == CAT_RIG_FTDX10 && pl == 3 && memcmp(p, "002", 3) == 0) ||
@@ -1196,6 +1196,8 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_ptt_mode = 0;
         s_state.tx_cat = false;
         atomic_store(&s_tune_pending, false);
+        atomic_store(&s_ant_pending, false);
+        atomic_store(&s_tuner_pending, false);
         s_state.tune_active = false;
         s_state.tune_result = 0;
         s_state.antenna_select = -1;
@@ -2621,6 +2623,8 @@ esp_err_t cat_init(void)
     s_state.antenna_select = -1;
     s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
     s_state.ant2_op = s_state.tuner_select = s_state.tuner_on = -1;
+    atomic_store(&s_ant_pending, false);
+    atomic_store(&s_tuner_pending, false);
     s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
     frontend_unread();
     s_state.tx_power_w = -1;
