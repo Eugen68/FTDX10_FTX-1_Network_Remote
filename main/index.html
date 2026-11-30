@@ -673,11 +673,6 @@
   :not(.tx-card) > #txPanel #txPtt:disabled { opacity: .45; cursor: default; }
   :not(.tx-card) > #txPanel #txPtt:not(:disabled):hover { border-color: #f59e0b; }
   :not(.tx-card) > #txPanel #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
-  #txPttMobile { touch-action: none; user-select: none; -webkit-touch-callout: none; min-width: 7rem; min-height: 2.6rem;
-      padding: .4rem 1rem; font-size: .95rem; font-weight: 800; background: #1e293b; color: #e2e8f0;
-      border: 2px solid #b45309; border-radius: 8px; }
-  #txPttMobile:disabled { opacity: .45; }
-  #txPttMobile.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   /* Phone / tablet: Hold to talk across the panel, tall enough for a thumb */
   @media (pointer: coarse) {
     :not(.tx-card) > #txPanel #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
@@ -1973,7 +1968,6 @@
     <span class="antenna-tuner-label" id="ant1Label"></span>
     <button type="button" id="ant1Button" hidden>ANT1</button>
     <button type="button" id="ant2Button" hidden>ANT2</button>
-    <button type="button" id="txPttMobile" hidden aria-label="Hold to talk">PTT</button>
     <button type="button" id="tunerButton" hidden>TUNER ?</button>
     <span class="antenna-tuner-label" id="antennaTunerInfo" role="status" aria-live="polite"></span>
   </div>
@@ -5546,28 +5540,6 @@ window.addEventListener('keyup', e => {
   }
 });
 
-// Phone: a second PTT button in the FTX-1 antenna / tuner row, within thumb reach. It is the same PTT
-// (pressPtt / releasePtt): it follows Hold to talk's enabled and transmitting state.
-const pttMobile = document.getElementById('txPttMobile');
-const coarsePointer = window.matchMedia('(pointer: coarse)');
-function syncMobilePtt() {
-  pttMobile.hidden = !coarsePointer.matches || txPanel.hidden;
-  pttMobile.disabled = ptt.disabled;
-  pttMobile.classList.toggle('is-transmitting', ptt.classList.contains('is-transmitting'));
-}
-new MutationObserver(syncMobilePtt).observe(ptt, { attributes: true, attributeFilter: ['disabled', 'class'] });
-new MutationObserver(syncMobilePtt).observe(txPanel, { attributes: true, attributeFilter: ['hidden'] });
-coarsePointer.addEventListener?.('change', syncMobilePtt);
-syncMobilePtt();
-pttMobile.addEventListener('pointerdown', e => {
-  if (e.button !== 0 || pttMobile.disabled) return;
-  e.preventDefault();
-  pttMobile.setPointerCapture(e.pointerId);
-  pressPtt();
-});
-pttMobile.addEventListener('lostpointercapture', releasePtt);
-pttMobile.addEventListener('pointerleave', e => { if (!pttMobile.hasPointerCapture(e.pointerId)) releasePtt(); });
-pttMobile.addEventListener('contextmenu', e => e.preventDefault());
 
 // FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
 // receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
