@@ -49,7 +49,7 @@
 #define WEB_CORE             0
 #define STREAM_CHUNK_BYTES   4096
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
-#define CAT_JSON_BYTES       1792    // GET /cat response
+#define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
 #define STREAM_READ_TIMEOUT  pdMS_TO_TICKS(200)
 #define KEEPALIVE_IDLE_READS 5       // idle waits (about 1 s) before a keep-alive silence block is sent
 #define KEEPALIVE_FRAMES     64      // length of that block in audio frames
@@ -919,9 +919,65 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tune_start(-1);
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
     if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
     if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
+}
+
+static esp_err_t antenna_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
+    char query[24], value[8];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "n", value, sizeof(value)) != ESP_OK ||
+        (strcmp(value, "0") != 0 && strcmp(value, "1") != 0))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "n must be 0 or 1");
+    cat_state_t st; cat_get_state(&st);
+    if (!st.connected) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
+    }
+    if (st.rig != CAT_RIG_FTX1 || st.tx_power_head == 1) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"not optima\"}");
+    }
+    if (st.tx_power_head != 2) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
+    }
+    const esp_err_t err = cat_set_hf_ant(value[0] - '0');
+    if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "409 Conflict");
+    if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
+    if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
+}
+
+static esp_err_t tuner_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
+    char query[24], value[8];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "on", value, sizeof(value)) != ESP_OK ||
+        (strcmp(value, "0") != 0 && strcmp(value, "1") != 0))
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "on must be 0 or 1");
+    const esp_err_t err = cat_tuner_set(value[0] == '1');
+    if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
+    httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
+    cat_state_t st; cat_get_state(&st);
+    if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
+    if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");
+    if (st.rig == CAT_RIG_FTX1 && ((st.tx_power_head == 2 && st.antenna_select >= 0 &&
+                                  st.antenna_select <= 1 && st.tuner_type[st.antenna_select] == 3) ||
+                                  (st.tx_power_head == 1 && st.tuner_select == 3)))
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS\"}");
+    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
 }
 
 static esp_err_t cat_handler(httpd_req_t *req)
@@ -952,7 +1008,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
     int n = snprintf(json, sizeof(json),
              "{\"connected\":%s,\"rig\":\"%s\",\"rig_id\":\"%s\",\"dual_rx\":%s,\"can_control\":%s,"
              "\"c4fm\":%s,\"sq_max\":%u,\"freq_min\":%lu,\"freq_max\":%lu,"
-             "\"busy\":%s,\"tx\":%s,\"tune_active\":%s,\"tune_result\":\"%s\",\"tune_swr\":%u,\"antenna_select\":%d,\"tuner_type\":[%d,%d],\"s_main\":%u,\"s_sub\":%u,"
+             "\"busy\":%s,\"tx\":%s,\"tune_active\":%s,\"tune_result\":\"%s\",\"tune_swr\":%u,\"antenna_select\":%d,\"tuner_type\":[%d,%d],\"ant2_op\":%d,\"tuner_select\":%d,\"tuner_on\":%d,\"head\":%u,\"s_main\":%u,\"s_sub\":%u,"
              "\"freq_main\":%lu,\"freq_sub\":%lu,"
              "\"mode_main\":\"%s\",\"mode_sub\":\"%s\","
              "\"mode_main_raw\":\"%c\",\"mode_sub_raw\":\"%c\","
@@ -968,8 +1024,8 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.tune_active ? "true" : "false",
              st.tune_result == 1 ? "ok" : st.tune_result == 2 ? "hi-swr" : st.tune_result == 3 ? "no-start" : "",
              (unsigned)st.tune_swr,
-             st.antenna_select, st.tuner_type[0], st.tuner_type[1],
-             st.s_main, st.s_sub,
+             st.antenna_select, st.tuner_type[0], st.tuner_type[1], st.ant2_op, st.tuner_select, st.tuner_on,
+             st.tx_power_head, st.s_main, st.s_sub,
              (unsigned long)st.freq_main, (unsigned long)st.freq_sub,
              st.mode_main, st.mode_sub,
              safe_mode_char(st.mode_main_raw),
@@ -2125,8 +2181,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The default of 8 URI handlers is exactly used up by the routes below plus /ota
-    config.httpd.max_uri_handlers = 16;
+    // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
+    // and the server does not start
+    config.httpd.max_uri_handlers = 20;
 
     httpd_handle_t server = NULL;
     ESP_RETURN_ON_ERROR(https_identity_start(&server, &config), TAG, "HTTPS server start");
@@ -2139,6 +2196,8 @@ esp_err_t web_server_start(void)
         {.uri = "/prefs",      .method = HTTP_GET,  .handler = prefs_get_handler},
         {.uri = "/prefs",      .method = HTTP_POST, .handler = prefs_post_handler},
         {.uri = "/tune",       .method = HTTP_POST, .handler = tune_post_handler},
+        {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
+        {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},

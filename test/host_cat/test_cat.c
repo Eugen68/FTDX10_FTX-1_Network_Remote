@@ -74,7 +74,7 @@ static void startup_reply(const char *cmd, size_t len)
         {"MD0;", "MD0C;"}, {"MD1;", "MD11;"},
         {"AG0;", "AG0010;"}, {"AG1;", "AG1010;"},
         {"SQ0;", "SQ0000;"}, {"SQ1;", "SQ1000;"},
-        {"RI0;", "RI00000000;"}, {"TX;", "TX0;"},
+        {"RI0;", "RI00000000;"}, {"TX;", "TX0;"}, {"PC;", "PC2050;"},
         {"BY;", "BY00;"}, {"RM0;", "RM0000000;"}, {"RM1;", "RM1000000;"},
         {"BP00;", "BP00000;"}, {"BP01;", "BP01150;"},
         {"BP10;", "BP10000;"}, {"BP11;", "BP11150;"}, {"FT;", "FT0;"},
@@ -119,6 +119,7 @@ static void test_startup(void)
     g_write_result = ESP_OK;
     s_state.tx_cat = false;
     s_state.tx = false;
+    s_state.tx_power_head = 0;
     atomic_store(&s_transition_ms, 0);
     s_unkey_requested = false;
     use(NULL);
@@ -156,7 +157,7 @@ static void test_startup(void)
     reject_notch = true;
     const unsigned rejected = cat_rejected_commands();
     initialize_reads((void *)1, s_rig);
-    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;RI0;TX;EX030704;EX030701;EX030702;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
+    CHECK(strcmp(g_sent, "FA;FB;MD0;MD1;AI;AG0;AG1;SQ0;SQ1;PC;RI0;TX;EX030704;EX030701;EX030702;EX030703;AC;RM0;BP00;BP01;BP10;BP11;FT;PA0;PA1;PA2;RA0;RG0;RG1;GT0;GT1;NL0;NL1;RL0;RL1;BC0;BC1;IS0;IS1;SH0;SH1;AI1;") == 0,
           "FTX-1 reads before first write");
     CHECK(cat_rejected_commands() == rejected + 1 && !poll_rejected("BP00;"),
           "one explicit rejection does not suppress a read");
@@ -605,16 +606,41 @@ int main(void) {
     tx_enabled = tx_password = true;
     CHECK(!ok("AC003;") && ok("AC103;") && !ok("AC002;"), "FTX-1 allows only the AC103 tuner start");
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
+    CHECK(!ok("AC100;") && !ok("AC101;"), "FTX-1 tuner ON/OFF writes refused without web flag");
+    tx_enabled = tx_password = false;  // tuner switching is not a transmit operation
+    s_tuner_write = true;
+    CHECK(ok("AC100;") && ok("AC101;") && !ok("AC000;") && !ok("AC001;") && !ok("AC120;") && !ok("AC123;"),
+          "web-only tuner ON/OFF works with TX disabled and admits no other AC writes");
+    s_tuner_write = false;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused without web flag");
+    s_ant_write = true;
+    s_state.tx_power_head = 2;
+    CHECK(ok("EX0307040;") && ok("EX0307041;") && !ok("EX0307042;") && !ok("EX0307050;") && !ok("EX0307011;") && !ok("EX0301040;"), "web flag admits only ANT1 / ANT2 on OPTIMA");
+    s_state.tx_power_head = 1;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused on FIELD");
+    s_state.tx_power_head = 2;
+    CHECK(strcmp(ftx1_state_reads(2), "EX030704;EX030701;EX030702;EX030703;AC;") == 0 &&
+          strcmp(ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(ftx1_state_reads(0), "AC;") == 0,
+          "FTX-1 startup and 5 s status reads are head-specific even with TX disabled");
+    s_ant_write = false;
+    tx_enabled = tx_password = true;
     use("0761");
-    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
+    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;") && !ok("AC100;") && !ok("AC101;"), "FTDX10 allows only AC002 tuner start");
+    s_tuner_write = true;
+    CHECK(!ok("AC100;") && !ok("AC101;"), "FTDX10 never allows FTX-1 tuner ON/OFF");
+    s_tuner_write = false;
+    s_state.tx_power_head = 2; s_ant_write = true;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "FTDX10 never allows FTX-1 antenna selection");
+    s_ant_write = false;
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
     s_tune_write = false;
     tx_enabled = tx_password = false;
     use("0840");
     {
         char why[96] = "";
-        CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
-              strstr(why, "TUNE only from the web page") != NULL, "CAT console refuses AC writes");
+        CHECK(cat_send_console("AC101;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
+              strstr(why, "tuner only from the web page") != NULL, "CAT console refuses tuner writes");
+        CHECK(cat_send_console("EX0307041;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED && strstr(why, "antenna only from the web page") != NULL, "CAT console refuses antenna writes");
     }
     CHECK(strcmp(ftx1_tune_command(0), "AC103;") == 0 &&
           strcmp(ftx1_tune_command(1), "AC103;") == 0 &&
@@ -630,8 +656,10 @@ int main(void) {
     s_state.tx = false;
     s_state.tx_radio = false;
     s_state.tune_active = false;
-    s_last_tx_status_us = g_now_us;   // the radio's TX state is fresh
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;   // the radio's TX state is fresh
     s_state.rig = CAT_RIG_FTX1;
+    s_state.tx_vfo = CAT_TX_VFO_MAIN; s_state.freq_main = 14074000;   // TX on HF: the FTX-1 tuner works there
+    s_state.tx_power_head = 2;
     s_state.antenna_select = 0;
     s_state.tuner_type[0] = 1;
     s_state.tuner_type[1] = 2;
@@ -646,9 +674,92 @@ int main(void) {
     s_state.tuner_type[1] = 3;
     CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tx_power_head = 1; s_state.tuner_select = 2;
+    CHECK(effective_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 1; s_state.tuner_type[1] = 2;
+    CHECK(effective_tuner_type(&s_state) == 1, "OPTIMA uses tuner type for ANT1");
+    s_state.antenna_select = 1;
+    CHECK(effective_tuner_type(&s_state) == 2, "OPTIMA uses tuner type for ANT2");
+    s_state.tx_power_head = 0;
+    CHECK(effective_tuner_type(&s_state) == -1, "unknown FTX-1 head has no effective tuner");
+    s_state.tx_power_head = 1; s_state.tuner_select = 2;
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 FIELD starts EXT tuner");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tuner_select = 3;
+    CHECK(effective_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 0; s_state.tuner_type[1] = 2;
+    // Web-only antenna and tuner controls require fresh receive status and never write during TX / TUNE.
+    s_state.connected = true; s_state.can_control = true; s_state.tx = false; s_state.tx_cat = false;
+    s_state.tune_active = false; s_state.tuner_on = 0; s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
+    tx_enabled = tx_password = false;
+    s_state.tx_vfo = CAT_TX_VFO_MAIN; s_state.freq_main = 14074000; s_state.freq_sub = 145500000;
+    s_tx_vfo_status_us = g_now_us;   // FT; answered recently: the transmitter's VFO is known
+    CHECK(cat_set_hf_ant(1) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307041;") == 0,
+          "OPTIMA antenna selection queues the exact EX command");
+    // The antenna switch has no band limit (V/UHF has its own antenna port)
+    s_state.freq_main = 145000000;
+    CHECK(cat_set_hf_ant(0) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307040;") == 0, "antenna switch allowed on 144 MHz");
+    // TUNER ON / OFF and TUNE: HF and 50 MHz only, on the transmitter's VFO, in the firmware too
+    CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_SIZE, "tuner refused on 144 MHz");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false); tx_enabled = tx_password = true;
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_SIZE, "FTX-1 TUNE refused on 144 MHz");
+    tx_enabled = tx_password = false;
+    s_state.freq_main = 50313000;
+    CHECK(cat_tuner_set(true) == ESP_OK, "tuner allowed on 50 MHz");
+    s_state.freq_main = 14074000; s_state.tx_vfo = CAT_TX_VFO_SUB;
+    CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_SIZE, "TX on SUB at 145.5 MHz: tuner refused");
+    s_state.tx_vfo = CAT_TX_VFO_UNKNOWN;
+    CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_SIZE, "unknown transmitter VFO: tuner refused");
+    s_state.tx_vfo = CAT_TX_VFO_MAIN;
+    g_sent[0] = 0; atomic_store(&s_tuner_pending, true); s_state.freq_main = 145000000;
+    CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks a tuner write after a move to 144 MHz");
+    atomic_store(&s_tuner_pending, false); s_state.freq_main = 14074000;
+    CHECK(cat_set_hf_ant(2) == ESP_ERR_INVALID_ARG, "antenna selector accepts only ANT1 / ANT2");
+    CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0,
+          "OPTIMA tuner ON queues AC101");
+    CHECK(cat_tuner_set(false) == ESP_OK && strcmp(queued_rigctl.cmd, "AC100;") == 0,
+          "OPTIMA tuner OFF queues AC100");
+    s_state.tx_cat = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during PTT");
+    s_state.tx_cat = false; s_state.tx = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during radio TX");
+    s_state.tx = false; s_state.tune_active = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during TUNE");
+    s_state.tune_active = false;
+    s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse stale TX status");
+    g_sent[0] = 0; atomic_store(&s_ant_pending, true);
+    CHECK(cat_tx((void *)1, "EX0307040;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks pending antenna writes with stale status");
+    atomic_store(&s_ant_pending, false);
+    g_sent[0] = 0; atomic_store(&s_tuner_pending, true);
+    CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks pending tuner writes with stale status");
+    atomic_store(&s_tuner_pending, false);
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us; s_tx_vfo_status_us = g_now_us;
+    s_state.tx_power_head = 1;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED, "FIELD has no antenna selector");
+    s_state.tuner_select = 2;   // FIELD with an external tuner (EX030104 = EXT)
+    CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0, "FIELD EXT tuner ON: AC101");
+    CHECK(cat_tuner_set(false) == ESP_OK && strcmp(queued_rigctl.cmd, "AC100;") == 0, "FIELD EXT tuner OFF: AC100");
+    s_state.tuner_select = -1;
+    CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_STATE, "FIELD with the tuner menu unread: refused");
+    s_state.tuner_select = 3;
+    CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS tuner control is refused");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 3;
+    CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "OPTIMA ATAS tuner control is refused");
+    s_state.tuner_type[0] = 0; s_state.tx_power_head = 2;
+    tx_enabled = tx_password = true;
     use("0761");
     s_state.rig = CAT_RIG_FTDX10;
-    s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
+    s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED && cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED,
+          "FTDX10 has no antenna selector or TUNER ON/OFF action");
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
           "FTDX10 starts selected tuner");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
@@ -660,7 +771,7 @@ int main(void) {
     s_state.tx = false;
     s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while the radio's TX state is stale");
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
 
     // FTDX10: the tune runs while TX is on; the result is the last Hi-SWR flag, not the high SWR at the start
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
@@ -676,7 +787,7 @@ int main(void) {
     g_now_us += TUNE_JUDGE_US;
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 1, "then TUNE OK");
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "second tune starts");
     handle_cat_packet("TX2;");
     handle_cat_packet("RI01;");
@@ -684,7 +795,7 @@ int main(void) {
     g_now_us += TUNE_JUDGE_US;
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 2, "Hi-SWR at the end: HI-SWR");
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "tune with the HIGH SWR flag only after TX off");
     handle_cat_packet("TX2;");
     handle_cat_packet("RI00;");
@@ -694,7 +805,7 @@ int main(void) {
     g_now_us += TUNE_JUDGE_US / 2;
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 2, "Hi-SWR just after the end: HI-SWR");
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "third tune starts");
     handle_cat_packet("TX0;");
     CHECK(s_state.tune_active, "TX off before the tune went on air does not end it");
@@ -706,7 +817,7 @@ int main(void) {
     use("0840");
     s_state.rig = CAT_RIG_FTX1; s_state.connected = true; s_state.can_control = true;
     s_state.antenna_select = 0; s_state.tuner_type[0] = 0;
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 tune starts");
     handle_cat_packet("RI01001100;");
     CHECK(s_state.tune_active, "FTX-1 tuning flag on, Hi-SWR at the start");
@@ -715,7 +826,7 @@ int main(void) {
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 tuning flag off: TUNE OK");
     // The owner's 1.8 MHz case: a 0.4 s failed tune seen only through AC103 / AC101, HIGH SWR read after it
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 short tune starts");
     handle_cat_packet("AC103;");
     handle_cat_packet("AC101;");
@@ -724,7 +835,7 @@ int main(void) {
     g_now_us += TUNE_JUDGE_US;
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 2, "FTX-1 failed short tune: HI-SWR");
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 short good tune starts");
     handle_cat_packet("AC103;");
     handle_cat_packet("AC101;");
@@ -733,7 +844,7 @@ int main(void) {
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 short good tune: TUNE OK");
     // The FTX-1 tuner gives up without the Hi-SWR flag: the SWR measured on the tuning carrier decides
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_swr == 0, "FTX-1 tune, SWR meter");
     handle_cat_packet("AC103;");
     handle_cat_packet("RM5100000;");
@@ -746,7 +857,7 @@ int main(void) {
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 2 && s_state.tune_swr == 500,
           "high SWR at the end of the tune: HI-SWR (%u)", s_state.tune_swr);
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
     CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 tune, matched");
     handle_cat_packet("AC103;");
     handle_cat_packet("RM5100000;");
@@ -853,6 +964,7 @@ int main(void) {
     CHECK(ok("FA470000000;") && !ok("FA470000001;") && !ok("FA000029999;"), "ftx1 freq");
     CHECK(ok("AG1255;") && ok("SQ1255;") && ok("BP11320;") && ok("MD1H;"), "ftx1 sub + c4fm");
     CHECK(ok("EX010411100;") && !ok("EX010413100;") && !ok("EX010411101;") && !ok("EX010411;"), "ftx1 EX");
+    CHECK(ok("EX030703;") && ok("EX030104;"), "FTX-1 OPTIMA and FIELD tuner menu reads");
     CHECK(ok("RI0;") && ok("RM0;") && !ok("RM1;") && !ok("BY;") && ok("TX;"), "ftx1 status");
 
     // FTDX10
@@ -952,6 +1064,33 @@ int main(void) {
         handle_cat_packet("EX0105140;");
         cat_get_state(&r);
         CHECK(cat_rtty_mark_hz(&r) == 1275, "ftx1 MARK 0 = 1275 Hz");
+    }
+    use("0840");
+    {
+        cat_state_t ant;
+        s_state.tx_power_head = 2;
+        handle_cat_packet("EX0307041;");
+        handle_cat_packet("EX0307010;");
+        handle_cat_packet("EX0307023;");
+        handle_cat_packet("EX0307032;");
+        cat_get_state(&ant);
+        CHECK(ant.antenna_select == 1 && ant.tuner_type[0] == 0 && ant.tuner_type[1] == 3 && ant.ant2_op == 2,
+              "OPTIMA antenna, tuner and ANT2 OPERATION menu parsing");
+        s_state.tx_power_head = 1;
+        handle_cat_packet("EX0301042;");
+        cat_get_state(&ant);
+        CHECK(ant.tuner_select == 2, "FIELD general TUNER SELECT parsing");
+        s_state.tuner_on = -1;
+        handle_cat_packet("AC000;");
+        CHECK(s_state.tuner_on == 0, "AC P1=0, P3=0 means tuner OFF");
+        handle_cat_packet("AC001;");
+        CHECK(s_state.tuner_on == 1, "AC P1=0, P3=1 means tuner ON");
+        handle_cat_packet("AC100;");
+        CHECK(s_state.tuner_on == 0, "AC P1=1, P3=0 means tuner OFF");
+        handle_cat_packet("AC101;");
+        CHECK(s_state.tuner_on == 1, "AC P1=1, P3=1 means tuner ON");
+        handle_cat_packet("AC103;");
+        CHECK(s_state.tuner_on == 1, "AC P3=3 leaves tuner ON/OFF unchanged");
     }
     use("0761");
     CHECK(ok("EX010515;") && ok("EX010507;") && !ok("EX0105151;") && !ok("EX0105071;"), "ftdx10 RTTY reads only");
