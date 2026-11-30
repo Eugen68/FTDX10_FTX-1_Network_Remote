@@ -1453,6 +1453,7 @@ static void handle_cat_packet(const char *pkt)
     if (!pkt || pkt[0] == '\0' || !s_lock) {
         return;
     }
+    const int64_t now_pkt_us = esp_timer_get_time();
 
     // FTX-1 "AC P1 P2 P3;": P3 = 3 while tuning; P3 = 1/0 reports tuner ON/OFF.
     // A short tune (0.4 s) can fall between two RI reads, so these mark its start and end too.
@@ -1518,7 +1519,6 @@ static void handle_cat_packet(const char *pkt)
     }
 
     int gain_val = 0;
-    int64_t now_pkt_us = esp_timer_get_time();
 
     // RTTY menus (read only), for the page's RTTY decoder: MARK FREQUENCY and POLARITY-RX
     if (strlen(pkt) == 10 && strncmp(pkt, "EX", 2) == 0 && pkt[9] == ';' && pkt[8] >= '0' && pkt[8] <= '9') {
