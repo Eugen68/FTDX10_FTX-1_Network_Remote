@@ -149,7 +149,12 @@ async function main() {
 
   cat.tune_active = false;
   cat.antenna_select = 0;
+  cat.tuner_type[0] = -1;
+  cat.tuner_on = -1;
+  await page.waitForFunction(() => document.getElementById('tunerButton').textContent === 'TUNER ?');
+  assert.equal(await disabled('tunerButton'), true);
   cat.tuner_type[0] = 3;
+  cat.tuner_on = 0;
   await page.waitForFunction(() => document.getElementById('tunerButton').disabled);
   assert.equal(await title('tunerButton'), 'ATAS is not supported');
   assert.equal(await disabled('txTune'), true);
