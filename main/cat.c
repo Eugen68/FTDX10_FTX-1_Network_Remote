@@ -2209,11 +2209,8 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                          rig->ex_rtty_pol ? rig->ex_rtty_pol : "", rig->ex_rtty_pol ? ";" : "");
                 send_poll(dev, ex);
             }
-            if (rig->rig == CAT_RIG_FTX1) {
-                if (s_state.tx_power_head == 2) send_poll(dev, "EX030704;EX030701;EX030702;EX030703;");
-                else if (s_state.tx_power_head == 1) send_poll(dev, "EX030104;");
-                send_poll(dev, "AC;");
-            }
+            if (rig->rig == CAT_RIG_FTX1)
+                send_poll(dev, ftx1_state_reads(s_state.tx_power_head));
             if (rig->can_tx && app_config_tx_enabled()) {
                 if (rig->rig == CAT_RIG_FTDX10) {
                     send_poll(dev, "EX010113;EX010114;EX010415;EX010416;");
@@ -2249,13 +2246,8 @@ static void initialize_reads(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig)
         read_poll(dev, rig->dual_rx ? "AG0;AG1;SQ0;SQ1;" : "AG0;SQ0;", ANSWER_TIMEOUT_MS, false);
         if (rig->rig == CAT_RIG_FTX1) read_poll(dev, "PC;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_status, ANSWER_TIMEOUT_MS, false);
-        if (rig->rig == CAT_RIG_FTX1) {
-            if (s_state.tx_power_head == 2)
-                read_poll(dev, "EX030704;EX030701;EX030702;EX030703;", ANSWER_TIMEOUT_MS, false);
-            else if (s_state.tx_power_head == 1)
-                read_poll(dev, "EX030104;", ANSWER_TIMEOUT_MS, false);
-            read_poll(dev, "AC;", ANSWER_TIMEOUT_MS, false);
-        }
+        if (rig->rig == CAT_RIG_FTX1)
+            read_poll(dev, ftx1_state_reads(s_state.tx_power_head), ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_fast, ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->dual_rx ? "BP00;BP01;BP10;BP11;" : "BP00;BP01;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, "FT;", ANSWER_TIMEOUT_MS, false);
@@ -3032,6 +3024,13 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
         }
     }
     return ESP_OK;
+}
+
+static const char *ftx1_state_reads(uint8_t head)
+{
+    if (head == 2) return "EX030704;EX030701;EX030702;EX030703;AC;";
+    if (head == 1) return "EX030104;AC;";
+    return "AC;";
 }
 
 static int effective_tuner_type(const cat_state_t *state)
