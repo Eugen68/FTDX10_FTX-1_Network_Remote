@@ -991,7 +991,8 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
 {
     const bool tune_cmd = atomic_load(&s_tune_pending) &&
                           (strcmp(cmds, "AC002;") == 0 || strcmp(cmds, "AC103;") == 0);
-    const bool ant_cmd = atomic_load(&s_ant_pending) && strncmp(cmds, "EX030704", 8) == 0;
+    const bool ant_cmd = atomic_load(&s_ant_pending) && strlen(cmds) == 10 &&
+                        strncmp(cmds, "EX030704", 8) == 0 && (cmds[8] == '0' || cmds[8] == '1') && cmds[9] == ';';
     const bool tuner_cmd = atomic_load(&s_tuner_pending) &&
                            (strcmp(cmds, "AC100;") == 0 || strcmp(cmds, "AC101;") == 0);
     if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS) && !tune_cmd && !ant_cmd && !tuner_cmd) {
@@ -2243,6 +2244,7 @@ static void initialize_reads(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig)
     }
     if (rig->can_control) {
         read_poll(dev, rig->dual_rx ? "AG0;AG1;SQ0;SQ1;" : "AG0;SQ0;", ANSWER_TIMEOUT_MS, false);
+        if (rig->rig == CAT_RIG_FTX1) read_poll(dev, "PC;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_status, ANSWER_TIMEOUT_MS, false);
         if (rig->rig == CAT_RIG_FTX1) {
             read_poll(dev, "EX030704;EX030701;EX030702;EX030703;", ANSWER_TIMEOUT_MS, false);
