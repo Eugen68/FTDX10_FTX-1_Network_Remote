@@ -1030,7 +1030,11 @@ Use USB or LSB. Set SSB MOD SOURCE to USB or AUTO on the FTX-1. AUTO selects USB
 On the FTDX10 use SSB MOD SOURCE REAR and REAR SELECT USB. The companion reads these menus and refuses microphone TX until they are
 confirmed. Set the radio's modulation gain locally and use the microphone slider while watching ALC.
 
-Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. The browser sends
+Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
+while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
+that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
+spans the panel, and the FTX-1 antenna / tuner row has a second **PTT** button within thumb reach. Both keys
+and both buttons are the same PTT, with the same protections. The browser sends
 microphone audio only while it holds PTT and the firmware confirms it is the keyed owner. RX playback
 is muted during remote TX and resumes after confirmed RX or after USB input restarts if it was paused. A release, focus loss, or ended microphone track releases PTT. Audio
 packets never refresh the control heartbeat. The other automatic stops described above apply to voice.

@@ -673,6 +673,16 @@
   :not(.tx-card) > #txPanel #txPtt:disabled { opacity: .45; cursor: default; }
   :not(.tx-card) > #txPanel #txPtt:not(:disabled):hover { border-color: #f59e0b; }
   :not(.tx-card) > #txPanel #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
+  #txPttMobile { touch-action: none; user-select: none; -webkit-touch-callout: none; min-width: 7rem; min-height: 2.6rem;
+      padding: .4rem 1rem; font-size: .95rem; font-weight: 800; background: #1e293b; color: #e2e8f0;
+      border: 2px solid #b45309; border-radius: 8px; }
+  #txPttMobile:disabled { opacity: .45; }
+  #txPttMobile.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
+  /* Phone / tablet: Hold to talk across the panel, tall enough for a thumb */
+  @media (pointer: coarse) {
+    :not(.tx-card) > #txPanel #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
+    .tx-card #txPtt { min-height: 3.4rem; font-size: 1.1rem; }
+  }
   /* FTX-1: TUNE sits after TUNER ON / OFF and looks like the other buttons of that row, keeping its colours */
   #antennaTunerRow #txTune { min-width: 4.2rem; padding: .35rem .55rem; border-radius: 5px; font-size: .72rem; font-weight: 700;
       background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; cursor: pointer; }
@@ -1927,6 +1937,16 @@
       <button type="button" id="micInRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
       <button type="button" id="audioPermissionMic" class="audio-device-permission" hidden>Allow microphone to see names</button>
     </label>
+    <label title="A key that keys PTT while held, besides Space: for a Bluetooth / USB clicker or foot switch (on a phone too). Same protections as Hold to talk.">PTT key
+      <select id="txPttKey">
+        <option value="">Space only</option>
+        <option value="PageDown">PageDown (clicker)</option>
+        <option value="PageUp">PageUp</option>
+        <option value="ArrowRight">Arrow right</option>
+        <option value="ArrowDown">Arrow down</option>
+        <option value="Enter">Enter</option>
+      </select>
+    </label>
     <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
     <span id="txMicControls" hidden>
       <button id="txMicToggle" type="button">Enable microphone</button>
@@ -1953,7 +1973,7 @@
     <span class="antenna-tuner-label" id="ant1Label"></span>
     <button type="button" id="ant1Button" hidden>ANT1</button>
     <button type="button" id="ant2Button" hidden>ANT2</button>
-    <span class="antenna-tuner-label" id="ant2Mode"></span>
+    <button type="button" id="txPttMobile" hidden aria-label="Hold to talk">PTT</button>
     <button type="button" id="tunerButton" hidden>TUNER ?</button>
     <span class="antenna-tuner-label" id="antennaTunerInfo" role="status" aria-live="polite"></span>
   </div>
@@ -5043,7 +5063,6 @@ const tuneInfo = document.getElementById('txTuneInfo');
 const antennaTunerRow = document.getElementById('antennaTunerRow');
 const ant1Button = document.getElementById('ant1Button');
 const ant2Button = document.getElementById('ant2Button');
-const ant2Mode = document.getElementById('ant2Mode');
 const tunerButton = document.getElementById('tunerButton');
 const antennaTunerInfo = document.getElementById('antennaTunerInfo');
 let antennaPending = null, tunerPending = null;
@@ -5500,18 +5519,55 @@ document.addEventListener('visibilitychange', () => {
     micInfo.textContent = '';
   }
 });
+// PTT keys: Space, and optionally one clicker key (a Bluetooth / USB clicker or foot switch reaches the page
+// as an ordinary key, on a phone too; phone volume keys never do). Held = transmit, as Hold to talk.
+const PTT_KEY_STORE = 'ftx1.pttKey';
+const pttKeySel = document.getElementById('txPttKey');
+try { const k = localStorage.getItem(PTT_KEY_STORE); if (k !== null && [...pttKeySel.options].some(o => o.value === k)) pttKeySel.value = k; } catch (e) {}
+pttKeySel.addEventListener('change', () => { try { localStorage.setItem(PTT_KEY_STORE, pttKeySel.value); } catch (e) {} pttKeySel.blur(); });
+function pttKeyKind(e) {
+  if (e.code === 'Space') return 'space';
+  const k = pttKeySel.value;
+  return k && (e.code === k || e.key === k) ? 'clicker' : null;
+}
 window.addEventListener('keydown', e => {
-  if (e.code !== 'Space' || e.repeat || !txAuthenticated ||
-      (e.target !== ptt && e.target.closest?.('input,select,textarea,button,[contenteditable="true"]'))) return;
+  const kind = pttKeyKind(e);
+  if (!kind || e.repeat || !txAuthenticated) return;
+  // Space must not also press a focused button; a clicker key only skips text fields and lists
+  const skip = kind === 'space' ? 'input,select,textarea,button,[contenteditable="true"]' : 'input,select,textarea,[contenteditable="true"]';
+  if (e.target !== ptt && e.target.closest?.(skip)) return;
   e.preventDefault();
   pressPtt();
 });
 window.addEventListener('keyup', e => {
-  if (e.code === 'Space' && txHeld) {
+  if (pttKeyKind(e) && txHeld) {
     e.preventDefault();
     releasePtt();
   }
 });
+
+// Phone: a second PTT button in the FTX-1 antenna / tuner row, within thumb reach. It is the same PTT
+// (pressPtt / releasePtt): it follows Hold to talk's enabled and transmitting state.
+const pttMobile = document.getElementById('txPttMobile');
+const coarsePointer = window.matchMedia('(pointer: coarse)');
+function syncMobilePtt() {
+  pttMobile.hidden = !coarsePointer.matches || txPanel.hidden;
+  pttMobile.disabled = ptt.disabled;
+  pttMobile.classList.toggle('is-transmitting', ptt.classList.contains('is-transmitting'));
+}
+new MutationObserver(syncMobilePtt).observe(ptt, { attributes: true, attributeFilter: ['disabled', 'class'] });
+new MutationObserver(syncMobilePtt).observe(txPanel, { attributes: true, attributeFilter: ['hidden'] });
+coarsePointer.addEventListener?.('change', syncMobilePtt);
+syncMobilePtt();
+pttMobile.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || pttMobile.disabled) return;
+  e.preventDefault();
+  pttMobile.setPointerCapture(e.pointerId);
+  pressPtt();
+});
+pttMobile.addEventListener('lostpointercapture', releasePtt);
+pttMobile.addEventListener('pointerleave', e => { if (!pttMobile.hasPointerCapture(e.pointerId)) releasePtt(); });
+pttMobile.addEventListener('contextmenu', e => e.preventDefault());
 
 // FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
 // receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
@@ -5633,7 +5689,6 @@ function renderAntennaTuner(d) {
   if (antennaPending !== null && selected === antennaPending) clearAntennaPending();
   ant1Button.disabled = ant2Button.disabled = !optima || locked || antennaPending !== null || selected < 0;
   const opNames = ['TRX', 'TX-ANT1 / RX-ANT2', 'TRX-ANT1 / RX-ANT2'];
-  ant2Mode.textContent = optima ? (opNames[d.ant2_op] || 'ANT2 OP ?') + ' · tuner per antenna: radio menu' : '';
   const tuner = optima ? (selected >= 0 ? d.tuner_type?.[selected] : -1) : field ? d.tuner_select : -1;
   const atas = tuner === 3, known = tuner >= 0 && tuner <= 3, on = d.tuner_on;
   tunerButton.hidden = false;
