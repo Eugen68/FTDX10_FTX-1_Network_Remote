@@ -81,10 +81,11 @@ async function main() {
     cat = state;
     await page.goto('http://ftx1.test/');
     await page.waitForFunction(() => {
-      const row = document.getElementById('antennaTunerRow');
-      return row && row.style.display !== 'none';
-    }, { timeout: 10000 }).catch(() => {});
-    await page.waitForTimeout(600);
+      const panel = document.getElementById('txPanel');
+      const tune = document.getElementById('txTune');
+      return panel && tune && (panel.hidden || !tune.hidden);
+    }, null, { timeout: 10000 });
+    await page.waitForTimeout(500);
   };
   const visible = id => page.locator('#' + id).evaluate(el => !el.hidden && getComputedStyle(el).display !== 'none');
   const disabled = id => page.locator('#' + id).evaluate(el => el.disabled);
@@ -151,6 +152,7 @@ async function main() {
   cat.tuner_type[0] = 3;
   await page.waitForFunction(() => document.getElementById('tunerButton').disabled);
   assert.equal(await title('tunerButton'), 'ATAS is not supported');
+  assert.equal(await disabled('txTune'), true);
 
   cat.tuner_type[0] = 0;
   cat.freq_main = 145000000;
