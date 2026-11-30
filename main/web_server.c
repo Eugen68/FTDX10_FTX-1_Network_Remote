@@ -939,9 +939,13 @@ static esp_err_t antenna_post_handler(httpd_req_t *req)
         httpd_resp_set_status(req, "409 Conflict");
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
     }
-    if (st.rig != CAT_RIG_FTX1 || st.tx_power_head != 2) {
+    if (st.rig != CAT_RIG_FTX1 || st.tx_power_head == 1) {
         httpd_resp_set_status(req, "409 Conflict");
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"not optima\"}");
+    }
+    if (st.tx_power_head != 2) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
     }
     const esp_err_t err = cat_set_hf_ant(value[0] - '0');
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
@@ -967,7 +971,8 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
     cat_state_t st; cat_get_state(&st);
     if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
     if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");
-    if (st.rig == CAT_RIG_FTX1 && ((st.tx_power_head == 2 && st.tuner_type[st.antenna_select >= 0 ? st.antenna_select : 0] == 3) ||
+    if (st.rig == CAT_RIG_FTX1 && ((st.tx_power_head == 2 && st.antenna_select >= 0 &&
+                                  st.antenna_select <= 1 && st.tuner_type[st.antenna_select] == 3) ||
                                   (st.tx_power_head == 1 && st.tuner_select == 3)))
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
