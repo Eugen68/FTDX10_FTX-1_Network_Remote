@@ -950,6 +950,7 @@ static esp_err_t antenna_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_set_hf_ant(value[0] - '0');
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"not HF\"}");
     if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
     if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
@@ -2179,8 +2180,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The default of 8 URI handlers is exactly used up by the routes below plus /ota
-    config.httpd.max_uri_handlers = 16;
+    // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
+    // and the server does not start
+    config.httpd.max_uri_handlers = 20;
 
     httpd_handle_t server = NULL;
     ESP_RETURN_ON_ERROR(https_identity_start(&server, &config), TAG, "HTTPS server start");

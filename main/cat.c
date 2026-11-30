@@ -562,6 +562,7 @@ static bool cat_usb_ready(void)
 static bool s_tune_write;
 static atomic_bool s_tune_pending;
 static bool s_ant_write;
+#define CAT_HF_ANT_MAX_HZ 30000000U   // HF ANT SELECT: HF only (whether it covers 50 MHz is not confirmed yet)
 static bool s_tuner_write;
 static atomic_bool s_ant_pending;
 static atomic_bool s_tuner_pending;
@@ -986,6 +987,14 @@ static bool side_answer_expected_locked(int kind, unsigned side)
     return true;
 }
 
+/** HF ANT SELECT only while the transmitter's VFO is on HF. Caller holds s_lock (or passes a copy). */
+static bool hf_ant_band_ok(const cat_state_t *st)
+{
+    const uint32_t hz = st->tx_vfo == CAT_TX_VFO_SUB ? st->freq_sub :
+                        st->tx_vfo == CAT_TX_VFO_MAIN ? st->freq_main : 0;
+    return hz >= 30000U && hz < CAT_HF_ANT_MAX_HZ;
+}
+
 static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_kind_t kind, bool keyed_poll)
 {
     const bool tune_cmd = atomic_load(&s_tune_pending) &&
@@ -1008,7 +1017,7 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
     const int64_t now = esp_timer_get_time();
     const bool protected_blocked = protected_write &&
         (!s_state.connected || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
-         s_state.tx_cat || s_state.tx || s_state.tune_active);
+         s_state.tx_cat || s_state.tx || s_state.tune_active || (ant_cmd && !hf_ant_band_ok(&s_state)));
     const bool blocked = protected_blocked || (keyed_poll && (!keyed || s_unkey_requested)) ||
                          (keyed && !keyed_poll && strcmp(cmds, "TX0;") != 0);
     xSemaphoreGive(s_lock);
@@ -3109,6 +3118,8 @@ esp_err_t cat_set_hf_ant(int ant)
     if (!state.tx_radio_known || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
         state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
     if (state.tune_active) return ESP_ERR_INVALID_STATE;
+    // The band is checked here and again when the command is sent, not only in the page
+    if (!hf_ant_band_ok(&state)) return ESP_ERR_INVALID_SIZE;
     char cmd[16];
     snprintf(cmd, sizeof(cmd), "EX030704%d;", ant);
     s_ant_write = true;

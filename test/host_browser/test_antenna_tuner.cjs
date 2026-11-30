@@ -43,6 +43,7 @@ async function main() {
   page.on('pageerror', e => errors.push(e.message));
   let cat = makeCat();
   const calls = [];
+  let slowTuner = false;   // the radio ignores the write
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url()), method = req.method();
     if (url.pathname === '/' || url.pathname === '/index.html') {
@@ -61,7 +62,7 @@ async function main() {
     }
     if (url.pathname === '/tuner' && method === 'POST') {
       calls.push(url.pathname + url.search);
-      cat.tuner_on = Number(url.searchParams.get('on'));
+      if (!slowTuner) cat.tuner_on = Number(url.searchParams.get('on'));
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
     }
     if (url.pathname === '/tune' && method === 'POST') {
@@ -126,6 +127,23 @@ async function main() {
   assert.equal(await visible('tunerButton'), true);
   assert.equal(await page.locator('#tunerButton').textContent(), 'TUNER ON');
   assert.equal(await page.locator('#txTune').evaluate(el => el.hidden), false);
+  // FIELD: TUNER OFF and back ON through /tuner
+  await page.locator('#tunerButton').click();
+  await page.waitForFunction(() => document.getElementById('tunerButton').textContent === 'TUNER OFF');
+  assert.ok(calls.includes('/tuner?on=0'));
+  await page.locator('#tunerButton').click();
+  await page.waitForFunction(() => document.getElementById('tunerButton').textContent === 'TUNER ON');
+  assert.ok(calls.filter(c => c === '/tuner?on=1').length >= 2);
+  // A write the radio does not follow: the button stays pending (no second write), then frees itself
+  slowTuner = true;
+  const before = calls.length;
+  await page.locator('#tunerButton').click();
+  assert.equal(await disabled('tunerButton'), true);
+  await page.waitForTimeout(1500);
+  assert.equal(calls.length, before + 1, 'one write while pending');
+  await page.waitForFunction(() => !document.getElementById('tunerButton').disabled, null, { timeout: 8000 });
+  assert.equal(await page.locator('#tunerButton').textContent(), 'TUNER ON');
+  slowTuner = false;
 
   // FTDX10: no new antenna / tuner controls.
   await open(makeCat('FTDX10', 0, true));
@@ -155,8 +173,9 @@ async function main() {
   assert.equal(await disabled('tunerButton'), true);
   cat.tuner_type[0] = 3;
   cat.tuner_on = 0;
-  await page.waitForFunction(() => document.getElementById('tunerButton').disabled);
-  assert.equal(await title('tunerButton'), 'ATAS is not supported');
+  // the button is already disabled (state unknown): wait for the ATAS reason itself
+  await page.waitForFunction(() => document.getElementById('tunerButton').title === 'ATAS is not supported');
+  assert.equal(await disabled('tunerButton'), true);
   assert.equal(await disabled('txTune'), true);
 
   cat.tuner_type[0] = 0;

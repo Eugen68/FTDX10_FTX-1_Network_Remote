@@ -614,6 +614,7 @@ int main(void) {
     s_tuner_write = false;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused without web flag");
     s_ant_write = true;
+    s_state.tx_power_head = 2;
     CHECK(ok("EX0307040;") && ok("EX0307041;") && !ok("EX0307042;") && !ok("EX0307050;") && !ok("EX0307011;") && !ok("EX0301040;"), "web flag admits only ANT1 / ANT2 on OPTIMA");
     s_state.tx_power_head = 1;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused on FIELD");
@@ -622,6 +623,7 @@ int main(void) {
           strcmp(ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(ftx1_state_reads(0), "AC;") == 0,
           "FTX-1 startup and 5 s status reads are head-specific even with TX disabled");
     s_ant_write = false;
+    tx_enabled = tx_password = true;
     use("0761");
     CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;") && !ok("AC100;") && !ok("AC101;"), "FTDX10 allows only AC002 tuner start");
     s_tuner_write = true;
@@ -689,8 +691,24 @@ int main(void) {
     s_state.connected = true; s_state.can_control = true; s_state.tx = false; s_state.tx_cat = false;
     s_state.tune_active = false; s_state.tuner_on = 0; s_last_tx_status_us = g_now_us;
     tx_enabled = tx_password = false;
+    s_state.tx_vfo = CAT_TX_VFO_MAIN; s_state.freq_main = 14074000; s_state.freq_sub = 145500000;
+    s_tx_vfo_status_us = g_now_us;   // FT; answered recently: the transmitter's VFO is known
     CHECK(cat_set_hf_ant(1) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307041;") == 0,
           "OPTIMA antenna selection queues the exact EX command");
+    // HF only, checked in the firmware (not only in the page), on the transmitter's VFO
+    s_state.freq_main = 145000000;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_SIZE, "antenna refused on 144 MHz");
+    s_state.freq_main = 50313000;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_SIZE, "antenna refused on 50 MHz until confirmed");
+    s_state.freq_main = 14074000; s_state.tx_vfo = CAT_TX_VFO_SUB;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_SIZE, "TX on SUB at 145.5 MHz: refused");
+    s_state.tx_vfo = CAT_TX_VFO_UNKNOWN;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_SIZE, "unknown transmitter VFO: refused");
+    s_state.tx_vfo = CAT_TX_VFO_MAIN;
+    g_sent[0] = 0; atomic_store(&s_ant_pending, true); s_state.freq_main = 145000000;
+    CHECK(cat_tx((void *)1, "EX0307040;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+          "send-time guard blocks an antenna write after a move to 144 MHz");
+    atomic_store(&s_ant_pending, false); s_state.freq_main = 14074000;
     CHECK(cat_set_hf_ant(2) == ESP_ERR_INVALID_ARG, "antenna selector accepts only ANT1 / ANT2");
     CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0,
           "OPTIMA tuner ON queues AC101");
@@ -717,9 +735,14 @@ int main(void) {
     CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
           "send-time guard blocks pending tuner writes with stale status");
     atomic_store(&s_tuner_pending, false);
-    s_last_tx_status_us = g_now_us;
+    s_last_tx_status_us = g_now_us; s_tx_vfo_status_us = g_now_us;
     s_state.tx_power_head = 1;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED, "FIELD has no antenna selector");
+    s_state.tuner_select = 2;   // FIELD with an external tuner (EX030104 = EXT)
+    CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0, "FIELD EXT tuner ON: AC101");
+    CHECK(cat_tuner_set(false) == ESP_OK && strcmp(queued_rigctl.cmd, "AC100;") == 0, "FIELD EXT tuner OFF: AC100");
+    s_state.tuner_select = -1;
+    CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_STATE, "FIELD with the tuner menu unread: refused");
     s_state.tuner_select = 3;
     CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS tuner control is refused");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 3;

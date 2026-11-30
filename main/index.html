@@ -5029,6 +5029,11 @@ const ant2Mode = document.getElementById('ant2Mode');
 const tunerButton = document.getElementById('tunerButton');
 const antennaTunerInfo = document.getElementById('antennaTunerInfo');
 let antennaPending = null, tunerPending = null;
+// A write stays pending until /cat shows the radio's new state, or for at most this long (radio refused)
+const ANT_TUNER_PENDING_MS = 4000;
+let antennaPendingTimer = null, tunerPendingTimer = null;
+function clearAntennaPending() { antennaPending = null; clearTimeout(antennaPendingTimer); antennaPendingTimer = null; }
+function clearTunerPending() { tunerPending = null; clearTimeout(tunerPendingTimer); tunerPendingTimer = null; }
 const HF_ANT_SELECT_MAX_HZ = 30000000; // HF ANT SELECT is disabled at 50 MHz until confirmed on the radio
 const tunerNames = ['INT', 'INT FAST', 'EXT', 'ATAS'];
 let tuneActive = false;
@@ -5578,7 +5583,7 @@ tuneButton.addEventListener('click', async () => {
 function renderAntennaTuner(d) {
   const ftx1 = d.rig === 'FTX-1' && d.connected === true;
   antennaTunerRow.style.display = ftx1 ? 'flex' : 'none';
-  if (!ftx1) { antennaPending = tunerPending = null; return; }
+  if (!ftx1) { clearAntennaPending(); clearTunerPending(); return; }
   const optima = d.head === 2, field = d.head === 1;
   const txVfoKnown = d.tx_vfo === 'main' || d.tx_vfo === 'sub';
   const hz = txVfoKnown ? tuneTxHz(d) : NaN;
@@ -5592,7 +5597,7 @@ function renderAntennaTuner(d) {
   ant2Button.classList.toggle('is-selected', selected === 1);
   const transmitting = d.tx_cat === true || d.tx_radio === true || d.tx === true || txHeld || txKeyed || txStopping;
   const locked = transmitting || d.tune_active === true || tuneActive;
-  if (selected === antennaPending) antennaPending = null;
+  if (antennaPending !== null && selected === antennaPending) clearAntennaPending();
   ant1Button.disabled = ant2Button.disabled = !optima || !hfAllowed || locked || antennaPending !== null || selected < 0;
   const opNames = ['TRX', 'TX-ANT1 / RX-ANT2', 'TRX-ANT1 / RX-ANT2'];
   ant2Mode.textContent = optima ? (opNames[d.ant2_op] || 'ANT2 OP ?') + ' · tuner per antenna: radio menu' : '';
@@ -5601,7 +5606,7 @@ function renderAntennaTuner(d) {
   tunerButton.hidden = false;
   tunerButton.textContent = known && Number.isInteger(on) && on >= 0 ? (on ? 'TUNER ON' : 'TUNER OFF') : 'TUNER ?';
   tunerButton.classList.toggle('tuner-on', on === 1);
-  if (tunerPending !== null && on === tunerPending) tunerPending = null;
+  if (tunerPending !== null && on === tunerPending) clearTunerPending();
   tunerButton.disabled = !known || !Number.isInteger(on) || on < 0 || atas || locked || tunerPending !== null;
   tunerButton.title = atas ? 'ATAS is not supported' : locked ? 'not during transmit' : !known || !Number.isInteger(on) || on < 0 ? 'Waiting for tuner state' : 'Switch tuner ON / OFF';
   const antTooltip = (opNames[d.ant2_op] || 'ANT2 OPERATION unknown') + '; the tuner for each antenna is set in the radio menu';
@@ -5616,25 +5621,40 @@ ant2Button.addEventListener('click', () => setAntenna(1));
 async function setAntenna(n) {
   if (ant1Button.disabled || ant2Button.disabled) return;
   antennaPending = n;
+  antennaPendingTimer = setTimeout(() => {
+    clearAntennaPending();
+    antennaTunerInfo.textContent = 'The radio did not switch the antenna';
+    renderAntennaTuner(lastCatState || {});
+  }, ANT_TUNER_PENDING_MS);
   renderAntennaTuner(lastCatState || {});
   try {
     const res = await fetch('/ant?n=' + n, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
     const data = await res.json();
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
-  } catch (e) { antennaPending = null; antennaTunerInfo.textContent = e.message || 'Antenna change failed'; }
+  } catch (e) {
+    clearAntennaPending();
+    antennaTunerInfo.textContent = e.message || 'Antenna change failed';
+    renderAntennaTuner(lastCatState || {});
+  }
 }
 tunerButton.addEventListener('click', async () => {
   if (tunerButton.disabled) return;
-  tunerPending = lastCatState?.tuner_on === 1 ? 0 : 1;
+  const want = lastCatState?.tuner_on === 1 ? 0 : 1;
+  tunerPending = want;
+  // Stays pending until /cat shows the new state (renderAntennaTuner clears it), so a second click
+  // cannot act on the old state
+  tunerPendingTimer = setTimeout(() => {
+    clearTunerPending();
+    antennaTunerInfo.textContent = 'The radio did not switch the tuner';
+    renderAntennaTuner(lastCatState || {});
+  }, ANT_TUNER_PENDING_MS);
   renderAntennaTuner(lastCatState || {});
   try {
-    const res = await fetch('/tuner?on=' + tunerPending, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
+    const res = await fetch('/tuner?on=' + want, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
     const data = await res.json();
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
-    tunerPending = null;
-    renderAntennaTuner(lastCatState || {});
   } catch (e) {
-    tunerPending = null;
+    clearTunerPending();
     antennaTunerInfo.textContent = e.message || 'Tuner change failed';
     renderAntennaTuner(lastCatState || {});
   }
