@@ -2208,8 +2208,9 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                 send_poll(dev, ex);
             }
             if (rig->rig == CAT_RIG_FTX1) {
-                send_poll(dev, "EX030704;EX030701;EX030702;EX030703;AC;");
-                if (s_state.tx_power_head == 1) send_poll(dev, "EX030104;");
+                if (s_state.tx_power_head == 2) send_poll(dev, "EX030704;EX030701;EX030702;EX030703;");
+                else if (s_state.tx_power_head == 1) send_poll(dev, "EX030104;");
+                send_poll(dev, "AC;");
             }
             if (rig->can_tx && app_config_tx_enabled()) {
                 if (rig->rig == CAT_RIG_FTDX10) {
@@ -2247,8 +2248,10 @@ static void initialize_reads(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig)
         if (rig->rig == CAT_RIG_FTX1) read_poll(dev, "PC;", ANSWER_TIMEOUT_MS, false);
         read_poll(dev, rig->poll_status, ANSWER_TIMEOUT_MS, false);
         if (rig->rig == CAT_RIG_FTX1) {
-            read_poll(dev, "EX030704;EX030701;EX030702;EX030703;", ANSWER_TIMEOUT_MS, false);
-            if (s_state.tx_power_head == 1) read_poll(dev, "EX030104;", ANSWER_TIMEOUT_MS, false);
+            if (s_state.tx_power_head == 2)
+                read_poll(dev, "EX030704;EX030701;EX030702;EX030703;", ANSWER_TIMEOUT_MS, false);
+            else if (s_state.tx_power_head == 1)
+                read_poll(dev, "EX030104;", ANSWER_TIMEOUT_MS, false);
             read_poll(dev, "AC;", ANSWER_TIMEOUT_MS, false);
         }
         read_poll(dev, rig->poll_fast, ANSWER_TIMEOUT_MS, false);
