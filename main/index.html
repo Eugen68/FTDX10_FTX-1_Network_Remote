@@ -655,6 +655,12 @@
   .audio-device-refresh { min-width: 1.5rem; }
   .audio-device-row output { color: #fbbf24; font-size: .58rem; }
   .audio-device-row select:disabled, #txPanel #micInSel:disabled { opacity: .45; }
+  .antenna-tuner-row { display:none; align-items:center; gap:.35rem; flex-wrap:wrap; margin:.25rem 0; }
+  .antenna-tuner-row button { min-width:4.2rem; padding:.35rem .55rem; border:1px solid #334155; border-radius:5px; background:#1e293b; color:#e2e8f0; font-size:.72rem; font-weight:700; }
+  .antenna-tuner-row button:disabled { opacity:.45; cursor:not-allowed; }
+  .antenna-tuner-row button.is-selected { border-color:#22d3ee; color:#22d3ee; box-shadow:inset 0 0 0 1px #22d3ee; }
+  .antenna-tuner-row button.tuner-on { background:#083344; border-color:#22d3ee; color:#22d3ee; }
+  .antenna-tuner-label { color:#8b949e; font-size:.65rem; }
   .tx-card .tx-action-row { display: flex; gap: .4rem; }
   .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
@@ -1925,6 +1931,14 @@
     <span id="txInfo" role="status"></span>
     <output id="txMeters"></output>
   </section>
+  <div class="antenna-tuner-row" id="antennaTunerRow" aria-label="FTX-1 antenna and tuner controls">
+    <span class="antenna-tuner-label" id="ant1Label"></span>
+    <button type="button" id="ant1Button" hidden>ANT1</button>
+    <button type="button" id="ant2Button" hidden>ANT2</button>
+    <span class="antenna-tuner-label" id="ant2Mode"></span>
+    <button type="button" id="tunerButton" hidden>TUNER ?</button>
+    <span class="antenna-tuner-label" id="antennaTunerInfo" role="status" aria-live="polite"></span>
+  </div>
 
   <details class="sq-section" id="catLogSection">
     <summary class="card-title sq-summary">
@@ -5008,6 +5022,15 @@ const txConnect = document.getElementById('txConnect');
 const ptt = document.getElementById('txPtt');
 const tuneButton = document.getElementById('txTune');
 const tuneInfo = document.getElementById('txTuneInfo');
+const antennaTunerRow = document.getElementById('antennaTunerRow');
+const ant1Button = document.getElementById('ant1Button');
+const ant2Button = document.getElementById('ant2Button');
+const ant2Mode = document.getElementById('ant2Mode');
+const tunerButton = document.getElementById('tunerButton');
+const antennaTunerInfo = document.getElementById('antennaTunerInfo');
+let antennaPending = null, tunerPending = null;
+const HF_ANT_SELECT_MAX_HZ = 30000000; // HF ANT SELECT is disabled at 50 MHz until confirmed on the radio
+const tunerNames = ['INT', 'INT FAST', 'EXT', 'ATAS'];
 let tuneActive = false;
 // The last tune result, kept until the TX frequency moves more than TUNE_KEEP_HZ, the antenna changes
 // (FTX-1) or the radio is lost. Not saved: a reload starts white.
@@ -5550,12 +5573,72 @@ tuneButton.addEventListener('click', async () => {
   updateTxControls();
 });
 
+function renderAntennaTuner(d) {
+  const ftx1 = d.rig === 'FTX-1' && d.connected === true;
+  antennaTunerRow.style.display = ftx1 ? 'flex' : 'none';
+  if (!ftx1) { antennaPending = tunerPending = null; return; }
+  const optima = d.head === 2, field = d.head === 1;
+  const hz = tuneTxHz(d);
+  const hfAllowed = Number.isFinite(hz) && hz >= 30000 && hz < HF_ANT_SELECT_MAX_HZ;
+  ant1Button.hidden = ant2Button.hidden = !optima;
+  const selected = Number.isInteger(d.antenna_select) ? d.antenna_select : -1;
+  const tuner1 = d.tuner_type?.[0] ?? -1, tuner2 = d.tuner_type?.[1] ?? -1;
+  ant1Button.textContent = 'ANT1 · ' + (tunerNames[tuner1] || '?');
+  ant2Button.textContent = 'ANT2 · ' + (tunerNames[tuner2] || '?');
+  ant1Button.classList.toggle('is-selected', selected === 0);
+  ant2Button.classList.toggle('is-selected', selected === 1);
+  const transmitting = d.tx_cat === true || d.tx_radio === true || d.tx === true || txHeld || txKeyed || txStopping;
+  const locked = transmitting || d.tune_active === true || tuneActive;
+  if (selected === antennaPending) antennaPending = null;
+  ant1Button.disabled = ant2Button.disabled = !optima || !hfAllowed || locked || antennaPending !== null || selected < 0;
+  const opNames = ['TRX', 'TX-ANT1 / RX-ANT2', 'TRX-ANT1 / RX-ANT2'];
+  ant2Mode.textContent = optima ? (opNames[d.ant2_op] || 'ANT2 OP ?') + ' · tuner per antenna: radio menu' : '';
+  const tuner = optima ? (selected >= 0 ? d.tuner_type?.[selected] : -1) : field ? d.tuner_select : -1;
+  const atas = tuner === 3, known = tuner >= 0 && tuner <= 3, on = d.tuner_on;
+  tunerButton.hidden = !optima && !field;
+  tunerButton.textContent = known && Number.isInteger(on) && on >= 0 ? (on ? 'TUNER ON' : 'TUNER OFF') : 'TUNER ?';
+  tunerButton.classList.toggle('tuner-on', on === 1);
+  if (tunerPending !== null && on === tunerPending) tunerPending = null;
+  tunerButton.disabled = !known || on < 0 || atas || locked || tunerPending !== null;
+  tunerButton.title = atas ? 'ATAS is not supported' : locked ? 'not during transmit' : !known || on < 0 ? 'Waiting for tuner state' : 'Switch tuner ON / OFF';
+  ant1Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : 'Select ANT1';
+  ant2Button.title = !hfAllowed ? 'ANT1/ANT2 applies to HF only' : locked ? 'not during transmit' : (opNames[d.ant2_op] || 'ANT2 operation unknown') + '; tuner for each antenna is set in the radio menu';
+  if (optima && !hfAllowed) ant1Button.disabled = ant2Button.disabled = true;
+  antennaTunerInfo.textContent = locked ? 'not during transmit' : (!hfAllowed && optima ? 'ANT1/ANT2 applies to HF only' : '');
+}
+
+ant1Button.addEventListener('click', () => setAntenna(0));
+ant2Button.addEventListener('click', () => setAntenna(1));
+async function setAntenna(n) {
+  if (ant1Button.disabled || ant2Button.disabled) return;
+  antennaPending = n;
+  renderAntennaTuner(lastCatState || {});
+  try {
+    const res = await fetch('/ant?n=' + n, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+  } catch (e) { antennaPending = null; antennaTunerInfo.textContent = e.message || 'Antenna change failed'; }
+}
+tunerButton.addEventListener('click', async () => {
+  if (tunerButton.disabled) return;
+  tunerPending = lastCatState?.tuner_on === 1 ? 0 : 1;
+  renderAntennaTuner(lastCatState || {});
+  try {
+    const res = await fetch('/tuner?on=' + tunerPending, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+  } catch (e) { tunerPending = null; antennaTunerInfo.textContent = e.message || 'Tuner change failed'; }
+});
+let lastCatState = null;
+
 function applyRigProfile(d) {
+  lastCatState = d;
   voiceSource = d.connected ? d.tx_voice_source : 0;
   txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
   tuneButton.hidden = !d.tx_enabled;
-  const selectedTuner = d.rig === 'FTX-1' && d.antenna_select >= 0
-    ? d.tuner_type?.[d.antenna_select] : null;
+  const selectedTuner = d.rig === 'FTX-1' ? (d.head === 2 && d.antenna_select >= 0
+    ? d.tuner_type?.[d.antenna_select] : d.head === 1 ? d.tuner_select : -1) : null;
+  renderAntennaTuner(d);
   const atas = selectedTuner === 3;
   tuneUnsupported = d.rig === 'FTX-1' && selectedTuner !== 0 && selectedTuner !== 1 && selectedTuner !== 2;
   tuneButton.title = atas ? 'ATAS is not supported' : tuneUnsupported
