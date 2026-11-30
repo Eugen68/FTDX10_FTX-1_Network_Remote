@@ -768,7 +768,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
                 }
             }
             return false;
-        } {       // menu: only this radio's DATA-mode audio output level, set 000 - 100
+        } {       // menu: DATA audio output level, plus scoped FTX-1 OPTIMA HF antenna selection
         if (s_ant_write && rig->rig == CAT_RIG_FTX1 && s_state.tx_power_head == 2 &&
             pl == 7 && memcmp(p, "030704", 6) == 0 && (p[6] == '0' || p[6] == '1')) return true;
         if (rig->ex_data_out == NULL) return false;
