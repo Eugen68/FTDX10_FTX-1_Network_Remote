@@ -16,7 +16,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
    Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
-   Also allow FTX-1 OPTIMA HF ANT SELECT (EX0307040/1) and FTX-1 tuner ON/OFF (AC100/101) only through their authenticated web actions; all other EX/AC writes remain refused.
+   Exception: allow FTX-1 OPTIMA HF ANT SELECT (`EX0307040;` / `EX0307041;`) only through its authenticated web action.
+   Exception: allow FTX-1 tuner ON/OFF (`AC100;` / `AC101;`) only through its authenticated web action; all other EX/AC writes remain refused.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
