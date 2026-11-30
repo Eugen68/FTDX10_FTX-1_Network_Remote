@@ -633,7 +633,7 @@ int main(void) {
     use("0840");
     {
         char why[96] = "";
-        CHECK(cat_send_console("AC003;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
+        CHECK(cat_send_console("AC101;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED &&
               strstr(why, "tuner only from the web page") != NULL, "CAT console refuses tuner writes");
         CHECK(cat_send_console("EX0307041;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED && strstr(why, "antenna only from the web page") != NULL, "CAT console refuses antenna writes");
     }
@@ -919,6 +919,7 @@ int main(void) {
     CHECK(ok("FA470000000;") && !ok("FA470000001;") && !ok("FA000029999;"), "ftx1 freq");
     CHECK(ok("AG1255;") && ok("SQ1255;") && ok("BP11320;") && ok("MD1H;"), "ftx1 sub + c4fm");
     CHECK(ok("EX010411100;") && !ok("EX010413100;") && !ok("EX010411101;") && !ok("EX010411;"), "ftx1 EX");
+    CHECK(ok("EX030703;") && ok("EX030104;"), "FTX-1 OPTIMA and FIELD tuner menu reads");
     CHECK(ok("RI0;") && ok("RM0;") && !ok("RM1;") && !ok("BY;") && ok("TX;"), "ftx1 status");
 
     // FTDX10
