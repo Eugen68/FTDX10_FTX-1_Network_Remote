@@ -1460,7 +1460,7 @@ static void handle_cat_packet(const char *pkt)
     // FTX-1 "AC P1 P2 P3;": P3 = 3 while tuning; P3 = 1/0 reports tuner ON/OFF.
     // A short tune (0.4 s) can fall between two RI reads, so these mark its start and end too.
     if (s_rig && s_rig->rig == CAT_RIG_FTX1 && strlen(pkt) == 6 && strncmp(pkt, "AC", 2) == 0 &&
-        (pkt[2] == '0' || pkt[2] == '1') && pkt[5] == ';' && pkt[3] == '0' &&
+        (pkt[2] == '0' || pkt[2] == '1') && pkt[5] == ';' &&
         (pkt[4] == '0' || pkt[4] == '1' || pkt[4] == '3')) {
         if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
             if (pkt[4] == '0' || pkt[4] == '1') s_state.tuner_on = (int8_t)(pkt[4] - '0');
