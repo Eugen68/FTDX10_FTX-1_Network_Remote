@@ -995,6 +995,17 @@ set for the antenna). The button is white until a tune, orange while tuning, the
 **HI-SWR** when the tuner could not match (with the SWR measured at the end of the tune under it). It goes back to white when the TX frequency moves more than
 10 kHz (or to another band), when the FTX-1 antenna changes, when the radio is lost, and on a page
 reload. **TUNE did not start** means the radio did not begin tuning within 6 s.
+The FTX-1 also shows a separate antenna/tuner row, including when TX is disabled. On an **OPTIMA**
+(field head + SPA-1), **ANT1 / ANT2** selects the HF antenna; the tuner type shown under each antenna
+comes from that antenna's radio menu. The **TUNER ON / OFF** button controls the selected antenna's
+tuner. On the **FIELD** head (without SPA-1), there is one antenna, so there is no antenna selector;
+the tuner type comes from the general TUNER SELECT menu and TUNER ON / OFF is still available.
+These controls require the authenticated web-page login, not the TX password or **Authorize TX**.
+They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 applies
+to HF only (the current page limit excludes 50 MHz pending confirmation on the radio); it is disabled
+on 144 / 430 MHz. A change made on the radio is reflected on the page within about 5 seconds. Neither
+antenna selection nor tuner ON / OFF can be sent from the CAT console, rigctld or Yaesu CAT / OmniRig.
+
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN
 for remote PTT. The firmware waits for fresh
 CAT confirmation of the mode and the selected transmitter. Select USB modulation on the radio to use the test tones. The firmware leaves the modulation-source and transmit-gain menus under local control.
