@@ -668,6 +668,34 @@ int main(void) {
     s_state.tuner_select = 3;
     CHECK(effective_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 0; s_state.tuner_type[1] = 2;
+    // Web-only antenna and tuner controls require fresh receive status and never write during TX / TUNE.
+    s_state.connected = true; s_state.can_control = true; s_state.tx = false; s_state.tx_cat = false;
+    s_state.tune_active = false; s_state.tuner_on = 0; s_last_tx_status_us = g_now_us;
+    CHECK(cat_set_hf_ant(1) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307041;") == 0,
+          "OPTIMA antenna selection queues the exact EX command");
+    CHECK(cat_set_hf_ant(2) == ESP_ERR_INVALID_ARG, "antenna selector accepts only ANT1 / ANT2");
+    CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0,
+          "OPTIMA tuner ON queues AC101");
+    CHECK(cat_tuner_set(false) == ESP_OK && strcmp(queued_rigctl.cmd, "AC100;") == 0,
+          "OPTIMA tuner OFF queues AC100");
+    s_state.tx_cat = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during PTT");
+    s_state.tx_cat = false; s_state.tune_active = true;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse during TUNE");
+    s_state.tune_active = false;
+    s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
+          "antenna and tuner controls refuse stale TX status");
+    s_last_tx_status_us = g_now_us;
+    s_state.tx_power_head = 1;
+    CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED, "FIELD has no antenna selector");
+    s_state.tuner_select = 3;
+    CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS tuner control is refused");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 3;
+    CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "OPTIMA ATAS tuner control is refused");
+    s_state.tuner_type[0] = 0; s_state.tx_power_head = 2;
     use("0761");
     s_state.rig = CAT_RIG_FTDX10;
     s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
