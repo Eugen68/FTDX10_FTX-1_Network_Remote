@@ -5629,7 +5629,13 @@ tunerButton.addEventListener('click', async () => {
     const res = await fetch('/tuner?on=' + tunerPending, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
     const data = await res.json();
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
-  } catch (e) { tunerPending = null; antennaTunerInfo.textContent = e.message || 'Tuner change failed'; }
+    tunerPending = null;
+    renderAntennaTuner(lastCatState || {});
+  } catch (e) {
+    tunerPending = null;
+    antennaTunerInfo.textContent = e.message || 'Tuner change failed';
+    renderAntennaTuner(lastCatState || {});
+  }
 });
 function applyRigProfile(d) {
   lastCatState = d;
