@@ -658,10 +658,14 @@
   .tx-card .tx-action-row { display: flex; gap: .4rem; }
   .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
-  .tx-card #txTune { border-color: #0d9488; }
-  .tx-card #txTune.is-tuning { background: #991b1b; border-color: #ef4444; color: #fff; }
-  .tx-card #txTuneInfo { color: #94a3b8; }
-  .tx-card #txTuneInfo.is-tuning { color: #f87171; font-weight: 700; }
+  /* TUNE: white = not tuned here, orange = tuning, green = TUNE OK, red = HI-SWR (both layouts) */
+  #txPanel #txTune { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 700; }
+  #txPanel #txTune.is-tuning { background: #f59e0b; border-color: #fbbf24; color: #111827; }
+  #txPanel #txTune.tune-ok { background: #16a34a; border-color: #22c55e; color: #fff; }
+  #txPanel #txTune.tune-hiswr { background: #dc2626; border-color: #ef4444; color: #fff; }
+  #txPanel #txTune:disabled { opacity: .45; cursor: default; }
+  #txTuneInfo { color: #94a3b8; }
+  #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
@@ -5005,7 +5009,10 @@ const ptt = document.getElementById('txPtt');
 const tuneButton = document.getElementById('txTune');
 const tuneInfo = document.getElementById('txTuneInfo');
 let tuneActive = false;
-let tuneResultTimer = null;
+// The last tune result, kept until the TX frequency moves more than TUNE_KEEP_HZ, the antenna changes
+// (FTX-1) or the radio is lost. Not saved: a reload starts white.
+const TUNE_KEEP_HZ = 10000;
+let tuneMark = null;   // { result: 'ok' | 'hi-swr', hz, ant }
 const txInfo = document.getElementById('txInfo');
 const txTone = document.getElementById('txTone');
 const txLevel = document.getElementById('txLevel');
@@ -5486,34 +5493,37 @@ function layoutRightColumn(single) {
   }
 }
 
+function tuneTxHz(d) {
+  return d.tx_vfo === 'sub' ? d.freq_sub : d.freq_main;
+}
+function renderTuneButton() {
+  tuneButton.classList.toggle('is-tuning', tuneActive);
+  tuneButton.classList.toggle('tune-ok', !tuneActive && tuneMark?.result === 'ok');
+  tuneButton.classList.toggle('tune-hiswr', !tuneActive && tuneMark?.result === 'hi-swr');
+  tuneButton.textContent = tuneActive ? 'TUNING…' : tuneMark ? (tuneMark.result === 'ok' ? 'TUNE OK' : 'HI-SWR') : 'TUNE';
+  tuneInfo.classList.toggle('is-tuning', tuneActive);
+}
 function updateTuneState(d) {
-  const active = d.tune_active === true;
-  if (active) {
-    clearTimeout(tuneResultTimer);
+  const hz = tuneTxHz(d), ant = d.antenna_select ?? -1;
+  if (d.tune_active === true) {
     tuneActive = true;
+    tuneMark = null;
     tuneInfo.textContent = 'TUNING…';
-    tuneInfo.classList.add('is-tuning');
-    tuneButton.textContent = 'TUNING…';
-    tuneButton.classList.add('is-tuning');
   } else if (tuneActive) {
     tuneActive = false;
     const result = d.tune_result;
-    if (result === 'ok' || result === 'hi-swr' || result === 'no-start') {
-      const label = result === 'ok' ? 'TUNE OK' : result === 'hi-swr' ? 'HI-SWR' : 'TUNE did not start';
-      tuneInfo.textContent = label;
-      tuneInfo.classList.remove('is-tuning');
-      tuneButton.textContent = result === 'no-start' ? 'TUNE' : label;
-      tuneButton.classList.remove('is-tuning');
-      tuneResultTimer = setTimeout(() => {
-        tuneInfo.textContent = '';
-        tuneButton.textContent = 'TUNE';
-      }, 4000);
-    } else {
+    if (result === 'ok' || result === 'hi-swr') {
+      tuneMark = { result, hz, ant };
       tuneInfo.textContent = '';
-      tuneButton.textContent = 'TUNE';
-      tuneButton.classList.remove('is-tuning');
+    } else {
+      tuneInfo.textContent = result === 'no-start' ? 'TUNE did not start' : '';
     }
   }
+  // Back to white: another frequency area or band, another antenna, or the radio lost
+  if (tuneMark && (d.connected !== true || !hz || Math.abs(hz - tuneMark.hz) > TUNE_KEEP_HZ || ant !== tuneMark.ant)) {
+    tuneMark = null;
+  }
+  renderTuneButton();
   updateTxControls();
 }
 
@@ -5526,14 +5536,12 @@ tuneButton.addEventListener('click', async () => {
     const data = await res.json();
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
     tuneActive = true;
+    tuneMark = null;
     tuneInfo.textContent = 'TUNING…';
-    tuneInfo.classList.add('is-tuning');
-    tuneButton.textContent = 'TUNING…';
-    tuneButton.classList.add('is-tuning');
   } catch (error) {
     tuneInfo.textContent = error.message || 'TUNE failed';
-    tuneButton.textContent = 'TUNE';
   }
+  renderTuneButton();
   updateTxControls();
 });
 
