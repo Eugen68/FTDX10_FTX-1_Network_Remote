@@ -661,6 +661,13 @@ int main(void) {
     s_state.tuner_type[1] = 3;
     CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tx_power_head = 1; s_state.tuner_select = 2;
+    CHECK(effective_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
+    CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 FIELD starts EXT tuner");
+    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tuner_select = 3;
+    CHECK(effective_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 0; s_state.tuner_type[1] = 2;
     use("0761");
     s_state.rig = CAT_RIG_FTDX10;
     s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
@@ -967,6 +974,29 @@ int main(void) {
         handle_cat_packet("EX0105140;");
         cat_get_state(&r);
         CHECK(cat_rtty_mark_hz(&r) == 1275, "ftx1 MARK 0 = 1275 Hz");
+    }
+    use("0840");
+    {
+        cat_state_t ant;
+        s_state.tx_power_head = 2;
+        handle_cat_packet("EX0307041;");
+        handle_cat_packet("EX0307010;");
+        handle_cat_packet("EX0307023;");
+        handle_cat_packet("EX0307032;");
+        cat_get_state(&ant);
+        CHECK(ant.antenna_select == 1 && ant.tuner_type[0] == 0 && ant.tuner_type[1] == 3 && ant.ant2_op == 2,
+              "OPTIMA antenna, tuner and ANT2 OPERATION menu parsing");
+        s_state.tx_power_head = 1;
+        handle_cat_packet("EX0301042;");
+        cat_get_state(&ant);
+        CHECK(ant.tuner_select == 2, "FIELD general TUNER SELECT parsing");
+        s_state.tuner_on = -1;
+        handle_cat_packet("AC100;");
+        CHECK(s_state.tuner_on == 0, "AC100 readback means tuner OFF");
+        handle_cat_packet("AC101;");
+        CHECK(s_state.tuner_on == 1, "AC101 readback means tuner ON");
+        handle_cat_packet("AC103;");
+        CHECK(s_state.tuner_on == 1, "AC103 tuning status leaves tuner ON/OFF unchanged");
     }
     use("0761");
     CHECK(ok("EX010515;") && ok("EX010507;") && !ok("EX0105151;") && !ok("EX0105071;"), "ftdx10 RTTY reads only");
