@@ -5580,8 +5580,9 @@ function renderAntennaTuner(d) {
   antennaTunerRow.style.display = ftx1 ? 'flex' : 'none';
   if (!ftx1) { antennaPending = tunerPending = null; return; }
   const optima = d.head === 2, field = d.head === 1;
-  const hz = tuneTxHz(d);
-  const hfAllowed = Number.isFinite(hz) && hz >= 30000 && hz < HF_ANT_SELECT_MAX_HZ;
+  const txVfoKnown = d.tx_vfo === 'main' || d.tx_vfo === 'sub';
+  const hz = txVfoKnown ? tuneTxHz(d) : NaN;
+  const hfAllowed = txVfoKnown && Number.isFinite(hz) && hz >= 30000 && hz < HF_ANT_SELECT_MAX_HZ;
   ant1Button.hidden = ant2Button.hidden = !optima;
   const selected = Number.isInteger(d.antenna_select) ? d.antenna_select : -1;
   const tuner1 = d.tuner_type?.[0] ?? -1, tuner2 = d.tuner_type?.[1] ?? -1;
