@@ -619,7 +619,13 @@ int main(void) {
     s_state.tx_power_head = 2;
     s_ant_write = false;
     use("0761");
-    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;"), "FTDX10 allows only AC002 tuner start");
+    CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;") && !ok("AC100;") && !ok("AC101;"), "FTDX10 allows only AC002 tuner start");
+    s_tuner_write = true;
+    CHECK(!ok("AC100;") && !ok("AC101;"), "FTDX10 never allows FTX-1 tuner ON/OFF");
+    s_tuner_write = false;
+    s_state.tx_power_head = 2; s_ant_write = true;
+    CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "FTDX10 never allows FTX-1 antenna selection");
+    s_ant_write = false;
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
     s_tune_write = false;
     tx_enabled = tx_password = false;
@@ -663,6 +669,13 @@ int main(void) {
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
     s_state.tx_power_head = 1; s_state.tuner_select = 2;
     CHECK(effective_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
+    s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 1; s_state.tuner_type[1] = 2;
+    CHECK(effective_tuner_type(&s_state) == 1, "OPTIMA uses tuner type for ANT1");
+    s_state.antenna_select = 1;
+    CHECK(effective_tuner_type(&s_state) == 2, "OPTIMA uses tuner type for ANT2");
+    s_state.tx_power_head = 0;
+    CHECK(effective_tuner_type(&s_state) == -1, "unknown FTX-1 head has no effective tuner");
+    s_state.tx_power_head = 1; s_state.tuner_select = 2;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 FIELD starts EXT tuner");
     s_state.tune_active = false; atomic_store(&s_tune_pending, false);
     s_state.tuner_select = 3;
