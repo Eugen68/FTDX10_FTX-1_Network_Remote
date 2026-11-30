@@ -85,6 +85,7 @@ typedef struct {
     bool tx;                /*!< The radio is transmitting (RI P4 = 1) */
     bool tune_active;       /*!< Antenna tuner is running */
     uint8_t tune_result;    /*!< 0 none, 1 OK, 2 HI-SWR, 3 did not start */
+    uint16_t tune_swr;      /*!< The last SWR measured while tuning, in hundredths (0 = none) */
     int8_t antenna_select;  /*!< FTX-1 EX030704: 0 ANT1, 1 ANT2, -1 unread */
     int8_t tuner_type[2];   /*!< FTX-1 EX030701/EX030702: 0 INT, 1 INT(FAST), 2 EXT, 3 ATAS, -1 unread */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */

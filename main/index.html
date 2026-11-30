@@ -5514,7 +5514,7 @@ function updateTuneState(d) {
     const result = d.tune_result;
     if (result === 'ok' || result === 'hi-swr') {
       tuneMark = { result, hz, ant };
-      tuneInfo.textContent = '';
+      tuneInfo.textContent = d.tune_swr > 0 ? 'SWR ' + (d.tune_swr / 100).toFixed(1) : '';
     } else {
       tuneInfo.textContent = result === 'no-start' ? 'TUNE did not start' : '';
     }

@@ -75,6 +75,7 @@
 #include "usb/cdc_acm_host.h"
 #include "cat.h"
 #include "cat_cdc_trace.h"
+#include "tx_swr.h"
 #include "rigctl_protocol.h"
 #include "app_config.h"
 #include "nvs.h"
@@ -567,12 +568,16 @@ static int64_t s_tune_start_us;
 static int64_t s_tune_judge_until_us;   // after the end: Hi-SWR readings still count until then (0 = tuning)
 #define TUNE_START_TIMEOUT_US 6000000   // no TX (FTDX10) or tuning flag (FTX-1) by then: the tune did not start
 #define TUNE_JUDGE_US         1500000   // a failed tune can last 0.4 s: the HIGH SWR flag may come just after
+#define TUNE_SWR_BAD          300       // the last SWR measured on the tuning carrier above 3.0: HI-SWR
 
 /** The tune is over: TUNE OK, HI-SWR, or 3 = did not start. Caller holds s_lock. */
 static void tune_end_locked(uint8_t result)
 {
     s_state.tune_active = false;
-    s_state.tune_result = result ? result : (s_tune_hiswr ? 2 : 1);
+    // The FTX-1 does not set its Hi-SWR flag (RI P2) when the tuner gives up: the SWR meter read on the
+    // tuning carrier itself decides too
+    const bool bad = s_tune_hiswr || s_state.tune_swr > TUNE_SWR_BAD;
+    s_state.tune_result = result ? result : (bad ? 2 : 1);
     s_tune_saw_tx = false;
     s_tune_judge_until_us = 0;
 }
@@ -1775,6 +1780,10 @@ static void handle_cat_packet(const char *pkt)
                     s_tx_meters.swr_us = now_pkt_us;
                     s_tx_meters.swr_po = s_tx_meters.po;
                     s_tx_meters.swr_po_us = s_tx_meters.po_us;
+                    // TUNE: the last SWR measured with power out, while the radio still tunes
+                    if (s_state.tune_active && !s_tune_judge_until_us && s_tx_meters.po >= TX_PO_MIN_RAW) {
+                        s_state.tune_swr = (uint16_t)tx_swr_value(s_rig->rig, raw);
+                    }
                 }
             }
             xSemaphoreGive(s_lock);
@@ -2147,7 +2156,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             tuning = s_state.tune_active;
             xSemaphoreGive(s_lock);
         }
-        if (tuning && rig->can_tx) send_poll(dev, "RI0;");
+        if (tuning && rig->can_tx) send_poll(dev, "RI0;RM5;RM6;");
 
         // 4. Periodic slow refresh / sync every 5 seconds (50 iterations)
         if ((poll_count % 50) == 0) {
@@ -3022,6 +3031,7 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         s_state.tune_result = 0;
         s_tune_saw_tx = false;
         s_tune_hiswr = false;
+        s_state.tune_swr = 0;
         s_tune_judge_until_us = 0;
         s_tune_start_us = esp_timer_get_time();
         xSemaphoreGive(s_lock);

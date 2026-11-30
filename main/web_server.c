@@ -952,7 +952,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
     int n = snprintf(json, sizeof(json),
              "{\"connected\":%s,\"rig\":\"%s\",\"rig_id\":\"%s\",\"dual_rx\":%s,\"can_control\":%s,"
              "\"c4fm\":%s,\"sq_max\":%u,\"freq_min\":%lu,\"freq_max\":%lu,"
-             "\"busy\":%s,\"tx\":%s,\"tune_active\":%s,\"tune_result\":\"%s\",\"antenna_select\":%d,\"tuner_type\":[%d,%d],\"s_main\":%u,\"s_sub\":%u,"
+             "\"busy\":%s,\"tx\":%s,\"tune_active\":%s,\"tune_result\":\"%s\",\"tune_swr\":%u,\"antenna_select\":%d,\"tuner_type\":[%d,%d],\"s_main\":%u,\"s_sub\":%u,"
              "\"freq_main\":%lu,\"freq_sub\":%lu,"
              "\"mode_main\":\"%s\",\"mode_sub\":\"%s\","
              "\"mode_main_raw\":\"%c\",\"mode_sub_raw\":\"%c\","
@@ -967,6 +967,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.tx ? "true" : "false",
              st.tune_active ? "true" : "false",
              st.tune_result == 1 ? "ok" : st.tune_result == 2 ? "hi-swr" : st.tune_result == 3 ? "no-start" : "",
+             (unsigned)st.tune_swr,
              st.antenna_select, st.tuner_type[0], st.tuner_type[1],
              st.s_main, st.s_sub,
              (unsigned long)st.freq_main, (unsigned long)st.freq_sub,

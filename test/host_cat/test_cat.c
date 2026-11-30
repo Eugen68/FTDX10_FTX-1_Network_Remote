@@ -732,6 +732,33 @@ int main(void) {
     g_now_us += TUNE_JUDGE_US;
     tune_poll_locked(g_now_us);
     CHECK(!s_state.tune_active && s_state.tune_result == 1, "FTX-1 short good tune: TUNE OK");
+    // The FTX-1 tuner gives up without the Hi-SWR flag: the SWR measured on the tuning carrier decides
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_swr == 0, "FTX-1 tune, SWR meter");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6242000;");     // 5.0
+    handle_cat_packet("AC101;");
+    handle_cat_packet("RI00000000;");
+    handle_cat_packet("RM5000000;");
+    handle_cat_packet("RM6000000;");     // after the end, no carrier: ignored
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 2 && s_state.tune_swr == 500,
+          "high SWR at the end of the tune: HI-SWR (%u)", s_state.tune_swr);
+    s_last_tx_status_us = g_now_us;
+    CHECK(cat_tune_start(-1) == ESP_OK, "FTX-1 tune, matched");
+    handle_cat_packet("AC103;");
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6242000;");     // high at the start
+    g_now_us += 100000;                  // the next meter poll
+    handle_cat_packet("RM5100000;");
+    handle_cat_packet("RM6012000;");     // 1.0 when matched
+    handle_cat_packet("AC101;");
+    g_now_us += TUNE_JUDGE_US;
+    tune_poll_locked(g_now_us);
+    CHECK(!s_state.tune_active && s_state.tune_result == 1 && s_state.tune_swr == 100,
+          "low SWR at the end: TUNE OK (%u)", s_state.tune_swr);
     s_state.tx = false;
     g_queue_send_hook = NULL;
     tx_enabled = tx_password = false;
