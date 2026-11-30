@@ -5638,13 +5638,13 @@ function applyRigProfile(d) {
   tuneButton.hidden = !d.tx_enabled;
   const selectedTuner = d.rig === 'FTX-1' ? (d.head === 2 && d.antenna_select >= 0
     ? d.tuner_type?.[d.antenna_select] : d.head === 1 ? d.tuner_select : -1) : null;
-  renderAntennaTuner(d);
   const atas = selectedTuner === 3;
   tuneUnsupported = d.rig === 'FTX-1' && selectedTuner !== 0 && selectedTuner !== 1 && selectedTuner !== 2;
   tuneButton.title = atas ? 'ATAS is not supported' : tuneUnsupported
     ? 'Waiting for the radio tuner selection' :
     'Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.';
   updateTuneState(d);
+  renderAntennaTuner(d);
   micSource.textContent = voiceSource === 2 ? '' : voiceSource !== 1 ? 'Waiting for SSB modulation source'
     : d.rig === 'FTDX10' ? 'Set SSB MOD SOURCE to REAR and REAR SELECT to USB'
     : 'Set SSB MOD SOURCE to USB or AUTO';
