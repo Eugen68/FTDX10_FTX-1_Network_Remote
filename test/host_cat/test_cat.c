@@ -1046,12 +1046,16 @@ int main(void) {
         cat_get_state(&ant);
         CHECK(ant.tuner_select == 2, "FIELD general TUNER SELECT parsing");
         s_state.tuner_on = -1;
+        handle_cat_packet("AC000;");
+        CHECK(s_state.tuner_on == 0, "AC P1=0, P3=0 means tuner OFF");
+        handle_cat_packet("AC001;");
+        CHECK(s_state.tuner_on == 1, "AC P1=0, P3=1 means tuner ON");
         handle_cat_packet("AC100;");
-        CHECK(s_state.tuner_on == 0, "AC100 readback means tuner OFF");
+        CHECK(s_state.tuner_on == 0, "AC P1=1, P3=0 means tuner OFF");
         handle_cat_packet("AC101;");
-        CHECK(s_state.tuner_on == 1, "AC101 readback means tuner ON");
+        CHECK(s_state.tuner_on == 1, "AC P1=1, P3=1 means tuner ON");
         handle_cat_packet("AC103;");
-        CHECK(s_state.tuner_on == 1, "AC103 tuning status leaves tuner ON/OFF unchanged");
+        CHECK(s_state.tuner_on == 1, "AC P3=3 leaves tuner ON/OFF unchanged");
     }
     use("0761");
     CHECK(ok("EX010515;") && ok("EX010507;") && !ok("EX0105151;") && !ok("EX0105071;"), "ftdx10 RTTY reads only");
