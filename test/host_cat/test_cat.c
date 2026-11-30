@@ -685,6 +685,7 @@ int main(void) {
     // Web-only antenna and tuner controls require fresh receive status and never write during TX / TUNE.
     s_state.connected = true; s_state.can_control = true; s_state.tx = false; s_state.tx_cat = false;
     s_state.tune_active = false; s_state.tuner_on = 0; s_last_tx_status_us = g_now_us;
+    tx_enabled = tx_password = false;
     CHECK(cat_set_hf_ant(1) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307041;") == 0,
           "OPTIMA antenna selection queues the exact EX command");
     CHECK(cat_set_hf_ant(2) == ESP_ERR_INVALID_ARG, "antenna selector accepts only ANT1 / ANT2");
@@ -710,6 +711,7 @@ int main(void) {
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 3;
     CHECK(cat_tuner_set(true) == ESP_ERR_NOT_SUPPORTED, "OPTIMA ATAS tuner control is refused");
     s_state.tuner_type[0] = 0; s_state.tx_power_head = 2;
+    tx_enabled = tx_password = true;
     use("0761");
     s_state.rig = CAT_RIG_FTDX10;
     s_state.connected = true; s_state.can_control = true; s_last_tx_status_us = g_now_us;
