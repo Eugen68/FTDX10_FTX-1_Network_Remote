@@ -662,7 +662,24 @@
   .antenna-tuner-row button.is-fixed:disabled { opacity:1; cursor:default; }
   .antenna-tuner-row button.tuner-on { background:#083344; border-color:#22d3ee; color:#22d3ee; }
   .antenna-tuner-label { color:#8b949e; font-size:.65rem; }
-  .tx-card .tx-action-row { display: flex; gap: .4rem; }
+  .tx-card .tx-action-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tx-card .tx-action-row #txPowerRow { flex-basis: 100%; }   /* FTDX10 card: Power on its own line above */
+  /* FTX-1 (TX panel not in a card): Power, then a large Hold to talk on their own row */
+  :not(.tx-card) > #txPanel .tx-action-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .9rem; margin: .45rem 0; }
+  :not(.tx-card) > #txPanel #txPowerRow:not([hidden]) { display: inline-flex; align-items: center; gap: .4rem; }
+  :not(.tx-card) > #txPanel #txPtt { min-width: 16rem; padding: .75rem 1.4rem; font-size: 1.05rem; font-weight: 800;
+      letter-spacing: .02em; background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); color: #e2e8f0;
+      border: 2px solid #b45309; border-radius: 8px; cursor: pointer; }
+  :not(.tx-card) > #txPanel #txPtt:disabled { opacity: .45; cursor: default; }
+  :not(.tx-card) > #txPanel #txPtt:not(:disabled):hover { border-color: #f59e0b; }
+  :not(.tx-card) > #txPanel #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
+  /* FTX-1: TUNE sits after TUNER ON / OFF and looks like the other buttons of that row, keeping its colours */
+  #antennaTunerRow #txTune { min-width: 4.2rem; padding: .35rem .55rem; border-radius: 5px; font-size: .72rem; font-weight: 700;
+      background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; cursor: pointer; }
+  #antennaTunerRow #txTune.is-tuning { background: #f59e0b; border-color: #fbbf24; color: #111827; }
+  #antennaTunerRow #txTune.tune-ok { background: #16a34a; border-color: #22c55e; color: #fff; }
+  #antennaTunerRow #txTune.tune-hiswr { background: #dc2626; border-color: #ef4444; color: #fff; }
+  #antennaTunerRow #txTune:disabled { opacity: .45; cursor: not-allowed; }
   .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
   /* TUNE: white = not tuned here, orange = tuning, green = TUNE OK, red = HI-SWR (both layouts) */
@@ -1911,9 +1928,6 @@
       <button type="button" id="audioPermissionMic" class="audio-device-permission" hidden>Allow microphone to see names</button>
     </label>
     <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
-    <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
-      <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
-      <output id="txPowerVal">-- W</output></label>
     <span id="txMicControls" hidden>
       <button id="txMicToggle" type="button">Enable microphone</button>
       <label>Mic gain <input id="txMicGain" type="range" min="-36" max="0" value="-12" step="1">
@@ -1924,6 +1938,9 @@
       <output id="txMicSource" role="status"></output>
     </span>
     <div class="tx-action-row">
+      <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
+        <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
+        <output id="txPowerVal">-- W</output></label>
       <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
       <button id="txTune" type="button" disabled hidden
               title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
@@ -5581,8 +5598,20 @@ tuneButton.addEventListener('click', async () => {
   updateTxControls();
 });
 
+// TUNE and its note: after TUNER ON / OFF on the FTX-1, next to Hold to talk elsewhere (FTDX10)
+const txActionRow = document.querySelector('#txPanel .tx-action-row');
+function placeTuneControls(inRow) {
+  if (inRow && tuneButton.parentElement !== antennaTunerRow) {
+    antennaTunerRow.insertBefore(tuneButton, antennaTunerInfo);
+    antennaTunerRow.insertBefore(tuneInfo, antennaTunerInfo);
+  } else if (!inRow && tuneButton.parentElement !== txActionRow) {
+    txActionRow.appendChild(tuneButton);
+    txActionRow.after(tuneInfo);
+  }
+}
 function renderAntennaTuner(d) {
   const ftx1 = d.rig === 'FTX-1' && d.connected === true;
+  placeTuneControls(ftx1);
   antennaTunerRow.style.display = ftx1 ? 'flex' : 'none';
   if (!ftx1) { clearAntennaPending(); clearTunerPending(); return; }
   const optima = d.head === 2, field = d.head === 1;
