@@ -998,12 +998,13 @@ reload. **TUNE did not start** means the radio did not begin tuning within 6 s.
 The FTX-1 also shows a separate antenna/tuner row, including when TX is disabled. On an **OPTIMA**
 (field head + SPA-1), **ANT1 / ANT2** selects the HF antenna; the tuner type shown under each antenna
 comes from that antenna's radio menu. The **TUNER ON / OFF** button controls the selected antenna's
-tuner. On the **FIELD** head (without SPA-1), there is one antenna, so there is no antenna selector;
-the tuner type comes from the general TUNER SELECT menu and TUNER ON / OFF is still available.
+tuner. On the **FIELD** head (without SPA-1) there is one antenna: the page shows **ANT1** as a fixed
+label, with the tuner type from the general TUNER SELECT menu, and TUNER ON / OFF is still available.
 These controls require the authenticated web-page login, not the TX password or **Authorize TX**.
-They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 applies
-to HF only (the current page limit excludes 50 MHz pending confirmation on the radio); it is disabled
-on 144 / 430 MHz. A change made on the radio is reflected on the page within about 5 seconds. Neither
+They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 switch
+the HF / 50 MHz antenna and can be used on any band (144 / 430 MHz have their own antenna port). TUNE and
+TUNER ON / OFF work on HF and 50 MHz only: on 144 / 430 MHz they are disabled, in the page and in the
+firmware. A change made on the radio is reflected on the page within about 5 seconds. Neither
 antenna selection nor tuner ON / OFF can be sent from the CAT console, rigctld or Yaesu CAT / OmniRig. The FTDX10 gets no antenna/tuner controls; its existing TUNE action is unchanged.
 
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN

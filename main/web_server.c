@@ -919,6 +919,7 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tune_start(-1);
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
     if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
     if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
@@ -950,7 +951,6 @@ static esp_err_t antenna_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_set_hf_ant(value[0] - '0');
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
-    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"not HF\"}");
     if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
     if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
@@ -969,6 +969,7 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tuner_set(value[0] == '1');
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
+    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
     cat_state_t st; cat_get_state(&st);
     if (st.tune_active) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning\"}");
     if (st.tx_cat || st.tx_radio) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TX active\"}");

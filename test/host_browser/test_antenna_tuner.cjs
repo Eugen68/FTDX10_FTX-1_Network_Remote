@@ -122,7 +122,10 @@ async function main() {
   field.tuner_on = 1;
   await open(field);
   assert.equal(await visible('antennaTunerRow'), true);
-  assert.equal(await visible('ant1Button'), false);
+  // FIELD: ANT1 only, as a fixed label with the tuner from TUNER SELECT; no ANT2
+  assert.equal(await visible('ant1Button'), true);
+  assert.equal(await disabled('ant1Button'), true);
+  assert.equal(await page.locator('#ant1Button').textContent(), 'ANT1 · EXT');
   assert.equal(await visible('ant2Button'), false);
   assert.equal(await visible('tunerButton'), true);
   assert.equal(await page.locator('#tunerButton').textContent(), 'TUNER ON');
@@ -180,9 +183,14 @@ async function main() {
 
   cat.tuner_type[0] = 0;
   cat.freq_main = 145000000;
-  await page.waitForFunction(() => document.getElementById('ant1Button').disabled);
-  assert.equal(await title('ant1Button'), 'ANT1/ANT2 applies to HF only');
-  assert.equal(await disabled('tunerButton'), false);
+  // 144 MHz: the antenna switch stays usable (V/UHF has its own port); the tuner and TUNE do not
+  await page.waitForFunction(() => document.getElementById('tunerButton').title === 'tuner: HF/50 MHz only');
+  assert.equal(await disabled('tunerButton'), true);
+  assert.equal(await disabled('ant1Button'), false);
+  assert.equal(await disabled('txTune'), true);
+  cat.freq_main = 50313000;
+  await page.waitForFunction(() => !document.getElementById('tunerButton').disabled);
+  assert.equal(await disabled('txTune'), false);
 
   // A completed TUNE result is cleared (white) as soon as the active antenna changes.
   cat.freq_main = 14074000;
@@ -197,7 +205,7 @@ async function main() {
 
   assert.deepEqual(errors, [], 'no browser page errors');
   await browser.close();
-  console.log('FTX-1 antenna/tuner browser UI: OPTIMA, FIELD, FTDX10, TX-disabled visibility, writes, interlocks, ATAS, HF-only, TUNE reset');
+  console.log('FTX-1 antenna/tuner browser UI: OPTIMA, FIELD, FTDX10, TX-disabled visibility, writes, interlocks, ATAS, tuner HF/50 only, TUNE reset');
 }
 
 main().catch(e => { console.error(e); process.exit(1); });

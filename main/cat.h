@@ -224,10 +224,10 @@ esp_err_t cat_set_tx_power(unsigned watts);
 
 /** Start the radio's selected antenna tuner. FTX-1: -1 auto-select, 0 internal, 1 external. */
 esp_err_t cat_tune_start(int ftx1_tuner_p1);
-/** FTX-1 OPTIMA only: select ANT1 (0) or ANT2 (1), from the authenticated web page.
- *  ESP_ERR_INVALID_SIZE: the transmitter's VFO is not on HF. */
+/** FTX-1 OPTIMA only: select ANT1 (0) or ANT2 (1), from the authenticated web page. */
 esp_err_t cat_set_hf_ant(int ant);
-/** FTX-1 only: explicit tuner ON/OFF from the authenticated web page; OPTIMA follows the selected antenna, FIELD uses EX030104. */
+/** FTX-1 only: explicit tuner ON/OFF from the authenticated web page; OPTIMA follows the selected antenna, FIELD uses EX030104.
+ *  ESP_ERR_INVALID_SIZE (also from cat_tune_start on the FTX-1): the transmitter's VFO is not on HF / 50 MHz. */
 esp_err_t cat_tuner_set(bool on);
 
 /** @brief Swap the MAIN and SUB VFOs (CAT "SV") */
