@@ -618,6 +618,9 @@ int main(void) {
     s_state.tx_power_head = 1;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused on FIELD");
     s_state.tx_power_head = 2;
+    CHECK(strcmp(ftx1_state_reads(2), "EX030704;EX030701;EX030702;EX030703;AC;") == 0 &&
+          strcmp(ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(ftx1_state_reads(0), "AC;") == 0,
+          "FTX-1 startup and 5 s status reads are head-specific even with TX disabled");
     s_ant_write = false;
     use("0761");
     CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;") && !ok("AC100;") && !ok("AC101;"), "FTDX10 allows only AC002 tuner start");
