@@ -5050,6 +5050,7 @@ const micSource = document.getElementById('txMicSource');
 let txSocket = null;
 let txAuthenticated = false;
 let txHeld = false;
+let lastCatState = null;
 let txHeartbeat = null;
 let txPress = 0;
 let txKeyRequested = false;
@@ -5171,6 +5172,7 @@ function updateTxControls() {
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
+  if (lastCatState) renderAntennaTuner(lastCatState);
 }
 
 function stopMic() {
@@ -5629,8 +5631,6 @@ tunerButton.addEventListener('click', async () => {
     if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
   } catch (e) { tunerPending = null; antennaTunerInfo.textContent = e.message || 'Tuner change failed'; }
 });
-let lastCatState = null;
-
 function applyRigProfile(d) {
   lastCatState = d;
   voiceSource = d.connected ? d.tx_voice_source : 0;
