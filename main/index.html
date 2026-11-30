@@ -643,7 +643,58 @@
   .tx-card #txPanel button { background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); border: 1px solid #334155;
                              color: #e2e8f0; border-radius: 4px; padding: .3rem .5rem; font: inherit; font-weight: 700; cursor: pointer; }
   .tx-card #txPanel button:disabled { opacity: .45; cursor: default; }
+  .audio-device-row { display: inline-flex; flex-direction: column; align-items: flex-start; gap: .15rem; }
+  .audio-device-line { display: inline-flex; align-items: center; gap: .2rem; max-width: 100%; }
+  /* FTDX10: in TX & RX SETTINGS it looks like the Microphone row of the TX panel */
+  .tx-card #audioOutPanel { display: flex; width: 100%; margin: 0 0 .6rem; font-size: .7rem; color: #cbd5e1; }
+  .tx-card #audioOutPanel .audio-device-line { width: 100%; }
+  .tx-card #audioOutPanel #audioOutSel { flex: 1 1 auto; max-width: none; }
+  .audio-device-row label, #txPanel label:has(#micInSel) { display: inline-flex; align-items: center; gap: .25rem; }
+  .audio-device-row select, #txPanel #micInSel { max-width: 12rem; min-width: 5rem; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; font: inherit; font-size: .62rem; padding: .1rem .15rem; }
+  .audio-device-row button, #txPanel .audio-device-refresh, #txPanel .audio-device-permission { background: #1e293b; border: 1px solid #334155; color: #e2e8f0; border-radius: 3px; padding: .08rem .3rem; font: inherit; cursor: pointer; }
+  .audio-device-refresh { min-width: 1.5rem; }
+  .audio-device-row output { color: #fbbf24; font-size: .58rem; }
+  .audio-device-row select:disabled, #txPanel #micInSel:disabled { opacity: .45; }
+  .antenna-tuner-row { display:none; align-items:center; gap:.35rem; flex-wrap:wrap; margin:.25rem 0; }
+  .antenna-tuner-row button { min-width:4.2rem; padding:.35rem .55rem; border:1px solid #334155; border-radius:5px; background:#1e293b; color:#e2e8f0; font-size:.72rem; font-weight:700; }
+  .antenna-tuner-row button:disabled { opacity:.45; cursor:not-allowed; }
+  .antenna-tuner-row button.is-selected { border-color:#22d3ee; color:#22d3ee; box-shadow:inset 0 0 0 1px #22d3ee; }
+  .antenna-tuner-row button.is-fixed:disabled { opacity:1; cursor:default; }
+  .antenna-tuner-row button.tuner-on { background:#083344; border-color:#22d3ee; color:#22d3ee; }
+  .antenna-tuner-label { color:#8b949e; font-size:.65rem; }
+  .tx-card .tx-action-row { display: flex; flex-wrap: wrap; gap: .4rem; }
+  .tx-card .tx-action-row #txPowerRow { flex-basis: 100%; }   /* FTDX10 card: Power on its own line above */
+  /* FTX-1 (TX panel not in a card): Power, then a large Hold to talk on their own row */
+  :not(.tx-card) > #txPanel .tx-action-row { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem .9rem; margin: .45rem 0; }
+  :not(.tx-card) > #txPanel #txPowerRow:not([hidden]) { display: inline-flex; align-items: center; gap: .4rem; }
+  :not(.tx-card) > #txPanel #txPtt { min-width: 16rem; padding: .75rem 1.4rem; font-size: 1.05rem; font-weight: 800;
+      letter-spacing: .02em; background: linear-gradient(180deg, #1e293b 0%, #0f172a 100%); color: #e2e8f0;
+      border: 2px solid #b45309; border-radius: 8px; cursor: pointer; }
+  :not(.tx-card) > #txPanel #txPtt:disabled { opacity: .45; cursor: default; }
+  :not(.tx-card) > #txPanel #txPtt:not(:disabled):hover { border-color: #f59e0b; }
+  :not(.tx-card) > #txPanel #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
+  /* Phone / tablet: Hold to talk across the panel, tall enough for a thumb */
+  @media (pointer: coarse) {
+    :not(.tx-card) > #txPanel #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
+    .tx-card #txPtt { min-height: 3.4rem; font-size: 1.1rem; }
+  }
+  /* FTX-1: TUNE sits after TUNER ON / OFF and looks like the other buttons of that row, keeping its colours */
+  #antennaTunerRow #txTune { min-width: 4.2rem; padding: .35rem .55rem; border-radius: 5px; font-size: .72rem; font-weight: 700;
+      background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; cursor: pointer; }
+  #antennaTunerRow #txTune.is-tuning { background: #f59e0b; border-color: #fbbf24; color: #111827; }
+  #antennaTunerRow #txTune.tune-ok { background: #16a34a; border-color: #22c55e; color: #fff; }
+  #antennaTunerRow #txTune.tune-hiswr { background: #dc2626; border-color: #ef4444; color: #fff; }
+  #antennaTunerRow #txTune:disabled { opacity: .45; cursor: not-allowed; }
+  .tx-card .tx-action-row button { flex: 1; }
   .tx-card #txPtt { padding: .7rem .5rem; font-size: .85rem; border-color: #b45309; }
+  /* TUNE: white = not tuned here, orange = tuning, green = TUNE OK, red = HI-SWR (both layouts) */
+  #txPanel #txTune { background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; font-weight: 700; }
+  #txPanel #txTune.is-tuning { background: #f59e0b; border-color: #fbbf24; color: #111827; }
+  #txPanel #txTune.tune-ok { background: #16a34a; border-color: #22c55e; color: #fff; }
+  #txPanel #txTune.tune-hiswr { background: #dc2626; border-color: #ef4444; color: #fff; }
+  #txPanel #txTune:disabled { opacity: .45; cursor: default; }
+  #txTuneInfo { color: #94a3b8; }
+  #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
@@ -1461,6 +1512,15 @@
             <option value="48000">48 kHz (full)</option>
           </select>
         </label>
+        <span id="audioOutPanel" class="audio-device-row">
+          <label for="audioOutSel" class="audio-device-title" title="Where receive audio (MAIN, SUB and AI NR) is played">Audio out</label>
+          <span class="audio-device-line">
+            <select id="audioOutSel"><option value="">Default (system)</option></select>
+            <button type="button" id="audioOutRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+          </span>
+          <button type="button" id="audioPermission" class="audio-device-permission" hidden>Allow microphone to see names</button>
+          <output id="audioOutInfo" role="status"></output>
+        </span>
         <label title="Delay between the radio and your speakers. Low: less delay, short gaps if the link stutters. Normal: the default. Safe: for a shaky link (mobile data, VPN)">LATENCY
           <select id="latencySel">
             <option value="low">Low</option>
@@ -1877,10 +1937,22 @@
         <option value="dual">Two-tone 700 + 1,900 Hz</option>
       </select>
     </label>
+    <label title="Microphone used as the voice source for TX">Microphone
+      <select id="micInSel"><option value="">Default (system)</option></select>
+      <button type="button" id="micInRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+      <button type="button" id="audioPermissionMic" class="audio-device-permission" hidden>Allow microphone to see names</button>
+    </label>
+    <label title="A key that keys PTT while held, besides Space: for a Bluetooth / USB clicker or foot switch (on a phone too). Same protections as Hold to talk.">PTT key
+      <select id="txPttKey">
+        <option value="">Space only</option>
+        <option value="PageDown">PageDown (clicker)</option>
+        <option value="PageUp">PageUp</option>
+        <option value="ArrowRight">Arrow right</option>
+        <option value="ArrowDown">Arrow down</option>
+        <option value="Enter">Enter</option>
+      </select>
+    </label>
     <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
-    <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
-      <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
-      <output id="txPowerVal">-- W</output></label>
     <span id="txMicControls" hidden>
       <button id="txMicToggle" type="button">Enable microphone</button>
       <label>Mic gain <input id="txMicGain" type="range" min="-36" max="0" value="-12" step="1">
@@ -1890,10 +1962,25 @@
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
-    <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+    <div class="tx-action-row">
+      <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
+        <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
+        <output id="txPowerVal">-- W</output></label>
+      <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+      <button id="txTune" type="button" disabled hidden
+              title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
+    </div>
+    <span id="txTuneInfo" role="status" aria-live="polite"></span>
     <span id="txInfo" role="status"></span>
     <output id="txMeters"></output>
   </section>
+  <div class="antenna-tuner-row" id="antennaTunerRow" aria-label="FTX-1 antenna and tuner controls">
+    <span class="antenna-tuner-label" id="ant1Label"></span>
+    <button type="button" id="ant1Button" hidden>ANT1</button>
+    <button type="button" id="ant2Button" hidden>ANT2</button>
+    <button type="button" id="tunerButton" hidden>TUNER ?</button>
+    <span class="antenna-tuner-label" id="antennaTunerInfo" role="status" aria-live="polite"></span>
+  </div>
 
   <details class="sq-section" id="catLogSection">
     <summary class="card-title sq-summary">
@@ -2994,6 +3081,193 @@ setInterval(() => {
 // Stream rate asked from the device (it low-pass filters and decimates the radio's 48 kHz)
 const STREAM_RATE_KEY = 'ftx1.streamRate';
 const streamRateSel = document.getElementById('streamRateSel');
+const audioOutSel = document.getElementById('audioOutSel');
+const micInSel = document.getElementById('micInSel');
+const audioOutInfo = document.getElementById('audioOutInfo');
+const audioOutPermission = document.getElementById('audioPermission');
+const micPermission = document.getElementById('audioPermissionMic');
+const AUDIO_OUT_KEY = 'ftx1.audioOut';
+const MIC_IN_KEY = 'ftx1.micIn';
+let audioOutputDevices = [], audioInputDevices = [], savedAudioOut = null, savedMicIn = null;
+let pendingMicDeviceChange = false;
+let micDeviceFallback = false;
+function readAudioChoice(key) {
+  try { const value = JSON.parse(localStorage.getItem(key) || 'null'); return value && typeof value === 'object' ? value : null; }
+  catch (e) { return null; }
+}
+function writeAudioChoice(key, device) {
+  try { localStorage.setItem(key, JSON.stringify(device ? {id: device.deviceId || '', label: device.label || ''} : {id: '', label: ''})); }
+  catch (e) {}
+}
+// Pure by design: a saved id wins; if a USB port changed the id, the saved label finds it again.
+function pickDevice(list, saved) {
+  if (!Array.isArray(list) || !saved) return '';
+  if (saved.id && list.some(device => device.deviceId === saved.id)) return saved.id;
+  if (saved.label) {
+    const match = list.find(device => device.label === saved.label);
+    if (match) return match.deviceId || '';
+  }
+  return '';
+}
+savedAudioOut = readAudioChoice(AUDIO_OUT_KEY);
+savedMicIn = readAudioChoice(MIC_IN_KEY);
+function audioDeviceOption(select, value, label, disabled = false) {
+  const option = document.createElement('option');
+  option.value = value; option.textContent = label; option.disabled = disabled;
+  select.appendChild(option);
+}
+function fillAudioSelect(select, devices, saved, needsPermission) {
+  select.replaceChildren();
+  audioDeviceOption(select, '', 'Default (system)');
+  if (needsPermission) audioDeviceOption(select, '__permission__', 'Allow the microphone to see the names', true);
+  // Before permission Chrome lists one nameless entry with an empty id: it is the default, already listed.
+  for (const device of devices) if (device.deviceId) audioDeviceOption(select, device.deviceId, device.label || 'Audio device');
+  const chosen = pickDevice(devices, saved);
+  select.value = chosen;
+  return chosen;
+}
+function audioTxActive() { return txHeld || txKeyed || txOwnsKey || txStopping; }
+// A chosen output: where AudioContext takes a sinkId (Chrome, Edge) the context is created on that device.
+// Elsewhere (Firefox) it plays through an <audio> element (HTMLMediaElement.setSinkId) fed by the context,
+// whose own output is not connected. In Chrome the element path stayed silent on one PC, so it is only
+// the fallback. The context is created for its device, never moved while it runs.
+let playbackEl = null;
+function chosenOutputId() {
+  return audioOutSel.disabled ? '' : (audioOutSel.value || '');
+}
+function newPlaybackContext(rate) {
+  const out = chosenOutputId();
+  let created = null, direct = false;
+  if (out && typeof AudioContext.prototype.setSinkId === 'function') {
+    try { created = new AudioContext({ sampleRate: rate, sinkId: out }); direct = true; }
+    catch (error) { created = null; }   // the element path below
+  }
+  if (!created) created = new AudioContext({ sampleRate: rate });
+  created.playbackOut = out;
+  created.playbackDirect = direct;
+  if (direct) created.addEventListener('error', () => {   // the device went away or cannot be opened
+    if (ctx !== created) return;
+    audioOutSel.value = '';
+    audioOutInfo.textContent = 'Output unavailable; using the system default';
+    restartForOutput();
+  });
+  return created;
+}
+function closePlaybackElement() {
+  if (!playbackEl) return;
+  try { playbackEl.pause(); playbackEl.srcObject = null; } catch (e) {}
+  playbackEl = null;
+}
+// The end of the playback graph: the context's own output (default device) or the element on the chosen one
+function connectPlaybackOutput(node) {
+  closePlaybackElement();
+  const out = ctx.playbackOut || '';
+  if (!out || ctx.playbackDirect) { node.connect(ctx.destination); audioOutInfo.textContent = ''; return; }
+  const dest = ctx.createMediaStreamDestination();
+  node.connect(dest);
+  const el = document.createElement('audio');
+  el.autoplay = true;
+  el.srcObject = dest.stream;
+  playbackEl = el;
+  el.setSinkId(out).then(() => el.play()).then(() => {
+    if (playbackEl === el) audioOutInfo.textContent = '';
+  }).catch(() => {
+    if (playbackEl !== el) return;
+    audioOutSel.value = '';
+    audioOutInfo.textContent = 'Output unavailable; using the system default';
+    restartForOutput();
+  });
+}
+// A new output while playing: restart the stream, so a new context opens on the new device
+function restartForOutput() {
+  if (abort && ctx) { stop(); start(); }
+}
+function maybeReopenMic() {
+  if (!pendingMicDeviceChange || audioTxActive()) return;
+  pendingMicDeviceChange = false;
+  if (mic) stopMic();
+  enableMic();
+}
+async function refreshAudioDevices(fromDeviceChange = false) {
+  if (!navigator.mediaDevices?.enumerateDevices) return;
+  try {
+    const devices = await navigator.mediaDevices.enumerateDevices();
+    audioOutputDevices = devices.filter(device => device.kind === 'audiooutput');
+    audioInputDevices = devices.filter(device => device.kind === 'audioinput');
+    const needsPermission = !audioInputDevices.some(device => device.label);
+    const previousOut = savedAudioOut?.id || '';
+    const chosenOut = fillAudioSelect(audioOutSel, audioOutputDevices, savedAudioOut, needsPermission);
+    fillAudioSelect(micInSel, audioInputDevices, savedMicIn, needsPermission);
+    audioOutPermission.hidden = micPermission.hidden = !needsPermission;
+    audioOutSel.disabled = !(typeof AudioContext.prototype.setSinkId === 'function' ||
+                             (window.HTMLMediaElement && typeof HTMLMediaElement.prototype.setSinkId === 'function'));
+    audioOutSel.title = audioOutSel.disabled
+      ? 'This browser cannot choose the output: the system chooses it (on Android a USB card is used automatically when plugged in)'
+      : 'Where receive audio (MAIN, SUB and AI NR) is played';
+    if (chosenOut && savedAudioOut && chosenOut !== savedAudioOut.id) {
+      const match = audioOutputDevices.find(device => device.deviceId === chosenOut);
+      if (match) { savedAudioOut = {id: match.deviceId, label: match.label}; writeAudioChoice(AUDIO_OUT_KEY, match); }
+    }
+    if (fromDeviceChange && previousOut && !audioOutputDevices.some(device => device.deviceId === previousOut) && !chosenOut) {
+      restartForOutput();
+      audioOutInfo.textContent = 'Output disconnected; using the system default';
+    } else if (fromDeviceChange && chosenOut && ctx && (ctx.playbackOut || '') !== chosenOut) {
+      restartForOutput();
+    }
+    const chosenMic = micInSel.value || '';
+    if (chosenMic && savedMicIn && chosenMic !== savedMicIn.id) {
+      const match = audioInputDevices.find(device => device.deviceId === chosenMic);
+      if (match) { savedMicIn = {id: match.deviceId, label: match.label}; writeAudioChoice(MIC_IN_KEY, match); }
+    }
+    const micChanged = mic && chosenMic !== mic.deviceId;
+    if (micChanged) {
+      if (audioTxActive()) pendingMicDeviceChange = true;
+      else {
+        micDeviceFallback = !!(fromDeviceChange && savedMicIn?.id && !audioInputDevices.some(device => device.deviceId === savedMicIn.id));
+        stopMic();
+        enableMic();
+      }
+    } else if (pendingMicDeviceChange && !audioTxActive()) maybeReopenMic();
+  } catch (error) {
+    audioOutInfo.textContent = 'Could not list audio devices';
+  }
+}
+async function requestAudioPermission() {
+  if (!navigator.mediaDevices?.getUserMedia) return;
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({audio: true});
+  } catch (error) {
+    audioOutInfo.textContent = error.name === 'NotAllowedError' ? 'Microphone permission denied' : 'Microphone permission unavailable';
+    return;
+  } finally {
+    stream?.getTracks().forEach(track => track.stop());
+  }
+  await refreshAudioDevices();
+}
+audioOutSel.addEventListener('change', () => {
+  const device = audioOutputDevices.find(item => item.deviceId === audioOutSel.value);
+  savedAudioOut = device ? {id: device.deviceId, label: device.label} : {id: '', label: ''};
+  writeAudioChoice(AUDIO_OUT_KEY, device || null);
+  restartForOutput();
+});
+micInSel.addEventListener('change', () => {
+  if (audioTxActive()) {
+    micInSel.value = pickDevice(audioInputDevices, savedMicIn);
+    micInfo.textContent = 'Wait until TX has ended before changing the microphone';
+    return;
+  }
+  const device = audioInputDevices.find(item => item.deviceId === micInSel.value);
+  savedMicIn = device ? {id: device.deviceId, label: device.label} : {id: '', label: ''};
+  writeAudioChoice(MIC_IN_KEY, device || null);
+  if (mic) { micDeviceFallback = false; stopMic(); enableMic(); }
+});
+document.getElementById('audioOutRefresh').addEventListener('click', () => refreshAudioDevices());
+document.getElementById('micInRefresh').addEventListener('click', () => refreshAudioDevices());
+audioOutPermission.addEventListener('click', requestAudioPermission);
+micPermission.addEventListener('click', requestAudioPermission);
+navigator.mediaDevices?.addEventListener?.('devicechange', () => refreshAudioDevices(true));
+refreshAudioDevices();
 try { const r = localStorage.getItem(STREAM_RATE_KEY); if (r) streamRateSel.value = r; } catch (e) {}
 if (!streamRateSel.value) streamRateSel.value = '16000';
 streamRateSel.addEventListener('change', () => {
@@ -3024,12 +3298,12 @@ async function start() {
     const width = +res.headers.get('X-Bytes-Per-Sample');
     document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' + (width * 8) + 'bit';
 
-    if (ctx && ctx.state !== 'closed' && ctx.sampleRate !== rate) {
-      ctx.close();          // the scope and the decoders assume the context runs at the stream's rate
-      ctx = null;
+    if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
+      ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
+      ctx = null;           // a new output needs a context made for it (see newPlaybackContext)
     }
     if (!ctx || ctx.state === 'closed') {
-      ctx = new AudioContext({ sampleRate: rate });
+      ctx = newPlaybackContext(rate);
     }
     await ctx.resume();
 
@@ -3049,7 +3323,7 @@ async function start() {
     limiter.attack.value = 0.002;
     limiter.release.value = 0.15;
     merger.connect(limiter);
-    limiter.connect(ctx.destination);
+    connectPlaybackOutput(limiter);
     mediaSessionUpdate(true);
     speakerGains = [0, 1].map((i) => {
       const g = ctx.createGain();
@@ -3203,6 +3477,7 @@ function stop() {
   isUserStopped = true;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
+  closePlaybackElement();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }
   hnBus = null;
   hnRebuild();
@@ -4781,10 +5056,32 @@ freqSubInput.addEventListener('blur', () => { isUserEditingSub = false; });
 // Applied once per change of the reported radio. Nothing here is a safety check: the firmware enforces
 // the frequency range, the squelch range and which receiver exists on its own.
 let rigProfileKey = '';
+let txTuneEnabled = false;
+let tuneUnsupported = false;
 const txPanel = document.getElementById('txPanel');
 const txPass = document.getElementById('txPass');
 const txConnect = document.getElementById('txConnect');
 const ptt = document.getElementById('txPtt');
+const tuneButton = document.getElementById('txTune');
+const tuneInfo = document.getElementById('txTuneInfo');
+const antennaTunerRow = document.getElementById('antennaTunerRow');
+const ant1Button = document.getElementById('ant1Button');
+const ant2Button = document.getElementById('ant2Button');
+const tunerButton = document.getElementById('tunerButton');
+const antennaTunerInfo = document.getElementById('antennaTunerInfo');
+let antennaPending = null, tunerPending = null;
+// A write stays pending until /cat shows the radio's new state, or for at most this long (radio refused)
+const ANT_TUNER_PENDING_MS = 4000;
+let antennaPendingTimer = null, tunerPendingTimer = null;
+function clearAntennaPending() { antennaPending = null; clearTimeout(antennaPendingTimer); antennaPendingTimer = null; }
+function clearTunerPending() { tunerPending = null; clearTimeout(tunerPendingTimer); tunerPendingTimer = null; }
+const FTX1_TUNER_MAX_HZ = 54000000;   // the FTX-1 tuner works on HF and 50 MHz; V/UHF has its own antenna port
+const tunerNames = ['INT', 'INT FAST', 'EXT', 'ATAS'];
+let tuneActive = false;
+// The last tune result, kept until the TX frequency moves more than TUNE_KEEP_HZ, the antenna changes
+// (FTX-1) or the radio is lost. Not saved: a reload starts white.
+const TUNE_KEEP_HZ = 10000;
+let tuneMark = null;   // { result: 'ok' | 'hi-swr', hz, ant }
 const txInfo = document.getElementById('txInfo');
 const txTone = document.getElementById('txTone');
 const txLevel = document.getElementById('txLevel');
@@ -4799,6 +5096,7 @@ const micSource = document.getElementById('txMicSource');
 let txSocket = null;
 let txAuthenticated = false;
 let txHeld = false;
+let lastCatState = null;
 let txHeartbeat = null;
 let txPress = 0;
 let txKeyRequested = false;
@@ -4909,6 +5207,9 @@ function txPowerApply(d) {
 
 function updateTxControls() {
   const voice = txTone.value === 'voice';
+  tuneButton.disabled = !txTuneEnabled || tuneUnsupported || tuneActive || txHeld || txKeyed || txStopping;
+  ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
+    (voice && !txHeld && (!mic || voiceSource !== 2));
   micControls.hidden = !voice;
   document.getElementById('txToneLevel').hidden = voice || txTone.value === 'off';
   micToggle.disabled = !txAuthenticated || micOpening;
@@ -4917,8 +5218,7 @@ function updateTxControls() {
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
-  ptt.disabled = !txAuthenticated || txStopping || ft8Pending || ft8Armed ||
-    (voice && !txHeld && (!mic || voiceSource !== 2));
+  if (lastCatState) renderAntennaTuner(lastCatState);
 }
 
 function stopMic() {
@@ -4973,9 +5273,21 @@ async function enableMic() {
     // Mobile Chrome expects resume() to originate in the button gesture.
     const ready = captureContext.resume();
     ready.catch(() => {});
-    stream = await navigator.mediaDevices.getUserMedia({audio: {
+    const audioConstraints = {
       channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    }});
+    };
+    const requestedMicId = micInSel.value;
+    if (requestedMicId) audioConstraints.deviceId = { exact: requestedMicId };
+    let micFallback = false;
+    try {
+      stream = await navigator.mediaDevices.getUserMedia({audio: audioConstraints});
+    } catch (error) {
+      if (!requestedMicId || !['OverconstrainedError', 'NotFoundError'].includes(error.name)) throw error;
+      stream = await navigator.mediaDevices.getUserMedia({audio: {
+        channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
+      }});
+      micFallback = true;
+    }
     await ready;
     await captureContext.audioWorklet.addModule('/tx_mic.js');
     if (generation !== micGeneration || !txAuthenticated || txTone.value !== 'voice' || document.hidden) return;
@@ -4988,14 +5300,19 @@ async function enableMic() {
     };
     // Keep the capture graph rendering. The worklet writes silence to its output.
     source.connect(node).connect(captureContext.destination);
-    mic = {ctx: captureContext, stream, node};
+    mic = {ctx: captureContext, stream, node,
+      deviceId: stream.getAudioTracks()[0]?.getSettings?.().deviceId || ''};
     stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
       releasePtt();
       stopMic();
-      micInfo.textContent = 'Microphone disconnected';
+      micDeviceFallback = true;
+      micInfo.textContent = 'Microphone disconnected; switching to the default';
+      if (audioTxActive()) pendingMicDeviceChange = true;
+      else enableMic();
     }, {once: true}));
     micGain.dispatchEvent(new Event('input'));
-    micInfo.textContent = 'Microphone ready';
+    micInfo.textContent = micFallback || micDeviceFallback ? 'The chosen microphone is not connected: using the default' : 'Microphone ready';
+    micDeviceFallback = false;
     micToggle.textContent = 'Disable microphone';
   } catch (error) {
     if (generation === micGeneration) {
@@ -5058,6 +5375,7 @@ function releasePtt() {
   } else {
     txNetworkQuiet = txKeyed || txStopping;
   }
+  maybeReopenMic();
 }
 
 async function pressPtt() {
@@ -5126,6 +5444,7 @@ txConnect.addEventListener('click', () => {
     const receptionReady = state.rx_confirmed === true && state.rx_paused === false;
     muteReceptionForTx(state.on_air === true || (!receptionReady && (txKeyed || txStopping)));
     updateTxControls();
+    maybeReopenMic();
     showTransmitState(state.on_air === true, state.tx_vfo);
     txTone.disabled = txLevel.disabled = state.state === 'KEYED';
     txMeters.textContent = state.state === 'KEYED' || state.po_raw || state.swr_raw
@@ -5204,18 +5523,33 @@ document.addEventListener('visibilitychange', () => {
     micInfo.textContent = '';
   }
 });
+// PTT keys: Space, and optionally one clicker key (a Bluetooth / USB clicker or foot switch reaches the page
+// as an ordinary key, on a phone too; phone volume keys never do). Held = transmit, as Hold to talk.
+const PTT_KEY_STORE = 'ftx1.pttKey';
+const pttKeySel = document.getElementById('txPttKey');
+try { const k = localStorage.getItem(PTT_KEY_STORE); if (k !== null && [...pttKeySel.options].some(o => o.value === k)) pttKeySel.value = k; } catch (e) {}
+pttKeySel.addEventListener('change', () => { try { localStorage.setItem(PTT_KEY_STORE, pttKeySel.value); } catch (e) {} pttKeySel.blur(); });
+function pttKeyKind(e) {
+  if (e.code === 'Space') return 'space';
+  const k = pttKeySel.value;
+  return k && (e.code === k || e.key === k) ? 'clicker' : null;
+}
 window.addEventListener('keydown', e => {
-  if (e.code !== 'Space' || e.repeat || !txAuthenticated ||
-      (e.target !== ptt && e.target.closest?.('input,select,textarea,button,[contenteditable="true"]'))) return;
+  const kind = pttKeyKind(e);
+  if (!kind || e.repeat || !txAuthenticated) return;
+  // Space must not also press a focused button; a clicker key only skips text fields and lists
+  const skip = kind === 'space' ? 'input,select,textarea,button,[contenteditable="true"]' : 'input,select,textarea,[contenteditable="true"]';
+  if (e.target !== ptt && e.target.closest?.(skip)) return;
   e.preventDefault();
   pressPtt();
 });
 window.addEventListener('keyup', e => {
-  if (e.code === 'Space' && txHeld) {
+  if (pttKeyKind(e) && txHeld) {
     e.preventDefault();
     releasePtt();
   }
 });
+
 
 // FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
 // receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
@@ -5227,7 +5561,7 @@ function layoutRightColumn(single) {
     card.className = 'control-card tx-card';
     card.innerHTML = '<div class="card-title"><span>TX &amp; RX SETTINGS</span></div>';
     document.querySelector('.sub-card').after(card);
-    const items = [document.getElementById('txPanel'),
+    const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
                    ...document.querySelectorAll('.main-card .fe-only, .main-card .nr-only')];
     for (const el of items) {
       if (!el) continue;
@@ -5245,8 +5579,174 @@ function layoutRightColumn(single) {
   }
 }
 
+function tuneTxHz(d) {
+  return d.tx_vfo === 'sub' ? d.freq_sub : d.freq_main;
+}
+function renderTuneButton() {
+  tuneButton.classList.toggle('is-tuning', tuneActive);
+  tuneButton.classList.toggle('tune-ok', !tuneActive && tuneMark?.result === 'ok');
+  tuneButton.classList.toggle('tune-hiswr', !tuneActive && tuneMark?.result === 'hi-swr');
+  tuneButton.textContent = tuneActive ? 'TUNING…' : tuneMark ? (tuneMark.result === 'ok' ? 'TUNE OK' : 'HI-SWR') : 'TUNE';
+  tuneInfo.classList.toggle('is-tuning', tuneActive);
+}
+function updateTuneState(d) {
+  const hz = tuneTxHz(d), ant = d.antenna_select ?? -1;
+  if (d.tune_active === true) {
+    tuneActive = true;
+    tuneMark = null;
+    tuneInfo.textContent = 'TUNING…';
+  } else if (tuneActive) {
+    tuneActive = false;
+    const result = d.tune_result;
+    if (result === 'ok' || result === 'hi-swr') {
+      tuneMark = { result, hz, ant, swr: d.tune_swr || 0 };
+      tuneInfo.textContent = '';
+    } else {
+      tuneInfo.textContent = result === 'no-start' ? 'TUNE did not start' : '';
+    }
+  }
+  // Back to white: another frequency area or band, another antenna, or the radio lost
+  if (tuneMark && (d.connected !== true || !hz || Math.abs(hz - tuneMark.hz) > TUNE_KEEP_HZ || ant !== tuneMark.ant)) {
+    tuneMark = null;
+  }
+  // The measured SWR is shown only with the red button (the tune failed); it goes with it
+  if (!tuneActive && tuneInfo.textContent.startsWith('SWR ') && tuneMark?.result !== 'hi-swr') tuneInfo.textContent = '';
+  if (!tuneActive && tuneMark?.result === 'hi-swr' && tuneMark.swr > 0) {
+    tuneInfo.textContent = 'SWR ' + (tuneMark.swr / 100).toFixed(1);
+  }
+  renderTuneButton();
+  updateTxControls();
+}
+
+tuneButton.addEventListener('click', async () => {
+  if (!txTuneEnabled || tuneActive || txHeld || txKeyed || txStopping || tuneButton.disabled) return;
+  tuneButton.disabled = true;
+  tuneInfo.textContent = 'Starting TUNE…';
+  try {
+    const res = await fetch('/tune', {method: 'POST', headers: CAT_POST_HEADERS, cache: 'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+    tuneActive = true;
+    tuneMark = null;
+    tuneInfo.textContent = 'TUNING…';
+  } catch (error) {
+    tuneInfo.textContent = error.message || 'TUNE failed';
+  }
+  renderTuneButton();
+  updateTxControls();
+});
+
+// TUNE and its note: after TUNER ON / OFF on the FTX-1, next to Hold to talk elsewhere (FTDX10)
+const txActionRow = document.querySelector('#txPanel .tx-action-row');
+function placeTuneControls(inRow) {
+  if (inRow && tuneButton.parentElement !== antennaTunerRow) {
+    antennaTunerRow.insertBefore(tuneButton, antennaTunerInfo);
+    antennaTunerRow.insertBefore(tuneInfo, antennaTunerInfo);
+  } else if (!inRow && tuneButton.parentElement !== txActionRow) {
+    txActionRow.appendChild(tuneButton);
+    txActionRow.after(tuneInfo);
+  }
+}
+function renderAntennaTuner(d) {
+  const ftx1 = d.rig === 'FTX-1' && d.connected === true;
+  placeTuneControls(ftx1);
+  antennaTunerRow.style.display = ftx1 ? 'flex' : 'none';
+  if (!ftx1) { clearAntennaPending(); clearTunerPending(); return; }
+  const optima = d.head === 2, field = d.head === 1;
+  const txVfoKnown = d.tx_vfo === 'main' || d.tx_vfo === 'sub';
+  const hz = txVfoKnown ? tuneTxHz(d) : NaN;
+  const hf50 = txVfoKnown && Number.isFinite(hz) && hz >= 30000 && hz < FTX1_TUNER_MAX_HZ;
+  // OPTIMA: ANT1 and ANT2. FIELD: one antenna, ANT1 shown as a fixed label with its tuner.
+  ant1Button.hidden = !(optima || field);
+  ant2Button.hidden = !optima;
+  const selected = Number.isInteger(d.antenna_select) ? d.antenna_select : -1;
+  const tuner1 = d.tuner_type?.[0] ?? -1, tuner2 = d.tuner_type?.[1] ?? -1;
+  ant1Button.textContent = 'ANT1 · ' + (tunerNames[field ? d.tuner_select : tuner1] || '?');
+  ant2Button.textContent = 'ANT2 · ' + (tunerNames[tuner2] || '?');
+  ant1Button.classList.toggle('is-selected', field || selected === 0);
+  ant1Button.classList.toggle('is-fixed', field);
+  ant2Button.classList.toggle('is-selected', selected === 1);
+  const transmitting = d.tx_cat === true || d.tx_radio === true || d.tx === true || txHeld || txKeyed || txStopping;
+  const locked = transmitting || d.tune_active === true || tuneActive;
+  if (antennaPending !== null && selected === antennaPending) clearAntennaPending();
+  ant1Button.disabled = ant2Button.disabled = !optima || locked || antennaPending !== null || selected < 0;
+  const opNames = ['TRX', 'TX-ANT1 / RX-ANT2', 'TRX-ANT1 / RX-ANT2'];
+  const tuner = optima ? (selected >= 0 ? d.tuner_type?.[selected] : -1) : field ? d.tuner_select : -1;
+  const atas = tuner === 3, known = tuner >= 0 && tuner <= 3, on = d.tuner_on;
+  tunerButton.hidden = false;
+  tunerButton.textContent = known && Number.isInteger(on) && on >= 0 ? (on ? 'TUNER ON' : 'TUNER OFF') : 'TUNER ?';
+  tunerButton.classList.toggle('tuner-on', on === 1);
+  if (tunerPending !== null && on === tunerPending) clearTunerPending();
+  tunerButton.disabled = !known || !Number.isInteger(on) || on < 0 || atas || locked || !hf50 || tunerPending !== null;
+  tunerButton.title = atas ? 'ATAS is not supported' : locked ? 'not during transmit' : !hf50 ? 'tuner: HF/50 MHz only'
+    : !known || !Number.isInteger(on) || on < 0 ? 'Waiting for tuner state' : 'Switch tuner ON / OFF';
+  const antTooltip = (opNames[d.ant2_op] || 'ANT2 OPERATION unknown') + '; the tuner for each antenna is set in the radio menu';
+  const vuNote = hf50 ? '' : ' (ANT1/ANT2 apply to HF/50 MHz; V/UHF has its own antenna port)';
+  ant1Button.title = field ? 'FTX-1 field: one antenna (ANT1); its tuner is TUNER SELECT in the radio menu'
+    : locked ? 'not during transmit' : antTooltip + vuNote;
+  ant2Button.title = locked ? 'not during transmit' : antTooltip + vuNote;
+  antennaTunerInfo.textContent = locked ? 'not during transmit' : '';
+}
+
+ant1Button.addEventListener('click', () => setAntenna(0));
+ant2Button.addEventListener('click', () => setAntenna(1));
+async function setAntenna(n) {
+  if (ant1Button.disabled || ant2Button.disabled) return;
+  antennaPending = n;
+  antennaPendingTimer = setTimeout(() => {
+    clearAntennaPending();
+    antennaTunerInfo.textContent = 'The radio did not switch the antenna';
+    renderAntennaTuner(lastCatState || {});
+  }, ANT_TUNER_PENDING_MS);
+  renderAntennaTuner(lastCatState || {});
+  try {
+    const res = await fetch('/ant?n=' + n, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+  } catch (e) {
+    clearAntennaPending();
+    antennaTunerInfo.textContent = e.message || 'Antenna change failed';
+    renderAntennaTuner(lastCatState || {});
+  }
+}
+tunerButton.addEventListener('click', async () => {
+  if (tunerButton.disabled) return;
+  const want = lastCatState?.tuner_on === 1 ? 0 : 1;
+  tunerPending = want;
+  // Stays pending until /cat shows the new state (renderAntennaTuner clears it), so a second click
+  // cannot act on the old state
+  tunerPendingTimer = setTimeout(() => {
+    clearTunerPending();
+    antennaTunerInfo.textContent = 'The radio did not switch the tuner';
+    renderAntennaTuner(lastCatState || {});
+  }, ANT_TUNER_PENDING_MS);
+  renderAntennaTuner(lastCatState || {});
+  try {
+    const res = await fetch('/tuner?on=' + want, {method:'POST', headers:CAT_POST_HEADERS, cache:'no-store'});
+    const data = await res.json();
+    if (!res.ok || data.ok !== true) throw new Error(data.error || ('HTTP ' + res.status));
+  } catch (e) {
+    clearTunerPending();
+    antennaTunerInfo.textContent = e.message || 'Tuner change failed';
+    renderAntennaTuner(lastCatState || {});
+  }
+});
 function applyRigProfile(d) {
+  lastCatState = d;
   voiceSource = d.connected ? d.tx_voice_source : 0;
+  txTuneEnabled = d.tx_enabled === true && d.connected === true && d.can_control === true;
+  tuneButton.hidden = !d.tx_enabled;
+  const selectedTuner = d.rig === 'FTX-1' ? (d.head === 2 && d.antenna_select >= 0
+    ? d.tuner_type?.[d.antenna_select] : d.head === 1 ? d.tuner_select : -1) : null;
+  const atas = selectedTuner === 3;
+  const tuneHz = d.tx_vfo === 'main' || d.tx_vfo === 'sub' ? tuneTxHz(d) : 0;
+  const tuneBandOk = d.rig !== 'FTX-1' || (tuneHz >= 30000 && tuneHz < FTX1_TUNER_MAX_HZ);
+  tuneUnsupported = d.rig === 'FTX-1' && ((selectedTuner !== 0 && selectedTuner !== 1 && selectedTuner !== 2) || !tuneBandOk);
+  tuneButton.title = atas ? 'ATAS is not supported' : !tuneBandOk ? 'tuner: HF/50 MHz only' : tuneUnsupported
+    ? 'Waiting for the radio tuner selection' :
+    'Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.';
+  updateTuneState(d);
+  renderAntennaTuner(d);
   micSource.textContent = voiceSource === 2 ? '' : voiceSource !== 1 ? 'Waiting for SSB modulation source'
     : d.rig === 'FTDX10' ? 'Set SSB MOD SOURCE to REAR and REAR SELECT to USB'
     : 'Set SSB MOD SOURCE to USB or AUTO';

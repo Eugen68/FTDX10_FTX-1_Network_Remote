@@ -10,10 +10,14 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 1. **Transmit.** Nothing reachable from the network CAT servers (rigctld, Yaesu CAT) may key the
    radio. Do not add `TX1`/`TX2`, PTT or any transmit path to them. Transmit is only allowed from
    the authenticated web TX panel, behind the TX password, the time limit and the heartbeat.
+   Exception: AC tuner start is allowed only from the authenticated web page with TX enabled; approved by the owner (2026-11-29).
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
+   Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
+   Exception: allow FTX-1 OPTIMA HF ANT SELECT (`EX0307040;` / `EX0307041;`) only through its authenticated web action.
+   Exception: allow FTX-1 tuner ON/OFF (`AC100;` / `AC101;`) only through its authenticated web action; all other EX/AC writes remain refused.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
@@ -36,7 +40,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`. Add or extend a host test for new logic.
+- Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - If you could not build or run the tests, say so plainly in the pull request. Do not claim a
   check you did not run.
 

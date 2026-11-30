@@ -994,6 +994,29 @@ Its **Power** slider shows the radio's TX power (CAT `PC`, read every 5 s) and, 
 5–100 W on the FTDX10; on the FTX-1 5–10 W on the field head or 5–100 W with the SPA-1, as the radio reports.
 The power is written only over the authorized TX connection and only with remote TX enabled (never from
 `/cat`, the CAT console or the network CAT servers), and not while transmitting.
+
+The **TUNE** button starts the tuner selected in the radio. It is shown when TX is enabled in the serial
+menu and needs only the authenticated web-page login: it does **not** need **Authorize TX** or the TX
+password. The radio and tuner determine the tuning-carrier duration and SWR protection. On the FTX-1,
+the selected antenna's tuner type is read from the radio; ATAS is not supported. TUNE is a dedicated
+web action and cannot be sent through rigctld / OmniRig or the CAT console.
+It sends `AC002;` on the FTDX10 and `AC103;` on the FTX-1 (INT, INT(FAST) or EXT: the radio starts the tuner
+set for the antenna). The button is white until a tune, orange while tuning, then **green** with **TUNE OK** or **red** with
+**HI-SWR** when the tuner could not match (with the SWR measured at the end of the tune under it). It goes back to white when the TX frequency moves more than
+10 kHz (or to another band), when the FTX-1 antenna changes, when the radio is lost, and on a page
+reload. **TUNE did not start** means the radio did not begin tuning within 6 s.
+The FTX-1 also shows a separate antenna/tuner row, including when TX is disabled. On an **OPTIMA**
+(field head + SPA-1), **ANT1 / ANT2** selects the HF antenna; the tuner type shown under each antenna
+comes from that antenna's radio menu. The **TUNER ON / OFF** button controls the selected antenna's
+tuner. On the **FIELD** head (without SPA-1) there is one antenna: the page shows **ANT1** as a fixed
+label, with the tuner type from the general TUNER SELECT menu, and TUNER ON / OFF is still available.
+These controls require the authenticated web-page login, not the TX password or **Authorize TX**.
+They are disabled during PTT / transmit and while TUNE runs. ATAS is not supported. ANT1 / ANT2 switch
+the HF / 50 MHz antenna and can be used on any band (144 / 430 MHz have their own antenna port). TUNE and
+TUNER ON / OFF work on HF and 50 MHz only: on 144 / 430 MHz they are disabled, in the page and in the
+firmware. A change made on the radio is reflected on the page within about 5 seconds. Neither
+antenna selection nor tuner ON / OFF can be sent from the CAT console, rigctld or Yaesu CAT / OmniRig. The FTDX10 gets no antenna/tuner controls; its existing TUNE action is unchanged.
+
 On FTX-1, when SUB is selected for transmit, set SUB to one of those modes too. On FTDX10, select MAIN
 for remote PTT. The firmware waits for fresh
 CAT confirmation of the mode and the selected transmitter. Select USB modulation on the radio to use the test tones. The firmware leaves the modulation-source and transmit-gain menus under local control.
@@ -1017,7 +1040,10 @@ Use USB or LSB. Set SSB MOD SOURCE to USB or AUTO on the FTX-1. AUTO selects USB
 On the FTDX10 use SSB MOD SOURCE REAR and REAR SELECT USB. The companion reads these menus and refuses microphone TX until they are
 confirmed. Set the radio's modulation gain locally and use the microphone slider while watching ALC.
 
-Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. The browser sends
+Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
+while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
+that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
+spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The browser sends
 microphone audio only while it holds PTT and the firmware confirms it is the keyed owner. RX playback
 is muted during remote TX and resumes after confirmed RX or after USB input restarts if it was paused. A release, focus loss, or ended microphone track releases PTT. Audio
 packets never refresh the control heartbeat. The other automatic stops described above apply to voice.
@@ -1142,6 +1168,17 @@ default to 20 ms. `CONFIG_FT8_NTP_SERVER` configures the SNTP server.
 
 - `Access is disabled (no password configured)` (HTTP 403) is shown: the web password is not set. Set it with `0` in the serial menu.
 - You cannot log in (401), or `Too many failed attempts` (429) is shown: check the ID and password. After 5 failures in a row from the same device (IP address), requests are refused for 60 seconds.
+
+### Audio / TX panel
+
+The browser page lets you choose **Audio out** (receive audio, including MAIN, SUB and AI NR) and **Microphone** (the voice source selected by **TX audio → Microphone**). Choices are saved in this browser only. Use the refresh button after connecting a device. Device names may require microphone permission; the page requests it once and immediately stops the permission stream.
+
+- **Chrome / Edge on a PC:** microphone and output-device selection are supported.
+- **Firefox:** microphone and output selection (recent versions).
+- **Safari / iOS:** microphone selection only; output follows the system.
+- **Android:** microphone selection is supported; output follows the USB sound card automatically when plugged in.
+
+In Chrome and Edge the page's audio is opened on the chosen **Audio out** device; in Firefox it plays through an audio element set to that device. Changing it while playing restarts the audio stream (a short gap). If the sound plays on the chosen device and on the PC speakers at the same time, check for an audio mixer program on the PC (for example a Logitech mixer utility): it can copy the browser's sound to other outputs. If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
 
 ### Audio and connection
 
