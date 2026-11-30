@@ -2118,6 +2118,8 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             if (strncmp(item.cmd, "FT", 2) == 0) {
                 send_poll(dev, "FT;");   // show the new split state at once
             }
+            if (strncmp(item.cmd, "EX030704", 8) == 0) send_poll(dev, "EX030704;EX030701;EX030702;");
+            if (strcmp(item.cmd, "AC100;") == 0 || strcmp(item.cmd, "AC101;") == 0) send_poll(dev, "AC;");
             if (is_frontend_cmd(item.cmd) || strncmp(item.cmd, "SH", 2) == 0) {
                 const char readback[] = {item.cmd[0], item.cmd[1], item.cmd[2], ';', '\0'};
                 send_poll(dev, readback);   // the radio's own value (GT answers AUTO-FAST etc.)
@@ -3023,6 +3025,17 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
     return ESP_OK;
 }
 
+static int effective_tuner_type(const cat_state_t *state)
+{
+    if (!state || state->rig != CAT_RIG_FTX1) return -1;
+    if (state->tx_power_head == 2) {
+        if (state->antenna_select < 0 || state->antenna_select > 1) return -1;
+        return state->tuner_type[(unsigned)state->antenna_select];
+    }
+    if (state->tx_power_head == 1) return state->tuner_select;
+    return -1;
+}
+
 static const char *ftx1_tune_command(int tuner_type)
 {
     // AC103 starts the tuner of the selected antenna, INT, INT(FAST) or EXT: the radio picks it from the
@@ -3072,6 +3085,49 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         s_tune_start_us = esp_timer_get_time();
         xSemaphoreGive(s_lock);
     }
+    return err;
+}
+
+esp_err_t cat_set_hf_ant(int ant)
+{
+    if (ant < 0 || ant > 1) return ESP_ERR_INVALID_ARG;
+    cat_state_t state;
+    cat_get_state(&state);
+    if (state.rig != CAT_RIG_FTX1 || !state.connected || state.tx_power_head != 2)
+        return ESP_ERR_NOT_SUPPORTED;
+    const int64_t now = esp_timer_get_time();
+    if (!state.tx_radio_known || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
+        state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
+    if (state.tune_active) return ESP_ERR_INVALID_STATE;
+    char cmd[16];
+    snprintf(cmd, sizeof(cmd), "EX030704%d;", ant);
+    s_ant_write = true;
+    atomic_store(&s_ant_pending, true);
+    const esp_err_t err = cat_enqueue(cmd);
+    s_ant_write = false;
+    if (err != ESP_OK) atomic_store(&s_ant_pending, false);
+    return err;
+}
+
+esp_err_t cat_tuner_set(bool on)
+{
+    cat_state_t state;
+    cat_get_state(&state);
+    if (state.rig != CAT_RIG_FTX1 || !state.connected)
+        return ESP_ERR_NOT_SUPPORTED;
+    const int tuner = effective_tuner_type(&state);
+    if (tuner == 3) return ESP_ERR_NOT_SUPPORTED;
+    if (tuner < 0 || tuner > 2) return ESP_ERR_INVALID_STATE;
+    const int64_t now = esp_timer_get_time();
+    if (!state.tx_radio_known || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
+        state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
+    if (state.tune_active) return ESP_ERR_INVALID_STATE;
+    const char *cmd = on ? "AC101;" : "AC100;";
+    s_tuner_write = true;
+    atomic_store(&s_tuner_pending, true);
+    const esp_err_t err = cat_enqueue(cmd);
+    s_tuner_write = false;
+    if (err != ESP_OK) atomic_store(&s_tuner_pending, false);
     return err;
 }
 
