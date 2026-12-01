@@ -293,7 +293,7 @@ async function main() {
   s = await page.evaluate(() => {
     __reset(); catTxVfo = 'main'; curFreqMain = 14074000;
     ft8ShowOwnTx('DL1ABC YO9VA -03', 1700);
-    const tr = ft8Chans[0].msgBody.firstElementChild;
+    const tr = ft8Chans[0].msgBody.querySelector('tr:not(.ft8-slot-sep)');
     return [tr.className, [...tr.children].slice(1, 6).map((td) => td.textContent),
             tr.children.length === ft8Chans[0].msgBody.closest('table').tHead.rows[0].cells.length,
             getComputedStyle(tr.children[5]).color];
@@ -308,9 +308,9 @@ async function main() {
     __reset(); ft8Auto = false;
     const f = ft8Chans[0];
     addFt8Message(f, '12:00:15', -3, 0.1, 1200, 'YO9VA DL1ABC JO62', 14074000);
-    const me = f.msgBody.firstElementChild;
+    const me = [...f.msgBody.querySelectorAll('tr')].find((tr) => tr.children[5]?.textContent === 'YO9VA DL1ABC JO62');
     addFt8Message(f, '12:00:15', -3, 0.1, 1300, 'SP5QQ DL1ABC JO62', 14074000);
-    const other = f.msgBody.firstElementChild;
+    const other = [...f.msgBody.querySelectorAll('tr')].find((tr) => tr.children[5]?.textContent === 'SP5QQ DL1ABC JO62');
     return [me.className, other.className, getComputedStyle(me.children[5]).color];
   });
   assert.deepEqual(s, ['ft8-to-me', '', 'rgb(253, 224, 71)']);

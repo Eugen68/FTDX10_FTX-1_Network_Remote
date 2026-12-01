@@ -44,7 +44,7 @@ async function main() {
     addFt8Message(f, '12:00:30', -12, 0.0, 1500, 'CQ DX K1ABC FN42', 14074000);
     addFt8Message(f, '12:00:45', -12, 0.0, 1500, 'YO3ABC ZZ9ZZZ -10', 14074000);
     const cells = [...f.msgBody.querySelectorAll('tr td.ft8-country')].map((c) => [c.textContent, c.title]);
-    return { before, cells, cols: f.msgBody.querySelector('tr').children.length,
+    return { before, cells, cols: f.msgBody.querySelector('tr:not(.ft8-slot-sep)').children.length,
              head: [...document.querySelectorAll('.ft8-table thead th')].slice(0, 7).map((th) => th.textContent) };
   }, CTY);
   assert.equal(rows.before, '');
