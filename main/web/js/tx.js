@@ -129,10 +129,23 @@ function ft8Pong(mono) {
   }
 }
 
-function haltFt8() {
-  if (ft8Armed || ft8Pending) sendTx({t: 'ft8_halt'});
+// Why the page halted FT8, shown after the board's "FT8 halted" (the board cannot tell the causes apart)
+let ft8HaltWhy = '';
+// Auto seq halts an obsolete message only after the frame on the air: the decode that makes it obsolete
+// arrives about 0.5-1 s into our slot, and cutting that frame looked like a fault ("goes on air, stops").
+let ft8HaltAfterFrame = '', ft8FrameActive = false;
+function haltFt8(why = 'Halt') {
+  ft8HaltAfterFrame = '';
+  if (ft8Armed || ft8Pending) {
+    sendTx({t: 'ft8_halt'});
+    ft8HaltWhy = why;
+  }
   ft8Armed = ft8Pending = false;
   updateTxControls();
+}
+function haltFt8AfterFrame(why) {
+  if (ft8FrameActive) ft8HaltAfterFrame = why;
+  else haltFt8(why);
 }
 
 function showFt8Alc(raw = null) {
@@ -144,7 +157,7 @@ function showFt8Alc(raw = null) {
 ft8Tx.Level.addEventListener('input', () => {
   ft8Tx.LevelValue.value = ft8Tx.Level.value + ' dBFS';
 });
-ft8Tx.Halt.addEventListener('click', haltFt8);
+ft8Tx.Halt.addEventListener('click', () => haltFt8('Halt pressed'));
 ft8Tx.Arm.addEventListener('click', async () => {
   if (!activeTxPage() || ft8Tx.Arm.disabled || !ft8Tx.Message.value.trim() ||
       !ft8Tx.Hz.validity.valid || !ft8Tx.Level.validity.valid) return;
@@ -166,6 +179,7 @@ ft8Tx.Arm.addEventListener('click', async () => {
   sendTx({t: 'ft8_arm', msg: ft8Message, hz: ft8Tx.Hz.valueAsNumber,
           odd: ft8Tx.Slot.value === 'odd', dbfs: ft8SentLevel});
   ft8ArmedMessage = ft8Message;
+  ft8HaltWhy = ft8HaltAfterFrame = '';
   showFt8Next('');
   ft8LogTransmitted(ft8Message, ft8Tx.Hz.valueAsNumber);
 });
@@ -296,14 +310,14 @@ function ft8AutoSequence(q, msg) {
   const armedCq = (ft8Armed || ft8Pending) && ft8ArmedMessage.startsWith('CQ ');
   if (!next) {
     // The partner sent 73: stop repeating our RR73 / 73.
-    if (extra === '73' && armedForPartner) haltFt8();
+    if (extra === '73' && armedForPartner) haltFt8AfterFrame('the other station sent 73');
     if (extra === '73') showFt8Next('');
     return;
   }
   if (ft8Armed || ft8Pending) {
     if (ft8ArmedMessage === next) return;              // already sending it
     if (!armedForPartner && !armedCq) return;          // busy with something the operator chose
-    haltFt8();
+    haltFt8AfterFrame('Auto seq: next message ready');
   }
   if (q.dxOdd !== undefined) ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
   ft8Tx.Message.value = next;
@@ -759,15 +773,18 @@ txConnect.addEventListener('click', () => {
     // A final RR73 / 73 goes out once: halt the repeats when its first frame has left the air.
     const onAir = state.on_air === true;
     if (ft8WasOnAir && !onAir && ft8Armed && / (RR)?73$/.test(ft8ArmedMessage)) {
-      haltFt8();
+      haltFt8('RR73 / 73 sent once');
       ft8Armed = false;
     }
     ft8WasOnAir = onAir && ft8Armed;
+    ft8FrameActive = ft8Armed && (onAir || (state.state === 'KEYED' && state.owner === true));
+    if (ft8HaltAfterFrame && !ft8FrameActive) haltFt8(ft8HaltAfterFrame);
     if (ft8Armed || state.error) ft8Pending = false;
     ft8Clock = state.ft8_clock || 'none';
     ft8Tx.Info.textContent = state.error || ((ft8Pending || (ft8Armed && state.ft8_preparing))
       ? 'Preparing FT8…' : state.ft8_reason
-      ? state.ft8_reason + (ft8Armed ? ` · ${state.ft8_remaining} remaining · ${ft8Clock}` : '')
+      ? (state.ft8_reason === 'FT8 halted' && ft8HaltWhy ? `FT8 halted: ${ft8HaltWhy}` : state.ft8_reason) +
+        (ft8HaltAfterFrame ? ' · stops after this frame' : '') + (ft8Armed ? ` · ${state.ft8_remaining} remaining · ${ft8Clock}` : '')
       : `Clock: ${ft8Clock}`);
     showFt8Alc(ft8Armed && state.alc_valid ? state.alc_raw : null);
     const wasKeyedByUs = txKeyed && txOwnsKey;
@@ -843,16 +860,16 @@ ptt.addEventListener('lostpointercapture', userReleasePtt);
 ptt.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('pointerup', userReleasePtt);
 window.addEventListener('pointercancel', releasePtt);
-window.addEventListener('blur', () => { releasePtt(); haltFt8(); });
+window.addEventListener('blur', () => { releasePtt(); haltFt8('the page lost focus (another window)'); });
 window.addEventListener('pagehide', () => {
   releasePtt();
-  haltFt8();
+  haltFt8('page closed');
   txSocket?.close();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     releasePtt();
-    haltFt8();
+    haltFt8('page hidden');
     stopMic();
     micInfo.textContent = '';
   }
@@ -871,8 +888,10 @@ function pttKeyKind(e) {
 window.addEventListener('keydown', e => {
   const kind = pttKeyKind(e);
   if (!kind || e.repeat || !txAuthenticated) return;
-  // Space must not also press a focused button; a clicker key only skips text fields and lists
-  const skip = kind === 'space' ? 'input,select,textarea,button,[contenteditable="true"]' : 'input,select,textarea,[contenteditable="true"]';
+  // Space and Enter must not also press a focused button (Enter arms FT8 on Enable TX, and its release
+  // would send PTT off, which halts FT8); another clicker key only skips text fields and lists
+  const skip = kind === 'space' || e.key === 'Enter' ? 'input,select,textarea,button,[contenteditable="true"]'
+                                                     : 'input,select,textarea,[contenteditable="true"]';
   if (e.target !== ptt && e.target.closest?.(skip)) return;
   e.preventDefault();
   pressPtt();

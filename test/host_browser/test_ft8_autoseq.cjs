@@ -24,6 +24,7 @@ async function main() {
     window.__reset = () => {
       __sent.length = 0;
       txAuthenticated = true; ft8Armed = ft8Pending = false; ft8ArmedMessage = ''; ft8WasOnAir = false;
+      ft8FrameActive = false; ft8HaltAfterFrame = ''; ft8HaltWhy = '';
       ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35'; ft8Tx.Auto.checked = true;
       ft8Tx.Message.value = ''; ft8Qso = null; showFt8Next(''); showFt8Qso();
       catTxVfo = 'main'; curFreqMain = 14074000;
@@ -151,6 +152,36 @@ async function main() {
   assert.equal(s.recent, 'SP5QQ YO9VA -05');
   assert.equal(s.held, 'SP5QQ');
   assert.deepEqual(s.after, ['DL1ABC', 'DL1ABC YO9VA -03', 'QSO with SP5QQ was not logged']);
+
+  // 6. The reply is decoded while our frame is on the air (0.5-1 s into our slot): the frame is not cut,
+  //    the obsolete message stops after it (seen on the radio as "goes on air, then FT8 halted")
+  s = await page.evaluate(() => {
+    __reset();
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    ft8FrameActive = true;
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    const during = [__sent.filter(m => m.t === 'ft8_halt').length, ft8HaltAfterFrame, ft8Tx.Message.value, ft8Armed];
+    // the board's state after the frame (same two lines as the TX socket handler)
+    ft8FrameActive = false;
+    if (ft8HaltAfterFrame && !ft8FrameActive) haltFt8(ft8HaltAfterFrame);
+    return [during, __sent.filter(m => m.t === 'ft8_halt').length, ft8HaltWhy, ft8Armed];
+  });
+  assert.deepEqual(s[0], [0, 'Auto seq: next message ready', 'DL1ABC YO9VA -03', true]);
+  assert.deepEqual(s.slice(1), [1, 'Auto seq: next message ready', false]);
+
+  // 7. PTT key set to Enter: Enter on the focused Enable TX arms FT8 and does not key PTT (its release would
+  //    send PTT off, which halts FT8)
+  s = await page.evaluate(() => {
+    __reset();
+    pttKeySel.value = 'Enter';
+    ft8Tx.Arm.focus();
+    ft8Tx.Arm.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', code: 'Enter', bubbles: true }));
+    const held = txHeld;
+    ft8Tx.Arm.dispatchEvent(new KeyboardEvent('keyup', { key: 'Enter', code: 'Enter', bubbles: true }));
+    pttKeySel.value = '';
+    return [held, __sent.filter(m => m.t === 'ptt').length];
+  });
+  assert.deepEqual(s, [false, 0]);
 
   assert.deepEqual(errors, []);
   await browser.close();

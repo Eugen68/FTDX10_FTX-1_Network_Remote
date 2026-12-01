@@ -1220,7 +1220,8 @@ addressed to your call, as WSJT-X does, and sets **Slot** opposite to the other 
 Clicking a decoded CQ also picks the opposite slot. **The page never transmits by itself**: the
 next message shows in green with **Enable TX** highlighted and focused, so Enter or Space arms it.
 When the other station moves on, a still armed message for that station (or your CQ) is halted
-so it is not repeated. A final RR73 or 73 is sent once. Another station calling during the QSO is
+after the frame already on the air (the reply is decoded about a second into your slot), so it is not
+repeated. When FT8 is halted the info line says why (Halt pressed, page lost focus, Auto seq, ...). A final RR73 or 73 is sent once. Another station calling during the QSO is
 not answered. A message you armed for something else is left alone. Untick **Auto seq** to type
 every message yourself.
 
