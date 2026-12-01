@@ -2010,10 +2010,10 @@
     <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
     <span id="txMicControls" hidden>
       <button id="txMicToggle" type="button">Enable microphone</button>
-      <label>Mic gain <input id="txMicGain" type="range" min="-36" max="0" value="-12" step="1">
-        <output id="txMicGainValue">−12 dB</output>
+      <label>Mic gain <input id="txMicGain" type="range" min="-50" max="0" value="-20" step="5">
+        <output id="txMicGainValue">−20 dB</output>
       </label>
-      <label>Mic level <meter id="txMicLevel" min="0" max="1" high="0.8" optimum="0.6" value="0"></meter></label>
+      <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter></label>
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
@@ -5317,13 +5317,14 @@ function stopMic() {
     mic.ctx.close().catch(() => {});
     mic = null;
   }
-  micLevel.value = 0;
+  micLevel.value = -70;
   micToggle.textContent = 'Enable microphone';
   updateTxControls();
 }
 
 function sendMicFrame(pcm, peak) {
-  micLevel.value = Math.min(1, peak);
+  // dBFS: the useful peaks are far below full scale (the radio's USB gain is high), so a linear bar stayed empty
+  micLevel.value = peak > 0 ? Math.max(-70, Math.min(0, 20 * Math.log10(peak))) : -70;
   if (!txHeld || !txOwnsKey || !txKeyed || txStopping || document.hidden || !document.hasFocus() ||
       txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) return;
   // Send two consecutive 20 ms captures in one TLS/WebSocket message.
@@ -6376,7 +6377,7 @@ bindUiPref('txTone', txTone, oneOf(['off', 'single', 'dual', 'voice']), {
   apply: value => { txTone.value = value; updateTxControls(); }
 });
 numericPref('txLevel', txLevel, -60, -6, 'input');
-numericPref('micGain', micGain, -36, 0, 'input', true);
+numericPref('micGain', micGain, -50, 0, 'input', true);
 numericPref('ft8Hz', ft8Tx.Hz, 200, 3000, 'input');
 numericPref('ft8Level', ft8Tx.Level, -60, -6, 'input', true);
 bindUiPref('ft8Slot', ft8Tx.Slot, oneOf(['even', 'odd']));
