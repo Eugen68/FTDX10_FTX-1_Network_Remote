@@ -549,7 +549,7 @@ txConnect.addEventListener('click', () => {
     ft8Clock = state.ft8_clock || 'none';
     ft8Tx.Info.textContent = state.error || ((ft8Pending || (ft8Armed && state.ft8_preparing))
       ? 'Preparing FT8…' : state.ft8_reason
-      ? state.ft8_reason + (ft8Armed ? ` · ${state.ft8_remaining} remaining · ${ft8Clock}` : '')
+      ? state.ft8_reason + (ft8Armed ? ` · ${state.ft8_sent} sent · ${ft8Clock}` : '')
       : `Clock: ${ft8Clock}`);
     showFt8Alc(ft8Armed && state.alc_valid ? state.alc_raw : null);
     const wasKeyedByUs = txKeyed && txOwnsKey;
