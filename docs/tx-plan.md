@@ -258,8 +258,7 @@ Goal: know whether the radio exposes a UAC **output** (speaker) interface and it
 ## 4. Documentation and finishing
 
 - README (English): a "Transmit" section per phase, the safety section rewritten (section 1 of this plan),
-  the serial menu entries, the radio menu settings the owner must make (section 2). Note that
-  `README.ja.md` is not updated.
+  the serial menu entries, the radio menu settings the owner must make (section 2).
 - `NOTICE`: ft8_lib (MIT), ftx1-pult (MIT, Eugene Trifu YO9VA) for the ported parts.
 - `build_info.h` `FTX1_VERSION`: bump per phase (`1.9.0-yo9va` for phase 1, …).
 - Commit trailer lines as the session asks; PR descriptions end with the session's attribution.
