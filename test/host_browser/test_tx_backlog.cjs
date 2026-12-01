@@ -7,7 +7,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const html = fs.readFileSync(path.join(__dirname, '../../main/index.html'), 'utf8');
+const html = require('../page.cjs');
 
 async function main() {
   const browser = await chromium.launch({ headless: true });

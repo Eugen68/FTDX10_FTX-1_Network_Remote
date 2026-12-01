@@ -1,0 +1,240 @@
+// SPDX-License-Identifier: MIT
+// ============================================================================
+// AI noise reduction: HamNoise by e04 (https://github.com/e04/HamNoise, MIT License, see NOTICE) on the
+// audio this page plays. Each receiver channel can pass an AudioWorklet (see <script id="hn-worklet-src">)
+// between the channel split and its speaker gain; the scope analysers and the decoders tap the audio
+// before it, so they always get the original. The WebAssembly (CW 1.6 MB, voice 4.3 MB) is too large for
+// the firmware: it is downloaded from jsDelivr at a fixed commit, checked against its SHA-256 and kept in
+// the browser's cache. Receive only: nothing here talks to the radio.
+// ============================================================================
+const HN_COMMIT = '67ba309e4fef7e1438bce1a6de246d5907bed4c8';
+const HN_ASSETS = {
+  cw:    { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-cw.wasm',
+           sha: '7e39fbba322dc9aa88135cf4eb1b27dc2f278997e1ef7a734d2159ae9435535b', mb: 1.7 },
+  voice: { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-voice.wasm',
+           sha: 'd032f7cf2c36df685a253772eb4ea50c6a19d0e9b54e27c409a72aa0d9dacd97', mb: 4.3 },
+};
+// HamNoise's models: CW and Voice (v2) are its own choices; Voice lite (its v1 voice model, in the same file
+// as v2) costs about 1/45 of v2. All the page's AudioWorklets share one audio thread, so two v2 voice models
+// can need more than the whole thread on a slower PC: the audio then stops (heard as a mute).
+const HN_MODEL_ID = { cw: 0, voice: 2, lite: 1 };
+const HN_WASM = { cw: 'cw', voice: 'voice', lite: 'voice' };
+const HN_LABEL = { cw: 'CW', voice: 'VOICE', lite: 'VOICE LITE' };
+const HN_CACHE = 'hamnoise-v1';
+const HN_PREFS_KEY = 'ftx1.hn';
+const HN_OUTPUT_LATENCY_MS = 45;   // the worklet's output cushion (HamNoise default 90 ms)
+let HN_CDN = 'https://cdn.jsdelivr.net';
+// Per receiver: [MAIN, SUB]
+const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [100, 100] };
+const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite'].includes(m);
+const hnStrengthOk = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
+try {
+  const saved = JSON.parse(localStorage.getItem(HN_PREFS_KEY) || '{}');
+  if (Array.isArray(saved.on)) hnSettings.on = [saved.on[0] === true, saved.on[1] === true];
+  [0, 1].forEach((i) => {
+    const m = Array.isArray(saved.model) ? saved.model[i] : saved.model;   // older pages kept one for both
+    const v = Array.isArray(saved.strength) ? saved.strength[i] : saved.strength;
+    if (hnModelOk(m)) hnSettings.model[i] = m;
+    if (hnStrengthOk(v)) hnSettings.strength[i] = Math.round(v / 5) * 5;
+  });
+} catch (e) {}
+let hnBus = null;                      // { ctx, splitter, ch } while audio plays
+const hnChan = [0, 1].map((idx) => ({ idx, node: null, target: null, gen: 0, state: 'off', error: '' }));
+const hnBytes = {};                    // target -> Promise<ArrayBuffer> (checked)
+const hnModuleCtx = new WeakMap();     // AudioContext -> Promise (worklet module added)
+let hnMode = ['', ''];                 // the receivers' modes from /cat (FTDX10: the active VFO's)
+
+function hnSave() {
+  try { localStorage.setItem(HN_PREFS_KEY, JSON.stringify(hnSettings)); } catch (e) {}
+}
+
+async function hnSha256(buf) {
+  const h = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  return Array.from(h, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+function hnFetch(target) {
+  if (hnBytes[target]) return hnBytes[target];
+  const a = HN_ASSETS[target], url = HN_CDN + a.path;
+  hnBytes[target] = (async () => {
+    let cache = null;
+    try { cache = await caches.open(HN_CACHE); } catch (e) { /* no Cache Storage: download every time */ }
+    if (cache) {
+      try {
+        const hit = await cache.match(url);
+        if (hit) {
+          const buf = await hit.arrayBuffer();
+          if (await hnSha256(buf) === a.sha) return buf;
+          await cache.delete(url);
+        }
+      } catch (e) { /* fall back to the network */ }
+    }
+    const r = await fetch(url, { mode: 'cors', credentials: 'omit' });
+    if (!r.ok) throw new Error('download failed (' + r.status + ')');
+    const buf = await r.arrayBuffer();
+    if (await hnSha256(buf) !== a.sha) throw new Error(target + ' model: checksum mismatch, file refused');
+    if (cache) {
+      try { await cache.put(url, new Response(buf.slice(0), { headers: { 'Content-Type': 'application/wasm' } })); }
+      catch (e) { /* cache full: still usable now */ }
+    }
+    return buf;
+  })();
+  hnBytes[target].catch(() => { delete hnBytes[target]; });
+  return hnBytes[target];
+}
+
+function hnModule(c) {
+  if (!hnModuleCtx.has(c)) {
+    const src = document.getElementById('hn-worklet-src').textContent;
+    const url = URL.createObjectURL(new Blob([src], { type: 'text/javascript' }));
+    const p = c.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url));
+    hnModuleCtx.set(c, p);
+  }
+  return hnModuleCtx.get(c);
+}
+
+// CW model in CW, the voice model in every other mode (unless chosen by hand); the light voice model when
+// AI NR is on for both receivers, so two of them fit on the one audio thread
+function hnTargetFor(i) {
+  if (hnSettings.model[i] !== 'auto') return hnSettings.model[i];
+  if (/^CW/.test(hnMode[i] || '')) return 'cw';
+  return hnSettings.on[0] && hnSettings.on[1] ? 'lite' : 'voice';
+}
+
+function hnParams(chan) {
+  chan.node?.port.postMessage({ type: 'params', enabled: true, wet: hnSettings.strength[chan.idx] / 100, gain: 1,
+                                modelId: HN_MODEL_ID[chan.target], outputLatencyMs: HN_OUTPUT_LATENCY_MS });
+}
+
+// Put channel i's audio through the denoiser or straight to its speaker gain, as the settings say.
+// The original keeps playing until the denoiser has loaded its model, then the paths are swapped.
+async function hnRoute(i) {
+  const chan = hnChan[i], gen = ++chan.gen, bus = hnBus;
+  const want = !!(bus && speakerGains[i] && hnSettings.on[i]);
+  const target = want ? hnTargetFor(i) : null;
+  const out = bus && bus.ch >= 2 ? i : 0;
+  const detach = (node, from) => {
+    if (!node) return;
+    node.port.onmessage = null;
+    try { node.disconnect(); } catch (e) {}
+    try { from.splitter.disconnect(node); } catch (e) {}
+  };
+  const straight = () => {
+    if (!bus || !speakerGains[i]) return;
+    try { bus.splitter.disconnect(speakerGains[i], out); } catch (e) {}
+    bus.splitter.connect(speakerGains[i], out);
+  };
+  if (!want) {
+    detach(chan.node, chan.bus); chan.node = null; straight();
+    chan.target = null; chan.state = 'off'; chan.failed = null;
+    hnShow();
+    return;
+  }
+  if (chan.node && chan.bus === bus && HN_WASM[chan.target] === HN_WASM[target]) {
+    chan.target = target;   // the same WebAssembly: the worklet switches the model itself (short fade)
+    hnParams(chan); hnShow(); return;
+  }
+  if (chan.failed === HN_WASM[target] + '|' + (bus && bus.ctx.sampleRate)) { hnShow(); return; }   // no retry loop
+  if (!chan.node) straight();
+  chan.state = 'loading'; chan.error = ''; hnShow();
+  try {
+    const [bytes] = await Promise.all([hnFetch(HN_WASM[target]), hnModule(bus.ctx)]);
+    if (gen !== chan.gen || bus !== hnBus) return;   // turned off, model or stream changed meanwhile
+    const node = new AudioWorkletNode(bus.ctx, 'hamnoise-denoise', {
+      numberOfInputs: 1, numberOfOutputs: 1, outputChannelCount: [1],
+      processorOptions: { wasmBytes: bytes, modelId: HN_MODEL_ID[target], outputLatencyMs: HN_OUTPUT_LATENCY_MS },
+    });
+    bus.splitter.connect(node, out);
+    node.port.onmessage = (e) => {
+      if (e.data.type === 'ready') {
+        if (gen !== chan.gen || bus !== hnBus) { detach(node, bus); return; }
+        const old = chan.node;
+        chan.node = node; chan.target = target; chan.bus = bus; chan.state = 'on'; chan.failed = null; chan.load = NaN; chan.idle = false;
+        node.connect(speakerGains[i]);
+        try { bus.splitter.disconnect(speakerGains[i], out); } catch (err) {}
+        if (old && old !== node) detach(old, bus);
+        hnParams(chan);
+      } else if (e.data.type === 'load') {
+        if (chan.node === node) { chan.load = e.data.pct; chan.idle = e.data.idle === true; }
+      } else if (e.data.type === 'error') {
+        const wasLive = chan.node === node;
+        detach(node, bus);
+        if (wasLive) { chan.node = null; straight(); }
+        chan.state = 'error'; chan.error = e.data.message; chan.failed = HN_WASM[target] + '|' + bus.ctx.sampleRate;
+        console.warn('AI NR:', chan.error);
+      }
+      hnShow();
+    };
+  } catch (e) {
+    if (gen !== chan.gen) return;
+    chan.state = 'error'; chan.error = String(e && e.message || e);
+    console.warn('AI NR:', chan.error);
+    hnShow();
+  }
+}
+
+function hnRebuild() {
+  // The old context's nodes are gone with it
+  hnChan.forEach((chan) => { chan.node = null; chan.target = null; chan.bus = null; chan.failed = null; });
+  [0, 1].forEach(hnRoute);
+}
+
+function hnApplyCat(d) {
+  const single = d.dual_rx === false;
+  const modes = [single && d.rx_vfo === 'sub' ? d.mode_sub : d.mode_main, single ? '' : d.mode_sub];
+  const before = [hnTargetFor(0), hnTargetFor(1)];
+  hnMode = modes.map((m) => m || '');
+  [0, 1].forEach((i) => { if (hnSettings.on[i] && hnTargetFor(i) !== before[i]) hnRoute(i); });
+}
+
+const hnBtns = ['Main', 'Sub'].map((S) => document.getElementById('btnHn' + S));
+const hnEls = ['Main', 'Sub'].map((S) => ({
+  status: document.getElementById('hnStatus' + S), model: document.getElementById('hnModel' + S),
+  strength: document.getElementById('hnStrength' + S), strengthVal: document.getElementById('hnStrengthVal' + S),
+}));
+
+function hnShow() {
+  hnBtns.forEach((btn, i) => {
+    const c = hnChan[i], on = hnSettings.on[i], el = hnEls[i], t = hnTargetFor(i);
+    btn.classList.toggle('active', on && c.state === 'on');
+    btn.classList.toggle('loading', on && c.state === 'loading');
+    btn.classList.toggle('error', on && c.state === 'error');
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    let text = 'Off. Turn it on with AI NR next to MUTE.';
+    if (on && !hnBus) text = 'On: starts with the audio.';
+    else if (on && c.state === 'loading') text = 'Loading the ' + HN_LABEL[t] + ' model (' + HN_ASSETS[HN_WASM[t]].mb + ' MB, first time only)…';
+    else if (on && c.state === 'error') text = 'ERROR ' + c.error + ' (downloaded from cdn.jsdelivr.net): original audio.';
+    else if (on && c.idle) text = HN_LABEL[c.target || t] + ' model, paused: no audio on this receiver';
+    else if (on) text = HN_LABEL[c.target || t] + ' model' +
+      (Number.isFinite(c.load) ? ', CPU ' + c.load + ' %' + (c.load > 70 ? ' (too heavy for this PC: use VOICE LITE)' : '') : '');
+    // Both receivers share one audio thread: warn when together they need nearly all of it
+    const total = hnChan.reduce((sum, ch, k) => sum + (hnSettings.on[k] && ch.state === 'on' && !ch.idle && Number.isFinite(ch.load) ? ch.load : 0), 0);
+    if (on && c.state === 'on' && hnChan.every((ch, k) => hnSettings.on[k]) && total > 85) {
+      text += '. MAIN + SUB need ' + total + ' % of the audio thread: the audio stops. Use VOICE LITE';
+    }
+    el.status.textContent = text;
+    el.model.value = hnSettings.model[i];
+    el.strength.value = hnSettings.strength[i];
+    el.strengthVal.textContent = hnSettings.strength[i] + ' %';
+  });
+}
+
+hnBtns.forEach((btn, i) => btn.addEventListener('click', () => {
+  hnSettings.on[i] = !hnSettings.on[i];
+  hnSave();
+  [0, 1].forEach(hnRoute);   // AUTO on the other receiver may move between VOICE and VOICE LITE
+}));
+hnEls.forEach((el, i) => {
+  el.model.addEventListener('change', () => {
+    hnSettings.model[i] = hnModelOk(el.model.value) ? el.model.value : 'auto';
+    hnSave();
+    hnRoute(i);
+  });
+  el.strength.addEventListener('input', () => {
+    hnSettings.strength[i] = Number(el.strength.value);
+    hnSave();
+    hnParams(hnChan[i]);
+    hnShow();
+  });
+});
+hnShow();

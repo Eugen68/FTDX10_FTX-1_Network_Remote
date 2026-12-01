@@ -1,6 +1,6 @@
 #!/bin/sh
 # SPDX-License-Identifier: MIT
-# The board's ADPCM encoder (main/adpcm.c) against the page's decoder (main/index.html). Needs gcc and Node.
+# The board's ADPCM encoder (main/adpcm.c) against the page's decoder (main/web/). Needs gcc and Node.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 out=$(mktemp -d)

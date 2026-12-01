@@ -32,18 +32,30 @@ idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_pre
                     PRIV_REQUIRES ft8_lib esp-tls esp_wifi esp_netif esp_event nvs_flash esp_https_server espressif__mdns lwip
                                   app_update esp_app_format mbedtls esp_timer espressif__usb espressif__usb_host_cdc_acm
                                   esp_driver_usb_serial_jtag esp_driver_uart esp_driver_gpio esp_driver_spi esp_ringbuf
-                    EMBED_TXTFILES "tx_mic.js" "index.html" "map.html" "${CERT_FILE}" "${KEY_FILE}"
+                    EMBED_TXTFILES "tx_mic.js" "map.html" "${CERT_FILE}" "${KEY_FILE}"
                     )
 
 # Gzipped copies of the pages, sent to browsers that accept gzip (all current ones): the page is about
 # 3.6 times smaller over Wi-Fi or a VPN. Python ships with ESP-IDF, so this works on every build host.
 if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     idf_build_get_property(python PYTHON)
+    # The main page is kept in parts (web/: page, style, scripts, workers) and assembled here into one
+    # index.html, embedded as before (_binary_index_html_start).
+    file(GLOB_RECURSE web_parts CONFIGURE_DEPENDS "${CMAKE_CURRENT_LIST_DIR}/web/*")
+    set(index_html "${CMAKE_CURRENT_BINARY_DIR}/index.html")
+    add_custom_command(OUTPUT "${index_html}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/build_page.py" "${CMAKE_CURRENT_LIST_DIR}/web/index.html" "${index_html}"
+        DEPENDS ${web_parts} "${CMAKE_CURRENT_LIST_DIR}/../tools/build_page.py"
+        VERBATIM)
+    set_property(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${index_html}")
+    target_add_binary_data(${COMPONENT_LIB} "${index_html}" TEXT)
+    set(page_src_index.html "${index_html}")
+    set(page_src_map.html "${CMAKE_CURRENT_LIST_DIR}/map.html")
     foreach(page index.html map.html)
         set(gz "${CMAKE_CURRENT_BINARY_DIR}/${page}.gz")
         add_custom_command(OUTPUT "${gz}"
-            COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py" "${CMAKE_CURRENT_LIST_DIR}/${page}" "${gz}"
-            DEPENDS "${CMAKE_CURRENT_LIST_DIR}/${page}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py"
+            COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py" "${page_src_${page}}" "${gz}"
+            DEPENDS "${page_src_${page}}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py"
             VERBATIM)
         set_property(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${gz}")
         target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY)
@@ -82,6 +94,9 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
 
     file(GLOB BUILD_STAMP_DEPS "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/*.h"
                                "${CMAKE_CURRENT_LIST_DIR}/*.html" "${CMAKE_CURRENT_LIST_DIR}/*.js")
+    # The page's parts too: the page's ETag is the version plus this build time
+    file(GLOB_RECURSE BUILD_STAMP_WEB "${CMAKE_CURRENT_LIST_DIR}/web/*")
+    list(APPEND BUILD_STAMP_DEPS ${BUILD_STAMP_WEB})
     list(REMOVE_ITEM BUILD_STAMP_DEPS "${CMAKE_CURRENT_LIST_DIR}/build_info.c")
     set_source_files_properties("${CMAKE_CURRENT_LIST_DIR}/build_info.c"
                                 PROPERTIES OBJECT_DEPENDS "${BUILD_STAMP_DEPS}")

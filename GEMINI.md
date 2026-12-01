@@ -1,7 +1,7 @@
 # Instructions for coding agents
 
 ESP-IDF v6.1 firmware for an ESP32-S3 N16R8 that remotes a Yaesu FTDX10 or FTX-1 over Wi-Fi:
-USB audio and CAT (CP210x), web UI over HTTPS (`main/index.html`), FT8 decode and transmit,
+USB audio and CAT (CP210x), web UI over HTTPS (`main/web/`, assembled into one page at build), FT8 decode and transmit,
 Hamlib NET rigctl (`main/rigctld.c`), Yaesu CAT over TCP for OmniRig (`main/yaesu_catd.c`),
 the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing behavior.
 

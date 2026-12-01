@@ -29,7 +29,7 @@ transmit in a way that keeps the radio safe.
 | `main/web_server.c`, `.h` | HTTPS server. `/stream.pcm` / `/stream.wav` (with `?rate=`), `/cat` GET/POST, `/status`, `/reboot`. Stream: USB reader task (core 1, prio 19) → FIFO in PSRAM → sender task. Strict, allocation-free JSON parser for `POST /cat`. |
 | `main/web_auth.c` | Basic auth, lockout, CSRF (`X-Requested-With: ftx1`, `Origin`, `Sec-Fetch-Site`), CSP header. |
 | `main/app_config.c`, `main/console_menu.c` | Settings in NVS, serial menu on the UART (COM) port. |
-| `main/index.html` | The whole page (embedded). Player with adaptive playout delay, scopes, FT8 decoder in a Web Worker, CAT controls. |
+| `main/web/` | The whole page, in parts assembled at build into one embedded index.html. Player with adaptive playout delay, scopes, FT8 decoder in a Web Worker, CAT controls. |
 | `test/host_cat/` | Host test of `cat.c` (gcc + stubs). `test/host_cat/run.sh`. |
 | `sdkconfig.defaults` | PSRAM, LwIP, UAC transfer counts, etc. Comments explain each choice; keep them. |
 | `docs/FTX-1_series_CAT_user_2025.pdf`, `docs/FTDX10_CAT_OM_ENG_2308-F.pdf` | The CAT manuals. **The source of truth for every command and menu number.** Extract text with `pdftotext -layout`. |

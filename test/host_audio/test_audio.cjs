@@ -3,7 +3,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const page = fs.readFileSync(require('node:path').join(__dirname, '../../main/index.html'), 'utf8');
+const page = require('../page.cjs');
 const start = page.indexOf('function pickDevice(list, saved) {');
 assert.ok(start >= 0, 'pickDevice() exists in the page');
 const end = page.indexOf('\n}', start);
