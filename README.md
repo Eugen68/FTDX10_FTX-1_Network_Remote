@@ -1054,6 +1054,18 @@ sent to the radio) shows the peak in dBFS, with its value, rising at once and fa
 −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain, e.g. FTDX10 RPORT GAIN 50).
 On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at 0 in TX, check that PRESET is off.
 
+Options under the meters (remembered per browser, except Monitor):
+- **SSB processing** (off by default): 150 Hz high-pass, 2.8 kHz low-pass, a speech compressor
+  (−30 dB, 4:1) and a limiter (−3 dB), before Mic gain. It raises the average level by about 10 dB:
+  after turning it on, lower Mic gain and check Mic level and ALC. Takes effect at once, also during TX.
+- **Echo cancel** (on by default): the browser's echo canceller. Turn it off with headphones for a
+  cleaner voice; keep it on with speakers.
+- **Noise suppr.** (off by default): the browser's noise suppression (fan, keyboard, room noise).
+- **Monitor**: plays the processed microphone in this browser (before Mic gain), to hear the processing.
+  Use headphones. Off on every page load.
+
+Echo cancel and Noise suppr. reopen the microphone; during TX the change waits until TX ends.
+
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
@@ -1204,6 +1216,15 @@ The browser page lets you choose **Audio out** (receive audio, including MAIN, S
 In Chrome and Edge the page's audio is opened on the chosen **Audio out** device; in Firefox it plays through an audio element set to that device. Changing it while playing restarts the audio stream (a short gap). If the sound plays on the chosen device and on the PC speakers at the same time, check for an audio mixer program on the PC (for example a Logitech mixer utility): it can copy the browser's sound to other outputs. If an output device is disconnected, playback falls back to the system default and switches back when the same device is found again. If the selected microphone is disconnected, capture falls back to the default microphone; it is not changed while PTT is active.
 
 ### Audio and connection
+
+- **LATENCY → Auto** (the default): the page measures how irregularly the audio arrived over the last 20 s and
+  sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
+  once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
+  instead of a click.
+- **AUDIO → Compressed (¼ data):** the board sends the receive audio as IMA ADPCM (4 bits a sample instead of 16),
+  a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
+  an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
+  quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
 
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
