@@ -838,7 +838,8 @@
     white-space: nowrap;
   }
   .ft8-table tr:hover { background: #1e293b; }
-  .ft8-table td.ft8-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
+  /* Message has a fixed width, so the Country column follows it closely and takes the rest */
+  .ft8-table td.ft8-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
   .ft8-msg-cq {
     color: #34d399;
     font-weight: bold;
