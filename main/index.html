@@ -1566,7 +1566,7 @@
             <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnMain">CLEAR</button>
           </div>
         </div>
-        <div class="ft8-ctrls" id="ft8TxControls" hidden>
+        <div class="ft8-ctrls dec-any-ft8" id="ft8TxControls" hidden>
           <label>FT8 message <input id="ft8TxMessage" maxlength="34" autocomplete="off" size="24"></label>
           <label>Hz <input id="ft8TxHz" type="number" min="200" max="3000" value="1500"></label>
           <label>Slot <select id="ft8TxSlot"><option value="even">Even</option><option value="odd">Odd</option></select></label>
@@ -7172,6 +7172,8 @@ function decRefresh() {
   const used = (kind) => [0, 1].some((idx) => decCurrent(idx) === kind &&
     (idx === 0 || !document.body.classList.contains('single-rx')));
   document.body.classList.toggle('uses-ft8', used('ft8'));
+  // The FT8 TX row (and its Halt) is hidden without an FT8 decoder: never leave FT8 TX armed behind it
+  if (!used('ft8')) { try { haltFt8(); } catch (e) { /* TX state not set up yet (page start) */ } }
   document.body.classList.toggle('uses-cw', used('cw'));
   document.body.classList.toggle('uses-rtty', used('rtty'));
 }
