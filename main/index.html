@@ -5590,7 +5590,10 @@ function layoutRightColumn(single) {
     card.className = 'control-card tx-card';
     card.innerHTML = '<div class="card-title"><span>TX &amp; RX SETTINGS</span></div>';
     document.querySelector('.sub-card').after(card);
+    // AF GAIN / SQL and MANUAL NOTCH go in too, above FRONT END (owner's layout)
     const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
+                   document.querySelector('.main-card details[data-sec="afsqlMain"]'),
+                   document.querySelector('.main-card details[data-sec="notchMain"]'),
                    ...document.querySelectorAll('.main-card .fe-only, .main-card .nr-only')];
     for (const el of items) {
       if (!el) continue;

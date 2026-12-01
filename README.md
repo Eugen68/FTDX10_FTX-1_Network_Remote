@@ -448,7 +448,7 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
   with the active one framed in green. There is no separate VFO-B card on the FTDX10: the right column is
-  **TX & RX SETTINGS** instead, with the TX panel and, under it, the FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
+  **TX & RX SETTINGS** instead, with the TX panel and, under it, the AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
 - FT8, the scope and recordings follow the active VFO.
 - **Remote PTT (and FT8 transmit) works on VFO-A only**: with VFO-B active the TX panel reports
   "Select VFO-A (A/B) for remote PTT", and VFO-B becoming active while transmitting releases PTT.
