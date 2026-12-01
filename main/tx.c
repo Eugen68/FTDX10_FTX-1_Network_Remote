@@ -10,6 +10,7 @@
 #include "freertos/task.h"
 #include "usb_audio.h"
 #include "tx_swr.h"
+#include "adpcm.h"
 #include "tx_voice.h"
 
 #define HEARTBEAT_US 1500000LL
@@ -210,16 +211,49 @@ bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset)
     return key_audio(owner, TX_TONE_FT8, TX_TONE_DEFAULT_DBFS, feed_at, utc_offset);
 }
 
+// Type 3 carries 16-bit PCM, type 4 one mono ADPCM block (a quarter of the data).
+static bool voice_packet_valid(const uint8_t *frame, size_t length, adpcm_state_t *adpcm, size_t *frames)
+{
+    if (!tx_voice_packet_size_valid(length) || frame[1] != TX_VOICE_RATE / 8000) return false;
+    if (frame[0] == 3) {
+        *frames = (length - 2) / (2 * TX_VOICE_SAMPLES);
+        return length == TX_VOICE_FRAME_BYTES || length == TX_VOICE_PACKET_BYTES;
+    }
+    if (frame[0] != 4) return false;
+    adpcm_state_t state[ADPCM_MAX_CHANNELS];
+    unsigned channels = 0;
+    const size_t n = adpcm_block_parse(frame + 2, length - 2, &channels, state);
+    if (channels != 1 || (n != TX_VOICE_SAMPLES && n != 2 * TX_VOICE_SAMPLES)) return false;
+    *adpcm = state[0];
+    *frames = n / TX_VOICE_SAMPLES;
+    return true;
+}
+
 bool tx_submit_voice(uint32_t owner, const uint8_t *frame, size_t length)
 {
-    if (!tx_voice_packet_size_valid(length) || frame[0] != 3 || frame[1] != TX_VOICE_RATE / 8000) {
-        return false;
-    }
+    adpcm_state_t adpcm = {0};
+    size_t frames = 0;
+    if (!voice_packet_valid(frame, length, &adpcm, &frames)) return false;
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (owner && owner == s_state.owner && s_state.phase == TX_KEYED && !s_stopping &&
         s_tone == TX_TONE_VOICE && esp_timer_get_time() - s_heartbeat < HEARTBEAT_US) {
-        for (size_t offset = 2; offset < length; offset += 2 * TX_VOICE_SAMPLES) {
-            tx_voice_push(frame + offset);
+        if (frame[0] == 3) {
+            for (size_t offset = 2; offset < length; offset += 2 * TX_VOICE_SAMPLES) {
+                tx_voice_push(frame + offset);
+            }
+        } else {
+            // Decoded one frame at a time under s_lock, so one static frame buffer is enough.
+            static int16_t pcm[TX_VOICE_SAMPLES];
+            static uint8_t bytes[2 * TX_VOICE_SAMPLES];
+            for (size_t f = 0; f < frames; ++f) {
+                adpcm_decode_mono(&adpcm, frame + 2 + ADPCM_HEADER_BYTES(1), f * TX_VOICE_SAMPLES,
+                                  TX_VOICE_SAMPLES, pcm);
+                for (size_t i = 0; i < TX_VOICE_SAMPLES; ++i) {
+                    bytes[2 * i] = (uint8_t)((uint16_t)pcm[i] & 0xFF);
+                    bytes[2 * i + 1] = (uint8_t)((uint16_t)pcm[i] >> 8);
+                }
+                tx_voice_push(bytes);
+            }
         }
     }
     xSemaphoreGive(s_lock);

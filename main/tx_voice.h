@@ -10,11 +10,15 @@ enum {
     TX_VOICE_SAMPLES = 320,
     TX_VOICE_FRAME_BYTES = 2 + 2 * TX_VOICE_SAMPLES,
     TX_VOICE_PACKET_BYTES = 2 + 4 * TX_VOICE_SAMPLES,
+    // Type 4: one mono IMA ADPCM block (main/adpcm.h, 8-byte header) of one or two frames
+    TX_VOICE_ADPCM_FRAME_BYTES = 2 + 8 + TX_VOICE_SAMPLES / 2,
+    TX_VOICE_ADPCM_PACKET_BYTES = 2 + 8 + TX_VOICE_SAMPLES,
 };
 
 static inline bool tx_voice_packet_size_valid(size_t size)
 {
-    return size == TX_VOICE_FRAME_BYTES || size == TX_VOICE_PACKET_BYTES;
+    return size == TX_VOICE_FRAME_BYTES || size == TX_VOICE_PACKET_BYTES ||
+           size == TX_VOICE_ADPCM_FRAME_BYTES || size == TX_VOICE_ADPCM_PACKET_BYTES;
 }
 
 typedef struct {

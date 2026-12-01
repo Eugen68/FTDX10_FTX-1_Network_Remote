@@ -24,8 +24,8 @@ int main(void)
     for (unsigned i = 0; i < 20; ++i) tx_voice_render(out, 48000, 1);
     assert(tx_voice_stats().underruns == 1 && tx_voice_stats().target_ms == 100);
     for (unsigned i = 0; i < 480; ++i) assert(out[i] == 0);
-    for (unsigned i = 0; i < 45; ++i) tx_voice_push(frame);
-    assert(tx_voice_stats().level_ms <= 600 && tx_voice_stats().dropped_frames > 0);
+    for (unsigned i = 0; i < 65; ++i) tx_voice_push(frame);
+    assert(tx_voice_stats().level_ms <= 1000 && tx_voice_stats().dropped_frames > 0);
     tx_voice_render(out, 48000, 1);
     assert(out[0] != 0 && out[479] != 0);
     const int first_ppm = tx_voice_stats().rate_ppm;
@@ -47,5 +47,9 @@ int main(void)
     tx_voice_push(frame);
     tx_voice_render(out, 48000, 1);
     assert(tx_voice_stats().rate_ppm > 0 && tx_voice_stats().rate_ppm < 50);
+    // The page's 400 ms speech backlog, sent at once after the key, plus jitter, fits without a drop.
+    assert(tx_voice_start());
+    for (unsigned i = 0; i < 20 + 10; ++i) tx_voice_push(frame);
+    assert(tx_voice_stats().level_ms == 600 && tx_voice_stats().dropped_frames == 0);
     puts("Voice prefill, resampling, rate smoothing, underrun, backlog and reset passed");
 }
