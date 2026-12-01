@@ -1184,6 +1184,9 @@
     .direct-input-row .rig-btn { flex: 0 0 auto; padding-left: .8rem; padding-right: .8rem; }
     .sq-summary { flex-wrap: wrap; gap: .2rem; }
   }
+  /* Hold to talk: green = keying (wait), red = on the air (speak), orange = the release tail (the last words go out) */
+  #txPanel #txPtt.is-keying:not(.is-transmitting) { background: #15803d; border-color: #22c55e; color: #fff; }
+  #txPanel #txPtt.is-ending, #txPanel #txPtt.is-ending.is-transmitting { background: #d97706; border-color: #f59e0b; color: #111827; }
 </style>
 </head>
 <body>
@@ -5443,6 +5446,11 @@ function muteReceptionForTx(muted) {
 }
 
 function showTransmitState(onAir, txVfo) {
+  if (onAir && ptt.classList.contains('is-keying')) {
+    ptt.classList.remove('is-keying');
+    if (pttPressAt) pttKeyMs = performance.now() - pttPressAt;   // the measured delay, for the release tail
+    pttPressAt = 0;
+  }
   ptt.classList.toggle('is-transmitting', onAir);
   freqMainDisplay.classList.toggle('is-transmitting', onAir && txVfo === 'main');
   freqSubDisplay.classList.toggle('is-transmitting', onAir && txVfo === 'sub');
@@ -5452,7 +5460,28 @@ function sendTx(message) {
   if (txSocket?.readyState === WebSocket.OPEN) txSocket.send(JSON.stringify(message));
 }
 
+// Release tail: after the operator lets go, TX stays on for about the audio's own delay (the time the
+// radio took to come on the air after the press, PTT_TAIL_MIN_MS to PTT_TAIL_MAX_MS), so the last words
+// still reach it. Pressing again during the tail just goes on transmitting. Faults, blur and page close
+// release at once (releasePtt). The TX time limit, heartbeat and SWR protection are unchanged.
+const PTT_TAIL_MIN_MS = 150, PTT_TAIL_MAX_MS = 500;
+let pttTailTimer = null, pttPressAt = 0, pttKeyMs = 300;
+function endPttTail() {
+  if (pttTailTimer) clearTimeout(pttTailTimer);
+  pttTailTimer = null;
+  ptt.classList.remove('is-ending');
+}
+function userReleasePtt() {
+  if (!txHeld || pttTailTimer) return;
+  if (!(txKeyed && txOwnsKey && !txStopping)) { releasePtt(); return; }
+  ptt.classList.add('is-ending');
+  const tail = Math.min(PTT_TAIL_MAX_MS, Math.max(PTT_TAIL_MIN_MS, pttKeyMs));
+  pttTailTimer = setTimeout(() => { pttTailTimer = null; releasePtt(); }, tail);
+}
+
 function releasePtt() {
+  endPttTail();
+  ptt.classList.remove('is-keying');
   if (!txHeld) return;
   txHeld = false;
   pendingMicFrame = null;
@@ -5468,6 +5497,7 @@ function releasePtt() {
 
 const PTT_POLL_WAIT_MS = 300;
 async function pressPtt() {
+  if (pttTailTimer && txHeld) { endPttTail(); return; }   // pressed again during the tail: keep transmitting
   if (!txAuthenticated || ptt.disabled || txHeld || !document.hasFocus() || document.hidden) return;
   const tone = txTone.value;
   const isTestTone = tone === 'single' || tone === 'dual';
@@ -5481,6 +5511,8 @@ async function pressPtt() {
   txHeld = true;
   txNetworkQuiet = true;
   ptt.setAttribute('aria-pressed', 'true');
+  ptt.classList.add('is-keying');   // green until the radio is confirmed on the air (then red: speak)
+  pttPressAt = performance.now();
 
   // New HTTPS sessions can block the ESP32's WebSocket handler during TLS handshake.
   // Let the current poll finish, then keep PTT and status on the open WebSocket. Wait at most
@@ -5598,11 +5630,11 @@ ptt.addEventListener('pointerdown', e => {
   }
 });
 ptt.addEventListener('pointerleave', e => {
-  if (!ptt.hasPointerCapture(e.pointerId)) releasePtt();
+  if (!ptt.hasPointerCapture(e.pointerId)) userReleasePtt();
 });
-ptt.addEventListener('lostpointercapture', releasePtt);
+ptt.addEventListener('lostpointercapture', userReleasePtt);
 ptt.addEventListener('contextmenu', e => e.preventDefault());
-window.addEventListener('pointerup', releasePtt);
+window.addEventListener('pointerup', userReleasePtt);
 window.addEventListener('pointercancel', releasePtt);
 window.addEventListener('blur', () => { releasePtt(); haltFt8(); });
 window.addEventListener('pagehide', () => {
@@ -5641,7 +5673,7 @@ window.addEventListener('keydown', e => {
 window.addEventListener('keyup', e => {
   if (pttKeyKind(e) && txHeld) {
     e.preventDefault();
-    releasePtt();
+    userReleasePtt();
   }
 });
 

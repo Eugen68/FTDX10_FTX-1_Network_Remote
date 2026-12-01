@@ -1043,7 +1043,10 @@ On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
-spans the panel and is taller. The keys and the button are the same PTT, with the same protections. Next to TUNE, a
+spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The button turns
+**green** while the radio is being keyed (wait), **red** once the radio is confirmed on the air (speak), and **orange**
+for a short tail after you let go: TX stays on for the delay measured at the start (0.15–0.5 s), so the last words
+still reach the radio. Pressing again during the tail just goes on transmitting. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends
