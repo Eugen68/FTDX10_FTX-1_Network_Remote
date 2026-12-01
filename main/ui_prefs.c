@@ -23,7 +23,7 @@ static const struct {
     {.key = "stepSubAM", .type = STEP},
     {.key = "stepSubFM", .type = STEP},
     {.key = "txTone", .type = TEXT, .choices = "|off|single|dual|voice|"},
-    {.key = "txLevel", .type = NUMBER, .min = -60, .max = -6}, {.key = "micGain", .type = NUMBER, .min = -36, .max = 0},
+    {.key = "txLevel", .type = NUMBER, .min = -60, .max = -6}, {.key = "micGain", .type = NUMBER, .min = -60, .max = 0},
     {.key = "ft8Call", .type = CALL}, {.key = "ft8Grid", .type = GRID},
     {.key = "ft8Hz", .type = NUMBER, .min = 200, .max = 3000}, {.key = "ft8Slot", .type = TEXT, .choices = "|even|odd|"}, {.key = "ft8Level", .type = NUMBER, .min = -60, .max = -6},
     {.key = "dtCorrTenths", .type = NUMBER, .min = -10, .max = 20}, {.key = "decoderMain", .type = BOOL}, {.key = "decoderSub", .type = BOOL},

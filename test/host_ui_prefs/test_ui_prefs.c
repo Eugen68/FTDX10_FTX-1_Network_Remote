@@ -17,7 +17,7 @@ static void check_field(const char *key, const char *value, bool valid)
 int main(void)
 {
     static const struct { const char *key; int min, max; } limits[] = {
-        {"txLevel", -60, -6}, {"ft8Level", -60, -6}, {"micGain", -36, 0},
+        {"txLevel", -60, -6}, {"ft8Level", -60, -6}, {"micGain", -60, 0},
         {"ft8Hz", 200, 3000}, {"dtCorrTenths", -10, 20}, {"wfBaseMain", 0, 200}, {"wfBaseSub", 0, 200},
     };
     for (size_t i = 0; i < sizeof(limits) / sizeof(*limits); ++i) {

@@ -1036,11 +1036,18 @@ that button. The level meter and gain control work in receive, without sending a
 Use USB or LSB. Set SSB MOD SOURCE to USB or AUTO on the FTX-1. AUTO selects USB for CAT PTT.
 On the FTDX10 use SSB MOD SOURCE REAR and REAR SELECT USB. The companion reads these menus and refuses microphone TX until they are
 confirmed. Set the radio's modulation gain locally and use the microphone slider while watching ALC.
+**Mic gain** goes from −60 to 0 dB in 5 dB steps. **Mic level** (measured in the browser, after Mic gain, on what is
+sent to the radio) shows the peak in dBFS, with its value, rising at once and falling slowly: green below
+−45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain, e.g. FTDX10 RPORT GAIN 50).
+On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at 0 in TX, check that PRESET is off.
 
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
-spans the panel and is taller. The keys and the button are the same PTT, with the same protections. Next to TUNE, a
+spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The button turns
+**green** while the radio is being keyed (wait), **red** once the radio is confirmed on the air (speak), and **orange**
+for a short tail after you let go: TX stays on for the delay measured at the start (0.15–0.5 s), so the last words
+still reach the radio. Pressing again during the tail just goes on transmitting. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends
