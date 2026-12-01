@@ -620,8 +620,8 @@ int main(void) {
     s_state.tx_power_head = 1;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused on FIELD");
     s_state.tx_power_head = 2;
-    CHECK(strcmp(ftx1_state_reads(2), "EX030704;EX030701;EX030702;EX030703;AC;") == 0 &&
-          strcmp(ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(ftx1_state_reads(0), "AC;") == 0,
+    CHECK(strcmp(cat_ftx1_state_reads(2), "EX030704;EX030701;EX030702;EX030703;AC;") == 0 &&
+          strcmp(cat_ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(cat_ftx1_state_reads(0), "AC;") == 0,
           "FTX-1 startup and 5 s status reads are head-specific even with TX disabled");
     test_auth = CAT_AUTH_TUNE;
     tx_enabled = tx_password = true;
@@ -643,11 +643,34 @@ int main(void) {
               strstr(why, "tuner only from the web page") != NULL, "CAT console refuses tuner writes");
         CHECK(cat_send_console("EX0307041;", why, sizeof(why)) == ESP_ERR_NOT_SUPPORTED && strstr(why, "antenna only from the web page") != NULL, "CAT console refuses antenna writes");
     }
-    CHECK(strcmp(ftx1_tune_command(0), "AC103;") == 0 &&
-          strcmp(ftx1_tune_command(1), "AC103;") == 0 &&
-          strcmp(ftx1_tune_command(2), "AC103;") == 0 &&
-          ftx1_tune_command(3) == NULL && ftx1_tune_command(-1) == NULL,
+    CHECK(strcmp(cat_ftx1_tune_command(0), "AC103;") == 0 &&
+          strcmp(cat_ftx1_tune_command(1), "AC103;") == 0 &&
+          strcmp(cat_ftx1_tune_command(2), "AC103;") == 0 &&
+          cat_ftx1_tune_command(3) == NULL && cat_ftx1_tune_command(-1) == NULL,
           "FTX-1 INT / INT(FAST) / EXT / ATAS mapping");
+    {
+        // cat_tuner.c on its own: how a tune is judged, without the CAT task
+        cat_tune_judge_t j;
+        cat_tune_begin(&j, 1000);
+        CHECK(cat_tune_measuring(&j) && cat_tune_poll(&j, 1000 + TUNE_START_TIMEOUT_US) == 0 &&
+              cat_tune_poll(&j, 1001 + TUNE_START_TIMEOUT_US) == 3, "judge: a tune the radio never starts ends after 6 s");
+        cat_tune_begin(&j, 0);
+        cat_tune_tx(&j, false, 10);
+        CHECK(cat_tune_measuring(&j), "judge: no end before the radio was seen tuning");
+        cat_tune_tx(&j, true, 20);
+        cat_tune_hiswr(&j, true);    // high at the start of every tune
+        cat_tune_hiswr(&j, false);
+        cat_tune_tx(&j, false, 100);
+        CHECK(!cat_tune_measuring(&j) && cat_tune_poll(&j, 100 + TUNE_JUDGE_US - 1) == 0 &&
+              cat_tune_poll(&j, 100 + TUNE_JUDGE_US) == 1 && cat_tune_verdict(&j, 150) == 1,
+              "judge: TUNE OK after the judging time");
+        CHECK(cat_tune_verdict(&j, TUNE_SWR_BAD + 1) == 2, "judge: high SWR on the tuning carrier is HI-SWR");
+        cat_tune_hiswr(&j, true);
+        cat_tune_hiswr(&j, false);
+        CHECK(cat_tune_verdict(&j, 150) == 2, "judge: a Hi-SWR flag just after the end counts");
+        cat_tune_reset(&j);
+        CHECK(cat_tune_measuring(&j) && !j.saw_tx, "judge: reset forgets the tune");
+    }
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE requires TX enabled in serial menu");
 
     tx_enabled = tx_password = true;
@@ -676,18 +699,18 @@ int main(void) {
     CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
     s_state.tune_active = false;
     s_state.tx_power_head = 1; s_state.tuner_select = 2;
-    CHECK(effective_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
+    CHECK(cat_ftx1_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 1; s_state.tuner_type[1] = 2;
-    CHECK(effective_tuner_type(&s_state) == 1, "OPTIMA uses tuner type for ANT1");
+    CHECK(cat_ftx1_tuner_type(&s_state) == 1, "OPTIMA uses tuner type for ANT1");
     s_state.antenna_select = 1;
-    CHECK(effective_tuner_type(&s_state) == 2, "OPTIMA uses tuner type for ANT2");
+    CHECK(cat_ftx1_tuner_type(&s_state) == 2, "OPTIMA uses tuner type for ANT2");
     s_state.tx_power_head = 0;
-    CHECK(effective_tuner_type(&s_state) == -1, "unknown FTX-1 head has no effective tuner");
+    CHECK(cat_ftx1_tuner_type(&s_state) == -1, "unknown FTX-1 head has no effective tuner");
     s_state.tx_power_head = 1; s_state.tuner_select = 2;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 FIELD starts EXT tuner");
     s_state.tune_active = false;
     s_state.tuner_select = 3;
-    CHECK(effective_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
+    CHECK(cat_ftx1_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 0; s_state.tuner_type[1] = 2;
     // Web-only antenna and tuner controls require fresh receive status and never write during TX / TUNE.
     s_state.connected = true; s_state.can_control = true; s_state.tx = false; s_state.tx_cat = false;
