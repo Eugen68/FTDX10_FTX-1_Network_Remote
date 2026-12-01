@@ -82,6 +82,8 @@ extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
 extern const uint8_t map_html_gz_start[] asm("_binary_map_html_gz_start");
 extern const uint8_t map_html_gz_end[] asm("_binary_map_html_gz_end");
+extern const uint8_t ft8_wasm_gz_start[] asm("_binary_ft8_wasm_gz_start");
+extern const uint8_t ft8_wasm_gz_end[] asm("_binary_ft8_wasm_gz_end");
 // Self-signed certificate and key (embedded as NUL-terminated PEM, the terminator is part of the length)
 extern const uint8_t servercert_pem_start[] asm("_binary_servercert_pem_start");
 extern const uint8_t servercert_pem_end[] asm("_binary_servercert_pem_end");
@@ -689,6 +691,24 @@ static esp_err_t tx_mic_handler(httpd_req_t *req)
     web_auth_set_common_headers(req);
     httpd_resp_set_type(req, "text/javascript; charset=utf-8");
     return httpd_resp_send(req, tx_mic_js_start, tx_mic_js_end - tx_mic_js_start - 1);
+}
+
+/* GET /ft8.wasm: the FT8 decoder (ft8-rs, GPL-3.0) for the page's worker. Gzipped only (every browser that
+ * runs WebAssembly accepts it); cached like the page, by firmware version and build. */
+static esp_err_t ft8_wasm_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    const char *etag = page_etag();
+    httpd_resp_set_hdr(req, "ETag", etag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    httpd_resp_set_type(req, "application/wasm");
+    if (request_header_has(req, "If-None-Match", etag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    return httpd_resp_send(req, (const char *)ft8_wasm_gz_start, ft8_wasm_gz_end - ft8_wasm_gz_start);
 }
 
 static esp_err_t map_handler(httpd_req_t *req)
@@ -2361,6 +2381,7 @@ esp_err_t web_server_start(void)
     static const httpd_uri_t uris[] = {
         {.uri = "/",           .method = HTTP_GET,  .handler = index_handler},
         {.uri = "/tx_mic.js",  .method = HTTP_GET,  .handler = tx_mic_handler},
+        {.uri = "/ft8.wasm",   .method = HTTP_GET,  .handler = ft8_wasm_handler},
         {.uri = "/map",        .method = HTTP_GET,  .handler = map_handler},
         {.uri = "/status",     .method = HTTP_GET,  .handler = status_handler},
         {.uri = "/prefs",      .method = HTTP_GET,  .handler = prefs_get_handler},

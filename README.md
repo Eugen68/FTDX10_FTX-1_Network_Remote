@@ -705,7 +705,19 @@ per receiver. The panel shows only the parts of the chosen decoder.
 
 ## About the FT8 decoder
 
-The real-time FT8 decoder implemented in the browser ([`main/web/`](main/web/)) is based on the specifications and implementations of the following open-source projects.
+**The WSJT-X decoder (default).** The page decodes FT8 with [ft8-rs](https://github.com/Eugen68/ft8-rs), a Rust port of
+the WSJT-X 3.0.1 decoder (through e04's [ft8ts](https://github.com/e04/ft8ts)), GPL-3.0, built for WebAssembly
+([`tools/ft8_wasm`](tools/ft8_wasm), pinned to an ft8-rs commit; the binary is [`main/ft8.wasm`](main/ft8.wasm)) and served by the
+board as `/ft8.wasm` (212 KB gzipped, cached like the page). It runs at WSJT-X's "Deep" depth: belief propagation
+and OSD, three passes with signal subtraction, "CQ" a priori decoding, the stations heard 30 s earlier (a7), and
+**a priori decoding with your QSO's calls** (your call, the partner and which message you send), which finds a weak
+reply a few dB lower. On two reference recordings it decoded 36 and 20 messages where the built-in decoder found 19
+and 7, about five times faster. The FT8 header badge's tooltip names the decoder in use. To rebuild the binary:
+`tools/ft8_wasm/build.sh` (Rust with the `wasm32-unknown-unknown` target).
+
+**The built-in decoder** below runs while `/ft8.wasm` is loading, or if it cannot be loaded.
+
+The built-in real-time FT8 decoder ([`main/web/`](main/web/)) is based on the specifications and implementations of the following open-source projects.
 
 | Project | What was referred to |
 | --- | --- |

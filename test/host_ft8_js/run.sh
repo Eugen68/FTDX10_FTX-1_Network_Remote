@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # The browser FT8 decoder (main/web/workers/ft8_worker.js) on frames packed by the board's encoder:
 # full slot, and the quick pass of an automatic QSO on audio cut after the last data symbol.
 set -euo pipefail

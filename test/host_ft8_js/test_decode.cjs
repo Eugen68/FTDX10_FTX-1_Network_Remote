@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // The page's FT8 decoder (the worker source cut out of the assembled page) on synthetic frames whose tones
 // come from the board's packer (gen.c). Checks the full slot decode, and the quick pass of an automatic QSO:
 // a narrow band around the QSO partner, on audio that stops just after its last data symbol.
@@ -9,9 +9,9 @@ const page = require('../page.cjs');
 
 const a = page.indexOf('<script type="text/plain" id="ft8-worker-src">');
 const src = page.slice(page.indexOf('>', a) + 1, page.indexOf('</script>', a));
-const ctx = vm.createContext({ Math, Float32Array, Float64Array, Uint8Array, Int8Array, Uint16Array, Uint32Array,
+const ctx = vm.createContext({ WebAssembly, TextEncoder, BigInt, Math, Float32Array, Float64Array, Uint8Array, Int8Array, Uint16Array, Uint32Array,
   Int16Array, Int32Array, Array, Map, Set, Number, String, Object, Date, console });
-vm.runInContext(src + '\nthis.ft8DecodeSlotVm = ft8DecodeSlot;', ctx);
+vm.runInContext(src + '\nthis.ft8DecodeSlotVm = ft8DecodeSlot; this.ft8wMake = ft8wMake;', ctx);
 // Results come from another realm: copy them into this one so deepEqual compares values
 ctx.ft8DecodeSlot = (audio, opts) => JSON.parse(JSON.stringify(ctx.ft8DecodeSlotVm(audio, opts)));
 
@@ -73,6 +73,28 @@ const weakCut = new Float32Array(SLOT);
 weakCut.set(weak.subarray(0, cutAt));
 assert.deepEqual(ctx.ft8DecodeSlot(weakCut, { fMin: 1120, fMax: 1280, maxCand: 6 }).map((r) => r.msg), ['YO9VA DL1ABC R-7'],   // the decoder writes reports without a leading zero
   'a weak partner is found by the quick pass too');
+
+// ---- The WSJT-X decoder (ft8-rs in WebAssembly, main/ft8.wasm) through the worker's glue
+const path = require('node:path');
+const w = ctx.ft8wMake(fs.readFileSync(path.join(__dirname, '../../main/ft8.wasm')));
+const wd = (key, audio, o) => JSON.parse(JSON.stringify(w.decode(key, audio, 6400, o)));
+t0 = Date.now();
+const wFull = wd('f0', slot, {}).map((r) => r.msg).sort();
+const wFullMs = Date.now() - t0;
+assert.deepEqual(wFull, [msgs[0], msgs[1], msgs[2]].sort(), 'ft8-rs decodes the full slot');
+t0 = Date.now();
+const wQuick = wd('q0', partial, { fLow: 1420, fHigh: 1580, ap: { my: 'YO9VA', dx: 'DL1ABC', progress: 0, rxHz: 1500, txHz: 1500 } });
+const wQuickMs = Date.now() - t0;
+assert.deepEqual(wQuick.map((r) => r.msg), [msgs[0]], 'ft8-rs quick pass on the cut audio');
+// A partner too weak for the built-in decoder, found by ft8-rs with the QSO's calls (a priori)
+const faint = new Float32Array(SLOT);
+frame(faint, tones[3], 1200, delay, 0.0022);
+noise(faint, 0.02);
+const plain = ctx.ft8DecodeSlot(faint, { fMin: 1120, fMax: 1280, maxCand: 6 }).map((r) => r.msg);
+const withAp = wd('f1', faint, { ap: { my: 'YO9VA', dx: 'DL1ABC', progress: 2, rxHz: 1200, txHz: 1500 } });
+console.log(`faint partner: built-in ${JSON.stringify(plain)}, ft8-rs ${JSON.stringify(withAp.map((r) => r.msg + ' ap' + r.ap + ' ' + r.snr + 'dB'))}`);
+assert.ok(withAp.some((r) => r.msg === msgs[3]), 'ft8-rs decodes the faint reply');
+console.log(`ft8-rs ${w.version}: full slot ${wFullMs} ms, quick pass ${wQuickMs} ms`);
 
 console.log(`FT8 decoder: full slot ${fullMs} ms, quick pass ${quickMs} ms on audio cut at ` +
   `${(cutAt / RATE).toFixed(2)} s`);

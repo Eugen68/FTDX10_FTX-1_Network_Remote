@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the FT8 QSO log (phase 5a): the QSO in progress is followed from what we
 // arm and what we decode, Log QSO posts it to /log, and the ADIF link shows the count.
 // Run with: sh test/host_browser/run.sh (Playwright + Chromium required).

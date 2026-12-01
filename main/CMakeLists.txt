@@ -51,6 +51,14 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_add_binary_data(${COMPONENT_LIB} "${index_html}" TEXT)
     set(page_src_index.html "${index_html}")
     set(page_src_map.html "${CMAKE_CURRENT_LIST_DIR}/map.html")
+    # The FT8 decoder (ft8-rs in WebAssembly, tools/ft8_wasm/build.sh) is only ever sent gzipped
+    set(ft8_wasm_gz "${CMAKE_CURRENT_BINARY_DIR}/ft8.wasm.gz")
+    add_custom_command(OUTPUT "${ft8_wasm_gz}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py" "${CMAKE_CURRENT_LIST_DIR}/ft8.wasm" "${ft8_wasm_gz}"
+        DEPENDS "${CMAKE_CURRENT_LIST_DIR}/ft8.wasm" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py"
+        VERBATIM)
+    set_property(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${ft8_wasm_gz}")
+    target_add_binary_data(${COMPONENT_LIB} "${ft8_wasm_gz}" BINARY)
     foreach(page index.html map.html)
         set(gz "${CMAKE_CURRENT_BINARY_DIR}/${page}.gz")
         add_custom_command(OUTPUT "${gz}"
@@ -93,7 +101,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_compile_definitions(${cdc_target} PRIVATE usb_host_transfer_submit=ftx_cat_cdc_submit)
 
     file(GLOB BUILD_STAMP_DEPS "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/*.h"
-                               "${CMAKE_CURRENT_LIST_DIR}/*.html" "${CMAKE_CURRENT_LIST_DIR}/*.js")
+                               "${CMAKE_CURRENT_LIST_DIR}/*.html" "${CMAKE_CURRENT_LIST_DIR}/*.js"
+                               "${CMAKE_CURRENT_LIST_DIR}/*.wasm")
     # The page's parts too: the page's ETag is the version plus this build time
     file(GLOB_RECURSE BUILD_STAMP_WEB "${CMAKE_CURRENT_LIST_DIR}/web/*")
     list(APPEND BUILD_STAMP_DEPS ${BUILD_STAMP_WEB})

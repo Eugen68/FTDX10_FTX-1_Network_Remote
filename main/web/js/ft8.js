@@ -149,12 +149,40 @@ setInterval(() => {
 
 // Hand the slot audio to the decoder worker (see <script id="ft8-worker-src"> at the end of the page).
 let ft8Worker = null;
+let ft8Engine = 'built-in';
+function ft8ShowEngine() {
+  ft8Chans.forEach((f) => { f.syncBadge.title = 'FT8 decoder: ' + ft8Engine; });
+}
+
+// A priori information for the WSJT-X decoder, as WSJT-X gives it: our call, the QSO partner and which
+// message we send (progress 0 CQ / none, 1 call with grid, 2 report, 3 R+report, 4 RRR / RR73, 5 73).
+function ft8ApContext() {
+  const my = ft8Tx.Call.value.trim().toUpperCase();
+  if (!FT8_CALL_RE.test(my)) return null;
+  const q = ft8Qso && !ft8Qso.done ? ft8Qso : null;
+  const extra = (ft8Armed || ft8Pending) && !ft8ArmedMessage.startsWith('CQ ') ? ft8ArmedMessage.split(' ')[2] || '' : '';
+  const progress = !extra ? 0 : extra === '73' ? 5 : extra === 'RR73' || extra === 'RRR' ? 4
+    : /^R[+-]\d+$/.test(extra) ? 3 : /^[+-]\d+$/.test(extra) ? 2 : 1;
+  const tx = ft8Tx.Hz.valueAsNumber || 1500;
+  return { my, dx: q ? q.call : '', progress, rxHz: q && q.dxHz ? q.dxHz : tx, txHz: tx };
+}
+
 function ft8GetWorker() {
   if (ft8Worker) return ft8Worker;
   const src = document.getElementById('ft8-worker-src').textContent;
   ft8Worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  // The WSJT-X decoder (ft8-rs, WebAssembly) from the board; until it has loaded, or without it, the
+  // built-in decoder runs.
+  fetch('/ft8.wasm', { cache: 'no-cache' }).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))
+    .then((buf) => ft8Worker.postMessage({ wasm: buf }, [buf]))
+    .catch(() => { ft8Engine = 'built-in (ft8.wasm not loaded)'; ft8ShowEngine(); });
   ft8Worker.onmessage = (e) => {
     const r = e.data;
+    if (r.engine) {
+      ft8Engine = r.engine + (r.error ? ` (${r.error})` : '');
+      ft8ShowEngine();
+      return;
+    }
     const f = ft8Chans[r.idx];
     if (r.quick) {
       // Quick pass: only the replies to us drive the automatic QSO; the full decode fills the list later
@@ -205,8 +233,8 @@ function runFt8Decode(f, utcDate, periodSec, quick = null) {
 
   const slotStartMs = Math.floor(utcDate.getTime() / (FT8_PERIOD_SEC * 1000)) * (FT8_PERIOD_SEC * 1000);
   const utc = new Date(slotStartMs).toISOString().substr(11, 8);
-  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio, quick: !!quick, opts: quick || {} },
-                             [audio.buffer]);
+  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio, quick: !!quick, opts: quick || {},
+                               slotMs: slotStartMs, ap: ft8ApContext() }, [audio.buffer]);
 }
 
 // The station that sent a decoded message: the caller of a CQ ("CQ [DX|NA|123] CALL [GRID]"), otherwise the

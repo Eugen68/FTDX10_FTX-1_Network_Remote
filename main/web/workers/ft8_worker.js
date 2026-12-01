@@ -712,12 +712,88 @@ function ft8DecodeSlot(audio, opts = {}) {
 
 }
 
+// ---- ft8-rs: the WSJT-X 3.0.1 decoder (via ft8ts, GPL-3.0, github.com/Eugen68/ft8-rs) built for WebAssembly
+// (tools/ft8_wasm), served by the board as /ft8.wasm. Layouts from ft8-rs ffi/include/ft8.h. Depth 3: BP + OSD,
+// signal subtraction, "CQ" and QSO a priori decoding (the QSO's calls), a7. Without it the decoder above runs.
+const FT8W_OPTS = 48, FT8W_DEC = 272;
+function ft8wMake(bytes) {
+  const x = new WebAssembly.Instance(new WebAssembly.Module(bytes), {}).exports;
+  const mem = () => x.memory.buffer;
+  const cstr = (p, max) => {
+    const b = new Uint8Array(mem(), p, max);
+    let n = 0;
+    while (n < max && b[n]) n++;
+    return String.fromCharCode(...b.subarray(0, n));
+  };
+  const withStr = (str, fn) => {
+    const bytes = new TextEncoder().encode((str || '') + '\0');
+    const p = x.ft8w_alloc(bytes.length);
+    new Uint8Array(mem(), p, bytes.length).set(bytes);
+    try { return fn(p); } finally { x.ft8w_free(p, bytes.length); }
+  };
+  const optsP = x.ft8w_alloc(FT8W_OPTS), outP = x.ft8w_alloc(FT8W_DEC);
+  let samplesP = 0, samplesCap = 0;
+  const decoders = new Map();   // one per receiver and pass: its own call book and a7 history
+  return {
+    version: cstr(x.ft8_version(), 64),
+    decode(key, audio, rate, { fLow = 200, fHigh = 3000, slotMs = -1, ap = null } = {}) {
+      if (!decoders.has(key)) decoders.set(key, x.ft8_decoder_new(0));
+      const dec = decoders.get(key);
+      if (audio.length * 4 > samplesCap) {
+        if (samplesP) x.ft8w_free(samplesP, samplesCap);
+        samplesCap = audio.length * 4;
+        samplesP = x.ft8w_alloc(samplesCap);
+      }
+      new Float32Array(mem(), samplesP, audio.length).set(audio);
+      x.ft8_options_default(0, optsP);
+      const o = new DataView(mem());
+      o.setUint32(optsP, rate, true);
+      o.setUint32(optsP + 4, 3, true);      // depth 3, as WSJT-X "Deep"
+      o.setUint32(optsP + 8, 1, true);      // one thread (a Web Worker)
+      o.setFloat64(optsP + 16, fLow, true);
+      o.setFloat64(optsP + 24, fHigh, true);
+      withStr(ap && ap.my, (my) => withStr(ap && ap.dx, (dx) =>
+        x.ft8_decoder_set_ap(dec, my, dx, ap ? ap.progress : 0, ap ? ap.rxHz : 0, ap ? ap.txHz : 0)));
+      if (x.ft8_decoder_decode(dec, samplesP, audio.length, optsP, BigInt(slotMs)) < 0) {
+        throw new Error(cstr(x.ft8_last_error(), 256));
+      }
+      const results = [];
+      while (x.ft8_decoder_next(dec, outP) === 1) {
+        const v = new DataView(mem());
+        results.push({ msg: cstr(outP + 72, 64), freq: Math.round(v.getFloat64(outP + 8, true)),
+                       dt: v.getFloat64(outP + 16, true), snr: Math.round(v.getFloat64(outP + 24, true)),
+                       ap: v.getInt32(outP + 48, true) });
+      }
+      return results;
+    },
+  };
+}
+let ft8w = null;
+
 if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
   self.onmessage = (e) => {
     const job = e.data;
+    if (job.wasm) {
+      try {
+        ft8w = ft8wMake(job.wasm);
+        self.postMessage({ engine: 'ft8-rs ' + ft8w.version });
+      } catch (err) {
+        ft8w = null;
+        self.postMessage({ engine: 'built-in', error: String(err && err.message || err) });
+      }
+      return;
+    }
     const t0 = Date.now();
     let results = [];
-    try { results = ft8DecodeSlot(job.audio, job.opts || {}); } catch (err) { /* a bad slot must not kill the worker */ }
+    try {
+      if (ft8w) {
+        const opts = job.opts || {};
+        results = ft8w.decode((job.quick ? 'q' : 'f') + job.idx, job.audio, FT8_SAMPLE_RATE,
+          { fLow: opts.fMin ?? 200, fHigh: opts.fMax ?? 3000, slotMs: job.quick ? -1 : job.slotMs ?? -1, ap: job.ap });
+      } else {
+        results = ft8DecodeSlot(job.audio, job.opts || {});
+      }
+    } catch (err) { /* a bad slot must not kill the worker */ }
     self.postMessage({ idx: job.idx, utc: job.utc, dialHz: job.dialHz, ms: Date.now() - t0, results, quick: !!job.quick });
   };
 }

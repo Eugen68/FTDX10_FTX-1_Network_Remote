@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Print the 79 FT8 tones of each message on the command line (the board's packer, main/ft8_wave.c),
 // one line per message, for the browser decoder test.
 #include <stdio.h>

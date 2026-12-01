@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the Country column of the FT8 decodes (DXCC entity from cty.dat).
 // Run with: sh test/host_browser/run.sh (Playwright + Chromium required).
 const assert = require('node:assert/strict');

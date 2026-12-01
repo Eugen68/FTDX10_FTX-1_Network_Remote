@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the assisted FT8 QSO sequence (phase 5c): each decode of the QSO partner fills
 // the next message and the slot; the page never arms by itself, it only halts a message the partner has
 // moved past. Run with: sh test/host_browser/run.sh (Playwright + Chromium required).
