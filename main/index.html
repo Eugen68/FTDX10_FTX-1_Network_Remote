@@ -678,6 +678,9 @@
     :not(.tx-card) > #txPanel #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
     .tx-card #txPtt { min-height: 3.4rem; font-size: 1.1rem; }
   }
+  .screen-on { display: inline-flex; align-items: center; gap: .3rem; font-size: .75rem; color: #cbd5e1; white-space: nowrap; }
+  .screen-on[hidden] { display: none !important; }
+  .tx-card .tx-action-row .screen-on { flex: 0 0 auto; justify-content: flex-start; }
   /* FTX-1: TUNE sits after TUNER ON / OFF and looks like the other buttons of that row, keeping its colours */
   #antennaTunerRow #txTune { min-width: 4.2rem; padding: .35rem .55rem; border-radius: 5px; font-size: .72rem; font-weight: 700;
       background: #f8fafc; color: #0f172a; border: 1px solid #cbd5e1; cursor: pointer; }
@@ -1959,6 +1962,8 @@
       <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
       <button id="txTune" type="button" disabled hidden
               title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
+      <label class="screen-on" id="screenOnLabel" hidden title="Keep this phone's screen on while this page is open and in front">
+        <input type="checkbox" id="screenOn"> Screen on</label>
     </div>
     <span id="txTuneInfo" role="status" aria-live="polite"></span>
     <span id="txInfo" role="status"></span>
@@ -5636,7 +5641,39 @@ function placeTuneControls(inRow) {
     txActionRow.appendChild(tuneButton);
     txActionRow.after(tuneInfo);
   }
+  if (screenOnLabel.previousElementSibling !== tuneButton) tuneButton.after(screenOnLabel);   // next to TUNE
 }
+
+// Phone: keep the screen on (Screen Wake Lock) while the page is in front. The browser drops the lock when
+// the page is hidden; it is taken again when the page comes back. Saved in this browser.
+const SCREEN_ON_KEY = 'ftx1.screenOn';
+const screenOnLabel = document.getElementById('screenOnLabel');
+const screenOn = document.getElementById('screenOn');
+let screenWakeLock = null;
+screenOnLabel.hidden = !('wakeLock' in navigator) || !window.matchMedia('(pointer: coarse)').matches;
+try { screenOn.checked = !screenOnLabel.hidden && localStorage.getItem(SCREEN_ON_KEY) === '1'; } catch (e) {}
+async function applyScreenOn() {
+  if (!screenOn.checked || document.hidden) {
+    if (screenWakeLock) { screenWakeLock.release().catch(() => {}); screenWakeLock = null; }
+    return;
+  }
+  if (screenWakeLock) return;
+  try {
+    const lock = await navigator.wakeLock.request('screen');
+    screenWakeLock = lock;
+    lock.addEventListener('release', () => { if (screenWakeLock === lock) screenWakeLock = null; });
+    screenOnLabel.title = "Keep this phone's screen on while this page is open and in front";
+  } catch (e) {
+    screenOn.checked = false;
+    screenOnLabel.title = 'The browser refused to keep the screen on: ' + (e.message || e.name);
+  }
+}
+screenOn.addEventListener('change', () => {
+  try { localStorage.setItem(SCREEN_ON_KEY, screenOn.checked ? '1' : '0'); } catch (e) {}
+  applyScreenOn();
+});
+document.addEventListener('visibilitychange', applyScreenOn);
+applyScreenOn();
 function renderAntennaTuner(d) {
   const ftx1 = d.rig === 'FTX-1' && d.connected === true;
   placeTuneControls(ftx1);
