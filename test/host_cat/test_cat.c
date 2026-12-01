@@ -50,7 +50,8 @@ bool app_config_tx_enabled(void) { return tx_enabled && tx_password; }
 
 static int fails = 0;
 #define CHECK(cond, ...) do { if (!(cond)) { fails++; printf("FAIL %s:%d: ", __FILE__, __LINE__); printf(__VA_ARGS__); printf("\n"); } } while (0)
-static bool ok(const char *c) { return cat_cmds_allowed(c, 1); }
+static cat_auth_t test_auth;   // the authorization the allow-list checks are made with
+static bool ok(const char *c) { return cat_cmds_allowed(c, 1, test_auth); }
 
 static void use(const char *id) {
     memset(s_rig_id, 0, sizeof s_rig_id);
@@ -590,17 +591,17 @@ int main(void) {
     for (size_t i = 0; i < sizeof s_profiles / sizeof s_profiles[0]; i++) {
         s_rig = &s_profiles[i];
         const char *polls[] = {s_rig->sync_all, s_rig->poll_fast, s_rig->poll_status, s_rig->resync_vfo};
-        for (int k = 0; k < 4; k++) if (polls[k]) CHECK(cat_cmds_allowed(polls[k], CAT_TX_MAX_CMDS), "%s poll %s", s_rig->name, polls[k]);
+        for (int k = 0; k < 4; k++) if (polls[k]) CHECK(cat_cmds_allowed(polls[k], CAT_TX_MAX_CMDS, CAT_AUTH_NONE), "%s poll %s", s_rig->name, polls[k]);
         char ex[16]; snprintf(ex, sizeof ex, "EX%s100;", s_rig->ex_data_out); CHECK(ok(ex), "%s %s", s_rig->name, ex);
     }
     s_rig = &s_profile_unknown;
-    CHECK(cat_cmds_allowed(s_rig->sync_all, 16) && cat_cmds_allowed(s_rig->poll_status, 16), "unknown polls");
+    CHECK(cat_cmds_allowed(s_rig->sync_all, 16, CAT_AUTH_NONE) && cat_cmds_allowed(s_rig->poll_status, 16, CAT_AUTH_NONE), "unknown polls");
 
     // TUNE: AC reads are safe; only the web-only scoped flag admits the model's exact start command.
     use("0840");
     CHECK(ok("AC;"), "FTX-1 AC read is allowed");
     CHECK(!ok("AC003;") && !ok("AC103;") && !ok("AC002;"), "FTX-1 AC writes refused without web flag");
-    s_tune_write = true;
+    test_auth = CAT_AUTH_TUNE;
     tx_enabled = false; tx_password = false;
     CHECK(!ok("AC003;") && !ok("AC103;"), "FTX-1 tuner writes refused when TX disabled");
     tx_enabled = tx_password = true;
@@ -608,12 +609,12 @@ int main(void) {
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTX-1 refuses other AC writes");
     CHECK(!ok("AC100;") && !ok("AC101;"), "FTX-1 tuner ON/OFF writes refused without web flag");
     tx_enabled = tx_password = false;  // tuner switching is not a transmit operation
-    s_tuner_write = true;
+    test_auth = CAT_AUTH_TUNER;
     CHECK(ok("AC100;") && ok("AC101;") && !ok("AC000;") && !ok("AC001;") && !ok("AC120;") && !ok("AC123;"),
           "web-only tuner ON/OFF works with TX disabled and admits no other AC writes");
-    s_tuner_write = false;
+    test_auth = CAT_AUTH_TUNE;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "antenna writes refused without web flag");
-    s_ant_write = true;
+    test_auth = CAT_AUTH_ANT;
     s_state.tx_power_head = 2;
     CHECK(ok("EX0307040;") && ok("EX0307041;") && !ok("EX0307042;") && !ok("EX0307050;") && !ok("EX0307011;") && !ok("EX0301040;"), "web flag admits only ANT1 / ANT2 on OPTIMA");
     s_state.tx_power_head = 1;
@@ -622,18 +623,18 @@ int main(void) {
     CHECK(strcmp(ftx1_state_reads(2), "EX030704;EX030701;EX030702;EX030703;AC;") == 0 &&
           strcmp(ftx1_state_reads(1), "EX030104;AC;") == 0 && strcmp(ftx1_state_reads(0), "AC;") == 0,
           "FTX-1 startup and 5 s status reads are head-specific even with TX disabled");
-    s_ant_write = false;
+    test_auth = CAT_AUTH_TUNE;
     tx_enabled = tx_password = true;
     use("0761");
     CHECK(ok("AC;") && ok("AC002;") && !ok("AC003;") && !ok("AC103;") && !ok("AC100;") && !ok("AC101;"), "FTDX10 allows only AC002 tuner start");
-    s_tuner_write = true;
+    test_auth = CAT_AUTH_TUNER;
     CHECK(!ok("AC100;") && !ok("AC101;"), "FTDX10 never allows FTX-1 tuner ON/OFF");
-    s_tuner_write = false;
-    s_state.tx_power_head = 2; s_ant_write = true;
+    test_auth = CAT_AUTH_TUNE;
+    s_state.tx_power_head = 2; test_auth = CAT_AUTH_ANT;
     CHECK(!ok("EX0307040;") && !ok("EX0307041;"), "FTDX10 never allows FTX-1 antenna selection");
-    s_ant_write = false;
+    test_auth = CAT_AUTH_TUNE;
     CHECK(!ok("AC000;") && !ok("AC001;") && !ok("AC023;"), "FTDX10 refuses other AC writes");
-    s_tune_write = false;
+    test_auth = CAT_AUTH_NONE;
     tx_enabled = tx_password = false;
     use("0840");
     {
@@ -666,14 +667,14 @@ int main(void) {
     g_queue_send_hook = capture_cat_item;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
           "FTX-1 selected internal tuner starts");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     s_state.antenna_select = 1;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0,
           "FTX-1 selected external tuner starts");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     s_state.tuner_type[1] = 3;
     CHECK(cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FTX-1 ATAS is refused");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     s_state.tx_power_head = 1; s_state.tuner_select = 2;
     CHECK(effective_tuner_type(&s_state) == 2, "FIELD uses EX030104 tuner selection");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 1; s_state.tuner_type[1] = 2;
@@ -684,7 +685,7 @@ int main(void) {
     CHECK(effective_tuner_type(&s_state) == -1, "unknown FTX-1 head has no effective tuner");
     s_state.tx_power_head = 1; s_state.tuner_select = 2;
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC103;") == 0, "FTX-1 FIELD starts EXT tuner");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     s_state.tuner_select = 3;
     CHECK(effective_tuner_type(&s_state) == 3 && cat_tune_start(-1) == ESP_ERR_NOT_SUPPORTED, "FIELD ATAS is refused");
     s_state.tx_power_head = 2; s_state.antenna_select = 0; s_state.tuner_type[0] = 0; s_state.tuner_type[1] = 2;
@@ -701,7 +702,7 @@ int main(void) {
     CHECK(cat_set_hf_ant(0) == ESP_OK && strcmp(queued_rigctl.cmd, "EX0307040;") == 0, "antenna switch allowed on 144 MHz");
     // TUNER ON / OFF and TUNE: HF and 50 MHz only, on the transmitter's VFO, in the firmware too
     CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_SIZE, "tuner refused on 144 MHz");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false); tx_enabled = tx_password = true;
+    s_state.tune_active = false; tx_enabled = tx_password = true;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_SIZE, "FTX-1 TUNE refused on 144 MHz");
     tx_enabled = tx_password = false;
     s_state.freq_main = 50313000;
@@ -711,10 +712,10 @@ int main(void) {
     s_state.tx_vfo = CAT_TX_VFO_UNKNOWN;
     CHECK(cat_tuner_set(true) == ESP_ERR_INVALID_SIZE, "unknown transmitter VFO: tuner refused");
     s_state.tx_vfo = CAT_TX_VFO_MAIN;
-    g_sent[0] = 0; atomic_store(&s_tuner_pending, true); s_state.freq_main = 145000000;
-    CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+    g_sent[0] = 0; s_state.freq_main = 145000000;
+    CHECK(cat_tx_auth((void *)1, "AC101;", CAT_AUTH_TUNER) == ESP_ERR_INVALID_STATE && !g_sent[0],
           "send-time guard blocks a tuner write after a move to 144 MHz");
-    atomic_store(&s_tuner_pending, false); s_state.freq_main = 14074000;
+    s_state.freq_main = 14074000;
     CHECK(cat_set_hf_ant(2) == ESP_ERR_INVALID_ARG, "antenna selector accepts only ANT1 / ANT2");
     CHECK(cat_tuner_set(true) == ESP_OK && strcmp(queued_rigctl.cmd, "AC101;") == 0,
           "OPTIMA tuner ON queues AC101");
@@ -733,14 +734,12 @@ int main(void) {
     s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_INVALID_STATE && cat_tuner_set(true) == ESP_ERR_INVALID_STATE,
           "antenna and tuner controls refuse stale TX status");
-    g_sent[0] = 0; atomic_store(&s_ant_pending, true);
-    CHECK(cat_tx((void *)1, "EX0307040;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+    g_sent[0] = 0;
+    CHECK(cat_tx_auth((void *)1, "EX0307040;", CAT_AUTH_ANT) == ESP_ERR_INVALID_STATE && !g_sent[0],
           "send-time guard blocks pending antenna writes with stale status");
-    atomic_store(&s_ant_pending, false);
-    g_sent[0] = 0; atomic_store(&s_tuner_pending, true);
-    CHECK(cat_tx((void *)1, "AC101;") == ESP_ERR_INVALID_STATE && !g_sent[0],
+    g_sent[0] = 0;
+    CHECK(cat_tx_auth((void *)1, "AC101;", CAT_AUTH_TUNER) == ESP_ERR_INVALID_STATE && !g_sent[0],
           "send-time guard blocks pending tuner writes with stale status");
-    atomic_store(&s_tuner_pending, false);
     s_last_tx_status_us = s_tx_vfo_status_us = g_now_us; s_tx_vfo_status_us = g_now_us;
     s_state.tx_power_head = 1;
     CHECK(cat_set_hf_ant(0) == ESP_ERR_NOT_SUPPORTED, "FIELD has no antenna selector");
@@ -762,7 +761,7 @@ int main(void) {
           "FTDX10 has no antenna selector or TUNER ON/OFF action");
     CHECK(cat_tune_start(-1) == ESP_OK && strcmp(queued_rigctl.cmd, "AC002;") == 0,
           "FTDX10 starts selected tuner");
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     s_state.tx_cat = true;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused during PTT");
     s_state.tx_cat = false;
@@ -774,7 +773,7 @@ int main(void) {
     s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
 
     // FTDX10: the tune runs while TX is on; the result is the last Hi-SWR flag, not the high SWR at the start
-    s_state.tune_active = false; atomic_store(&s_tune_pending, false);
+    s_state.tune_active = false;
     CHECK(cat_tune_start(-1) == ESP_OK && s_state.tune_active, "FTDX10 tune starts");
     handle_cat_packet("TX2;");
     handle_cat_packet("RI01;");
@@ -951,9 +950,12 @@ int main(void) {
     tx_password = true;
     CHECK(ok("TX1;") && ok("TX0;") && !ok("TX2;"), "FTX-1 authorized TX");
     use("0761");
-    // PC (TX power) passes the allow-list with TX enabled; only cat_set_tx_power() can queue it (tested below)
-    CHECK(ok("TX1;") && ok("TX0;") && !ok("TX2;") && !ok("MX1;") && !ok("KY0;") && !ok("VX1;") && ok("PC100;"),
+    // PC (TX power) passes the allow-list only with the TX panel's authorization (cat_set_tx_power, below)
+    CHECK(ok("TX1;") && ok("TX0;") && !ok("TX2;") && !ok("MX1;") && !ok("KY0;") && !ok("VX1;") && !ok("PC100;"),
           "FTDX10 only allows the intended TX commands");
+    test_auth = CAT_AUTH_POWER;
+    CHECK(ok("PC100;"), "PC write with the TX panel's authorization");
+    test_auth = CAT_AUTH_NONE;
     CHECK(ok("EX010415;") && !ok("EX010415001;"), "TX menu read only");
     use("9999");
     CHECK(!ok("TX1;") && ok("TX0;") && !ok("EX010415;"), "unknown radio allows only the emergency PTT write");
@@ -1246,17 +1248,29 @@ int main(void) {
         CHECK(ok("PC;") && !ok("PC050;"), "FTDX10 PC read; no write with TX off");
         CHECK(cat_set_tx_power(50) == ESP_ERR_INVALID_STATE, "no power write with TX off");
         tx_enabled = tx_password = true;
+        test_auth = CAT_AUTH_POWER;
         CHECK(ok("PC005;") && ok("PC100;") && !ok("PC004;") && !ok("PC101;") && !ok("PC1050;"), "FTDX10 5-100 W");
+        test_auth = CAT_AUTH_NONE;
         g_queue_send_hook = capture_cat_item;
         CHECK(cat_set_tx_power(50) == ESP_OK && strcmp(queued_rigctl.cmd, "PC050;") == 0, "FTDX10 power write");
         CHECK(cat_set_tx_power(4) == ESP_ERR_INVALID_ARG && cat_set_tx_power(101) == ESP_ERR_INVALID_ARG, "FTDX10 range");
         CHECK(cat_enqueue("PC060;") == ESP_ERR_NOT_SUPPORTED, "a PC write is refused outside the TX panel path");
+        CHECK(cat_enqueue_item_auth("PC060;", 0, false, false, CAT_AUTH_TUNE) == ESP_ERR_NOT_SUPPORTED &&
+              cat_enqueue_item_auth("FA014074000;", 0, false, false, CAT_AUTH_POWER) == ESP_ERR_NOT_SUPPORTED,
+              "an authorization admits only its own command");
+        CHECK(cat_write_auth("PC;") == CAT_AUTH_NONE && cat_write_auth("AC;") == CAT_AUTH_NONE &&
+              cat_write_auth("AC103;") == CAT_AUTH_TUNE && cat_write_auth("AC101;") == CAT_AUTH_TUNER &&
+              cat_write_auth("EX0307041;") == CAT_AUTH_ANT && cat_write_auth("EX030704;") == CAT_AUTH_NONE,
+              "which writes need an authorization");
         handle_cat_packet("PC075;");
         cat_state_t pw;
         cat_get_state(&pw);
         CHECK(pw.tx_power_w == 75 && pw.tx_power_head == 0, "FTDX10 power answer");
         use("0840");
+        test_auth = CAT_AUTH_POWER;
         CHECK(ok("PC1010;") && !ok("PC1011;") && ok("PC2100;") && !ok("PC3050;") && !ok("PC050;"), "FTX-1 head / SPA-1");
+        test_auth = CAT_AUTH_NONE;
+        CHECK(!ok("PC1010;"), "FTX-1 PC write without the TX panel's authorization");
         s_state.tx_power_head = 0;
         CHECK(cat_set_tx_power(10) == ESP_ERR_INVALID_STATE, "FTX-1 needs its power source read first");
         handle_cat_packet("PC1008;");
@@ -1724,7 +1738,7 @@ int main(void) {
     CHECK(cat_data_mode_error() == NULL, "FTDX10 DATA REAR USB authorizes FT8");
     handle_cat_packet("EX0104150;");
     CHECK(cat_data_mode_error() != NULL, "FTDX10 DATA MIC cannot authorize FT8");
-    CHECK(cat_cmds_allowed("EX010113;EX010114;EX010415;EX010416;", CAT_TX_MAX_CMDS) && !ok("EX0104161;"), "FTDX10 DATA settings read only");
+    CHECK(cat_cmds_allowed("EX010113;EX010114;EX010415;EX010416;", CAT_TX_MAX_CMDS, CAT_AUTH_NONE) && !ok("EX0104161;"), "FTDX10 DATA settings read only");
     test_startup();
     test_rejected_tx_read_after_unkey();
     test_hot_swap();

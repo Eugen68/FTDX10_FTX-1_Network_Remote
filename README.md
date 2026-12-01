@@ -893,7 +893,10 @@ assigned by DHCP at generation time. It is valid for ten years from the firmware
 Reserve the board’s IPv4 address in your router. A DHCP change or a firmware update leaves the
 stored certificate in place, including older certificates without an IP entry. The startup log
 warns when the current IPv4 address is missing. The authenticated `/status` endpoint reports
-`cert_covers_ip` for the current station IPv4 address and `cert_sha256` for the certificate being served.
+`cert_covers_ip` for the current station IPv4 address, `cert_sha256` for the certificate being served and
+`cert_source`: `device` (this board's own key, the normal case) or `embedded fallback`. The fallback is used only
+when the board cannot load or make its own identity (a damaged stored pair is replaced, with two tries); its key
+is the same in every firmware built on the same computer, so the startup log says it in red: use `c` below.
 
 To replace the certificate and key, choose `c` (**Regenerate HTTPS certificate**) in the serial menu,
 enter `yes`, then choose `7` to continue boot. This captures the IPv4 address assigned on that boot.

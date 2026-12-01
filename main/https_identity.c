@@ -33,6 +33,7 @@ typedef struct {
 
 static const char *TAG = "https_identity";
 static bool s_regenerate;
+static const char *s_source = "none";   // "device" (this board's own key) or "embedded fallback"
 // Published before the HTTPS task starts, immutable for the lifetime of that server.
 static esp_ip4_addr_t s_cert_ip;
 static char s_cert_fingerprint[32 * 3];
@@ -316,12 +317,17 @@ esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *confi
         esp_err_t err = load_pair(pair);
         bool use_stored = err == ESP_OK;
         if (err != ESP_OK && err != ESP_ERR_NVS_NOT_FOUND) {
-            ESP_LOGW(TAG, "Could not load HTTPS identity: %s", esp_err_to_name(err));
+            // A damaged stored pair: make a new one rather than fall back to the key every build shares
+            ESP_LOGW(TAG, "Could not load HTTPS identity (%s); generating a new one", esp_err_to_name(err));
         }
-        if (err == ESP_ERR_NVS_NOT_FOUND || s_regenerate) {
+        if (err != ESP_OK || s_regenerate) {
             esp_ip4_addr_t ip = current_ipv4();
             if (ip.addr != 0) {
-                try_generate_pair(pair, ip);
+                // Two tries: a failed key generation (memory, entropy) is rare and rarely repeats
+                memset(pair, 0, sizeof(*pair));   // never reuse a damaged or replaced pair
+                for (int attempt = 0; attempt < 2 && pair->cert_len == 0; ++attempt) {
+                    try_generate_pair(pair, ip);
+                }
                 use_stored = pair->cert_len != 0;
             } else {
                 ESP_LOGW(TAG, "Current IPv4 address unavailable; skipping certificate generation");
@@ -334,6 +340,7 @@ esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *confi
             device_config.prvtkey_pem = pair->key;
             device_config.prvtkey_len = pair->key_len;
             err = start_with_certificate(server, &device_config, "device NVS");
+            if (err == ESP_OK) s_source = "device";
             mbedtls_platform_zeroize(pair, sizeof(*pair));
             free(pair);
             return err;
@@ -341,6 +348,16 @@ esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *confi
         mbedtls_platform_zeroize(pair, sizeof(*pair));
         free(pair);
     }
-    ESP_LOGW(TAG, "Device HTTPS identity unavailable; using embedded fallback certificate");
-    return start_with_certificate(server, config, "embedded fallback");
+    // The fallback keeps the page reachable, but its private key is in every firmware built on the same
+    // computer: anyone with the .bin could impersonate the board. Say so loudly, here and in /status.
+    ESP_LOGE(TAG, "Device HTTPS identity unavailable: using the EMBEDDED FALLBACK certificate. Its key is shared "
+                  "by every firmware built on the same computer. Use menu c to make this board's own identity.");
+    const esp_err_t err = start_with_certificate(server, config, "embedded fallback");
+    if (err == ESP_OK) s_source = "embedded fallback";
+    return err;
+}
+
+const char *https_identity_source(void)
+{
+    return s_source;
 }
