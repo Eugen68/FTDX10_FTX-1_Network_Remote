@@ -889,6 +889,13 @@
     font-weight: bold;
   }
 
+  /* BAND and MODE lists on one row */
+  .bm-row { display: flex; align-items: center; flex-wrap: wrap; gap: .4rem 1rem; margin: .3rem 0 .4rem; }
+  .bm-item { display: inline-flex; align-items: center; gap: .4rem; font-size: .62rem; font-weight: bold; color: #64748b; }
+  .bm-select { background: #0f172a; border: 1px solid #334155; color: #f8fafc; padding: .2rem .35rem; border-radius: 3px;
+      font-size: .8rem; font-weight: bold; min-width: 6.5rem; }
+  .band-grid[hidden], .mode-grid[hidden] { display: none !important; }
+
   /* Rotary Dial Knob & Step Controls */
   .dial-section {
     display: flex;
@@ -1191,7 +1198,13 @@
     <div class="control-card main-card">
       <div class="card-title">
         <span id="cardTitleMain">MAIN VFO-A</span>
-        <select id="modeSelectMain" title="MAIN mode">
+      </div>
+
+      <!-- BAND and MODE lists on one row (the band buttons stay, hidden, as the list's actions) -->
+      <div class="bm-row">
+        <label class="bm-item">BAND <select class="bm-select" id="bandPickMain" aria-label="MAIN band"></select></label>
+        <label class="bm-item">MODE
+          <select id="modeSelectMain" class="bm-select" title="MAIN mode">
           <option value="LSB">LSB</option>
           <option value="USB">USB</option>
           <option value="CW-U">CW-U</option>
@@ -1210,11 +1223,9 @@
           <option value="C4FM-DN">C4FM-DN</option>
           <option value="C4FM-VW">C4FM-VW</option>
         </select>
+        </label>
       </div>
-
-      <!-- Band Buttons (wavelength labels) -->
-      <div class="button-group-label">BAND:</div>
-      <div class="band-grid" id="bandBtnsMain">
+      <div class="band-grid" id="bandBtnsMain" hidden>
         <button type="button" class="rig-btn" onclick="setBand(panelB(), 1910000, 'LSB')">160m</button>
         <button type="button" class="rig-btn" onclick="setBand(panelB(), 3500000, 'LSB')">80m</button>
         <button type="button" class="rig-btn" onclick="setBand(panelB(), 7074000, 'LSB')">40m</button>
@@ -1229,9 +1240,8 @@
         <button type="button" class="rig-btn" onclick="setBand(panelB(), 433000000, 'FM')">70cm</button>
       </div>
 
-      <!-- Quick Mode Buttons -->
-      <div class="button-group-label">MODE:</div>
-      <div class="mode-grid" id="modeBtnsMain">
+      <!-- Mode buttons: replaced by the MODE list above; kept hidden (their active state is still updated) -->
+      <div class="mode-grid" id="modeBtnsMain" hidden>
         <button type="button" class="rig-btn" data-mode="LSB" onclick="setMode(panelB(), 'LSB')">LSB</button>
         <button type="button" class="rig-btn" data-mode="USB" onclick="setMode(panelB(), 'USB')">USB</button>
         <button type="button" class="rig-btn" data-mode="CW-U CW-L" onclick="setCwMode(panelB())">CW</button>
@@ -1648,7 +1658,13 @@
     <div class="control-card sub-card">
       <div class="card-title">
         <span id="cardTitleSub">SUB VFO-B</span>
-        <select id="modeSelectSub" title="SUB mode">
+      </div>
+
+      <!-- BAND and MODE lists on one row (the band buttons stay, hidden, as the list's actions) -->
+      <div class="bm-row">
+        <label class="bm-item">BAND <select class="bm-select" id="bandPickSub" aria-label="SUB band"></select></label>
+        <label class="bm-item">MODE
+          <select id="modeSelectSub" class="bm-select" title="SUB mode">
           <option value="LSB">LSB</option>
           <option value="USB">USB</option>
           <option value="CW-U">CW-U</option>
@@ -1667,11 +1683,9 @@
           <option value="C4FM-DN">C4FM-DN</option>
           <option value="C4FM-VW">C4FM-VW</option>
         </select>
+        </label>
       </div>
-
-      <!-- Band Buttons (wavelength labels) -->
-      <div class="button-group-label">BAND:</div>
-      <div class="band-grid" id="bandBtnsSub">
+      <div class="band-grid" id="bandBtnsSub" hidden>
         <button type="button" class="rig-btn" onclick="setBand(true, 1910000, 'LSB')">160m</button>
         <button type="button" class="rig-btn" onclick="setBand(true, 3500000, 'LSB')">80m</button>
         <button type="button" class="rig-btn" onclick="setBand(true, 7074000, 'LSB')">40m</button>
@@ -1686,9 +1700,8 @@
         <button type="button" class="rig-btn" onclick="setBand(true, 433000000, 'FM')">70cm</button>
       </div>
 
-      <!-- Quick Mode Buttons -->
-      <div class="button-group-label">MODE:</div>
-      <div class="mode-grid" id="modeBtnsSub">
+      <!-- Mode buttons: replaced by the MODE list above; kept hidden (their active state is still updated) -->
+      <div class="mode-grid" id="modeBtnsSub" hidden>
         <button type="button" class="rig-btn" data-mode="LSB" onclick="setMode(true, 'LSB')">LSB</button>
         <button type="button" class="rig-btn" data-mode="USB" onclick="setMode(true, 'USB')">USB</button>
         <button type="button" class="rig-btn" data-mode="CW-U CW-L" onclick="setCwMode(true)">CW</button>
@@ -5541,6 +5554,38 @@ window.addEventListener('keyup', e => {
 });
 
 
+// BAND list: built from the band buttons the radio has (they stay, hidden, and do the work); it shows
+// the band of the frequency this panel tunes, or — outside the amateur bands
+const BAND_EDGES = { '160m': [1.8e6, 2.0e6], '80m': [3.5e6, 4.0e6], '60m': [5.25e6, 5.45e6], '40m': [7.0e6, 7.3e6],
+  '30m': [10.1e6, 10.15e6], '20m': [14.0e6, 14.35e6], '17m': [18.068e6, 18.168e6], '15m': [21.0e6, 21.45e6],
+  '12m': [24.89e6, 24.99e6], '10m': [28.0e6, 29.7e6], '6m': [50e6, 54e6], '4m': [70e6, 70.5e6],
+  '2m': [144e6, 148e6], '70cm': [430e6, 440e6] };
+['Main', 'Sub'].forEach((side) => {
+  const sel = document.getElementById('bandPick' + side);
+  const btns = [...document.querySelectorAll('#bandBtns' + side + ' .rig-btn')];
+  const sync = () => {
+    const shown = btns.filter((b) => b.style.display !== 'none');
+    const sig = shown.map((b) => b.textContent).join('|');
+    if (sel.dataset.sig !== sig) {
+      sel.dataset.sig = sig;
+      sel.replaceChildren(new Option('—', ''));
+      sel.options[0].disabled = true;
+      shown.forEach((b) => sel.add(new Option(b.textContent.trim(), String(btns.indexOf(b)))));
+    }
+    if (document.activeElement === sel) return;   // do not move it under the operator's finger
+    const hz = side === 'Sub' || panelB() ? curFreqSub : curFreqMain;
+    const hit = shown.find((b) => { const e = BAND_EDGES[b.textContent.trim()]; return e && hz >= e[0] && hz <= e[1]; });
+    sel.value = hit ? String(btns.indexOf(hit)) : '';
+  };
+  sel.addEventListener('change', () => {
+    const b = btns[Number(sel.value)];
+    if (b) b.click();
+    sel.blur();
+  });
+  sync();
+  setInterval(sync, 500);
+});
+
 // FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
 // receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
 // moved, so their handlers keep working; on another radio they go back to where they were.
@@ -5770,7 +5815,7 @@ function applyRigProfile(d) {
     if (el.tagName === 'OPTION') el.disabled = d.c4fm === false;
   });
   document.querySelectorAll('.band-grid button').forEach((btn) => {
-    const m = /setBand\((?:true|false),\s*(\d+)/.exec(btn.getAttribute('onclick') || '');
+    const m = /setBand\([^,]+,\s*(\d+)/.exec(btn.getAttribute('onclick') || '');   // MAIN uses panelB()
     btn.style.display = (m && d.freq_max && Number(m[1]) > d.freq_max) ? 'none' : '';
   });
 
