@@ -178,15 +178,29 @@ const FT8_CALL_RE = /^(?=[A-Z0-9/]*[0-9])(?=[A-Z0-9/]*[A-Z])[A-Z0-9][A-Z0-9/]{1,
 const FT8_GRID_RE = /^[A-R]{2}[0-9]{2}$/;
 const FT8_REPORT_RE = /^R?([+-][0-9]{1,2})$/;
 let ft8Qso = null;
+// The QSO in the log row keeps another caller out only while it is alive: an unfinished one until it has
+// had no news for FT8_QSO_STALE_MS, a finished one not yet logged for FT8_QSO_LOG_HOLD_MS (time to press
+// Log QSO). Otherwise one abandoned QSO would block every later caller (and Auto seq with it).
+const FT8_QSO_STALE_MS = 180000;
+const FT8_QSO_LOG_HOLD_MS = 60000;
 
 const ft8UtcStamp = ms => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14);
 const ft8MyCall = () => ft8Tx.Call.value.trim().toUpperCase();
 
 function ft8QsoWith(call) {
+  const now = Date.now();
   if (!ft8Qso || ft8Qso.call !== call) {
-    ft8Qso = {call, grid: '', sent: '', rcvd: '', on: Date.now(), off: null, freq: 0, done: false};
+    if (ft8Qso && ft8Qso.done) ft8Log.Info.textContent = `QSO with ${ft8Qso.call} was not logged`;
+    ft8Qso = {call, grid: '', sent: '', rcvd: '', on: now, off: null, freq: 0, done: false};
   }
+  ft8Qso.last = now;
   return ft8Qso;
+}
+
+function ft8QsoHolds(q, now) {
+  if (!q) return false;
+  if (q.done) return now - q.off < FT8_QSO_LOG_HOLD_MS;
+  return !!(q.sent || q.rcvd) && now - q.last < FT8_QSO_STALE_MS;
 }
 
 function showFt8Qso() {
@@ -201,6 +215,12 @@ function showFt8Qso() {
 
 // Our message "<DX> <MYCALL> <report | R+report | RR73 | 73 | grid>", armed at audio offset hz
 function ft8LogTransmitted(msg, hz) {
+  // A new CQ: an unfinished QSO is given up (a finished one stays, to be logged)
+  if (msg.startsWith('CQ ') && ft8Qso && !ft8Qso.done) {
+    ft8Qso = null;
+    showFt8Qso();
+    return;
+  }
   const [to, from, extra = '', more] = msg.split(' ');
   if (more !== undefined || from !== ft8MyCall() || !FT8_CALL_RE.test(to)) return;
   const q = ft8QsoWith(to);
@@ -222,7 +242,7 @@ function ft8LogDecoded(msg, snr, utc) {
   const me = ft8MyCall();
   if (more !== undefined || !me || to !== me || !FT8_CALL_RE.test(from)) return null;
   // Someone new calling us starts a QSO, unless one with another station is under way or waits to be logged.
-  if (ft8Qso && ft8Qso.call !== from && (ft8Qso.done || ft8Qso.sent || ft8Qso.rcvd)) return null;
+  if (ft8Qso && ft8Qso.call !== from && ft8QsoHolds(ft8Qso, Date.now())) return null;
   const q = ft8QsoWith(from);
   if (Number.isFinite(snr)) q.snr = snr;
   if (utc) q.dxOdd = ft8SlotIsOdd(utc);
