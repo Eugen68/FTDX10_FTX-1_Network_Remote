@@ -42,6 +42,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
   `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
+- CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
+  a red CI blocks the merge. It needs no secrets.
 - If you could not build or run the tests, say so plainly in the pull request. Do not claim a
   check you did not run.
 
