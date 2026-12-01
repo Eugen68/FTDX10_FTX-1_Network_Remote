@@ -1036,7 +1036,8 @@ that button. The level meter and gain control work in receive, without sending a
 Use USB or LSB. Set SSB MOD SOURCE to USB or AUTO on the FTX-1. AUTO selects USB for CAT PTT.
 On the FTDX10 use SSB MOD SOURCE REAR and REAR SELECT USB. The companion reads these menus and refuses microphone TX until they are
 confirmed. Set the radio's modulation gain locally and use the microphone slider while watching ALC.
-**Mic gain** goes from −50 to 0 dB in 5 dB steps. **Mic level** shows the peak sent to the radio in dBFS: green below
+**Mic gain** goes from −60 to 0 dB in 5 dB steps. **Mic level** (measured in the browser, after Mic gain, on what is
+sent to the radio) shows the peak in dBFS, with its value, rising at once and falling slowly: green below
 −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain, e.g. FTDX10 RPORT GAIN 50).
 On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at 0 in TX, check that PRESET is off.
 

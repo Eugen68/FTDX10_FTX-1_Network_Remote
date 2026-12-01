@@ -555,7 +555,9 @@
   .scope-rec-btn:hover { background: #7f1d1d; border-color: #ef4444; }
   .scope-rec-btn.flash { background: #dc2626; color: #fff; border-color: #fca5a5; }
   #txPtt { touch-action: none; user-select: none; -webkit-touch-callout: none; }
-  #txMicLevel { width: 6rem; vertical-align: middle; }
+  #txMicLevel { width: 10rem; height: 1rem; vertical-align: middle; }
+  #txMicLevelValue { display: inline-block; min-width: 4.2rem; text-align: right; font-variant-numeric: tabular-nums; color: #cbd5e1; }
+  .tx-card #txMicLevel { flex: 1 1 6rem; width: auto; }
   .scope-mute-btn { margin-right: .2rem; }
   .hn-btn { margin-right: .2rem; }
   .hn-btn.active { background: #065f46; color: #fff; border-color: #10b981; }
@@ -2013,10 +2015,11 @@
     <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
     <span id="txMicControls" hidden>
       <button id="txMicToggle" type="button">Enable microphone</button>
-      <label>Mic gain <input id="txMicGain" type="range" min="-50" max="0" value="-20" step="5">
+      <label>Mic gain <input id="txMicGain" type="range" min="-60" max="0" value="-20" step="5">
         <output id="txMicGainValue">−20 dB</output>
       </label>
-      <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter></label>
+      <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter>
+        <output id="txMicLevelValue">— dBFS</output></label>
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
@@ -5181,6 +5184,8 @@ const micToggle = document.getElementById('txMicToggle');
 const micGain = document.getElementById('txMicGain');
 const micGainValue = document.getElementById('txMicGainValue');
 const micLevel = document.getElementById('txMicLevel');
+const micLevelValue = document.getElementById('txMicLevelValue');
+let micLevelShown = -70, micLevelAt = 0;
 const micInfo = document.getElementById('txMicInfo');
 const micSource = document.getElementById('txMicSource');
 let txSocket = null;
@@ -5321,13 +5326,21 @@ function stopMic() {
     mic = null;
   }
   micLevel.value = -70;
+  micLevelShown = -70;
+  micLevelValue.value = '— dBFS';
   micToggle.textContent = 'Enable microphone';
   updateTxControls();
 }
 
 function sendMicFrame(pcm, peak) {
   // dBFS: the useful peaks are far below full scale (the radio's USB gain is high), so a linear bar stayed empty
-  micLevel.value = peak > 0 ? Math.max(-70, Math.min(0, 20 * Math.log10(peak))) : -70;
+  // Rise at once, fall about 20 dB/s (like a VU meter), so the bar and the number can be read
+  const db = peak > 0 ? Math.max(-70, Math.min(0, 20 * Math.log10(peak))) : -70;
+  const now = performance.now();
+  micLevelShown = db >= micLevelShown ? db : Math.max(db, micLevelShown - 0.02 * (now - micLevelAt));
+  micLevelAt = now;
+  micLevel.value = micLevelShown;
+  micLevelValue.value = micLevelShown <= -69.5 ? '— dBFS' : Math.round(micLevelShown) + ' dBFS';
   if (!txHeld || !txOwnsKey || !txKeyed || txStopping || document.hidden || !document.hasFocus() ||
       txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) return;
   // Send two consecutive 20 ms captures in one TLS/WebSocket message.
@@ -6409,7 +6422,7 @@ bindUiPref('txTone', txTone, oneOf(['off', 'single', 'dual', 'voice']), {
   apply: value => { txTone.value = value; updateTxControls(); }
 });
 numericPref('txLevel', txLevel, -60, -6, 'input');
-numericPref('micGain', micGain, -50, 0, 'input', true);
+numericPref('micGain', micGain, -60, 0, 'input', true);
 numericPref('ft8Hz', ft8Tx.Hz, 200, 3000, 'input');
 numericPref('ft8Level', ft8Tx.Level, -60, -6, 'input', true);
 bindUiPref('ft8Slot', ft8Tx.Slot, oneOf(['even', 'odd']));
