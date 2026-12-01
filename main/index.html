@@ -938,6 +938,16 @@
   .dial-svg:active { cursor: grabbing; }
 
   /* Step Button Grid */
+  /* Receiver sections that open and close (AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE, WIDTH) */
+  details.rx-sec { margin: .1rem 0 .25rem; }
+  .rx-sec-sum { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center;
+      justify-content: space-between; padding: .22rem .45rem; border: 1px solid #1e293b; border-radius: 4px;
+      background: rgba(15, 23, 42, .6); }
+  .rx-sec-sum::-webkit-details-marker { display: none; }
+  .rx-sec-sum::after { content: '▶'; font-size: .55rem; color: #64748b; margin-left: .5rem; }
+  details.rx-sec[open] > .rx-sec-sum { margin-bottom: .2rem; }
+  details.rx-sec[open] > .rx-sec-sum::after { content: '▼'; }
+  .rx-sec-sum:hover { border-color: #334155; }
   .button-group-label {
     font-size: .62rem;
     color: #64748b;
@@ -1293,94 +1303,104 @@
       </form>
 
       <!-- AF GAIN & SQUELCH (CAT) -->
-      <div class="button-group-label">AF GAIN / SQL (CAT):</div>
-      <div class="analog-knobs-row">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">AF GAIN</div>
-          <svg class="mini-knob-svg" id="knobVolMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN AF GAIN"></svg>
-          <div class="mini-knob-val" id="valVolMain">--</div>
+      <details class="rx-sec" data-sec="afsqlMain" open>
+        <summary class="button-group-label rx-sec-sum">AF GAIN / SQL (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AF GAIN</div>
+            <svg class="mini-knob-svg" id="knobVolMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN AF GAIN"></svg>
+            <div class="mini-knob-val" id="valVolMain">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">SQUELCH</div>
+            <svg class="mini-knob-svg" id="knobSqMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN SQL"></svg>
+            <div class="mini-knob-val" id="valSqMain">--</div>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">SQUELCH</div>
-          <svg class="mini-knob-svg" id="knobSqMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN SQL"></svg>
-          <div class="mini-knob-val" id="valSqMain">--</div>
-        </div>
-      </div>
+      </details>
 
       <!-- MANUAL NOTCH (CAT BP) -->
-      <div class="button-group-label">MANUAL NOTCH (CAT):</div>
-      <div class="analog-knobs-row">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">NOTCH</div>
-          <button type="button" class="rig-btn notch-btn" id="notchBtnMain" aria-pressed="false">OFF</button>
+      <details class="rx-sec" data-sec="notchMain" open>
+        <summary class="button-group-label rx-sec-sum">MANUAL NOTCH (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NOTCH</div>
+            <button type="button" class="rig-btn notch-btn" id="notchBtnMain" aria-pressed="false">OFF</button>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">FREQ</div>
+            <svg class="mini-knob-svg" id="knobNotchMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
+            <div class="mini-knob-val" id="valNotchMain">--</div>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">FREQ</div>
-          <svg class="mini-knob-svg" id="knobNotchMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
-          <div class="mini-knob-val" id="valNotchMain">--</div>
-        </div>
-      </div>
+      </details>
 
       <!-- FRONT END (CAT PA / RA / RG / GT) -->
-      <div class="button-group-label fe-only">FRONT END (CAT):</div>
-      <div class="analog-knobs-row fe-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">AMP</div>
-          <select class="fe-select" id="feAmpMain" aria-label="MAIN pre-amp / IPO"></select>
-          <div class="mini-knob-label">ATT</div>
-          <select class="fe-select" id="feAttMain" aria-label="Attenuator"></select>
+      <details class="rx-sec fe-only" data-sec="frontendMain" open>
+        <summary class="button-group-label rx-sec-sum">FRONT END (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AMP</div>
+            <select class="fe-select" id="feAmpMain" aria-label="MAIN pre-amp / IPO"></select>
+            <div class="mini-knob-label">ATT</div>
+            <select class="fe-select" id="feAttMain" aria-label="Attenuator"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">RF GAIN</div>
+            <svg class="mini-knob-svg" id="knobRfgMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN RF GAIN"></svg>
+            <div class="mini-knob-val" id="valRfgMain">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AGC</div>
+            <select class="fe-select" id="feAgcMain" aria-label="MAIN AGC"></select>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">RF GAIN</div>
-          <svg class="mini-knob-svg" id="knobRfgMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN RF GAIN"></svg>
-          <div class="mini-knob-val" id="valRfgMain">--</div>
-        </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">AGC</div>
-          <select class="fe-select" id="feAgcMain" aria-label="MAIN AGC"></select>
-        </div>
-      </div>
+      </details>
 
       <!-- NOISE / DNR / DNF (CAT NB NL NR RL BC) -->
-      <div class="button-group-label nr-only">NOISE / DNR / DNF (CAT):</div>
-      <div class="analog-knobs-row nr-row nr-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">NB</div>
-          <select class="fe-select" id="nrNbMain" aria-label="MAIN noise blanker"></select>
+      <details class="rx-sec nr-only" data-sec="noiseMain" open>
+        <summary class="button-group-label rx-sec-sum">NOISE / DNR / DNF (CAT)</summary>
+        <div class="analog-knobs-row nr-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NB</div>
+            <select class="fe-select" id="nrNbMain" aria-label="MAIN noise blanker"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNR</div>
+            <select class="fe-select" id="nrDnrMain" aria-label="MAIN DNR"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNF</div>
+            <button type="button" class="rig-btn notch-btn" id="nrDnfMain" aria-pressed="false">OFF</button>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">DNR</div>
-          <select class="fe-select" id="nrDnrMain" aria-label="MAIN DNR"></select>
-        </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">DNF</div>
-          <button type="button" class="rig-btn notch-btn" id="nrDnfMain" aria-pressed="false">OFF</button>
-        </div>
-      </div>
+      </details>
 
       <!-- WIDTH / IF SHIFT (CAT RF SH IS): ROOF (FTDX10) on the left, the sliders on the right -->
-      <div class="button-group-label nr-only">WIDTH / IF SHIFT (CAT):</div>
-      <div class="analog-knobs-row flt-row nr-only">
-        <div class="mini-knob-box flt-roof" id="fltRoofBox" hidden>
-          <div class="mini-knob-label">ROOF</div>
-          <select class="fe-select" id="fltRoof" aria-label="Roofing filter" title="Roofing filter (CAT RF). 300 Hz is an optional filter">
-            <option value="1">12 kHz</option><option value="2">3 kHz</option><option value="4">500 Hz</option><option value="5">300 Hz</option>
-          </select>
-        </div>
-        <div class="flt-sliders">
-          <div class="flt-item">
-            <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValMain">--</span></div>
-            <input type="range" class="flt-range" id="fltWidthMain" min="1" max="23" step="1" value="13"
-                   aria-label="MAIN filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
+      <details class="rx-sec nr-only" data-sec="widthMain" open>
+        <summary class="button-group-label rx-sec-sum">WIDTH / IF SHIFT (CAT)</summary>
+        <div class="analog-knobs-row flt-row">
+          <div class="mini-knob-box flt-roof" id="fltRoofBox" hidden>
+            <div class="mini-knob-label">ROOF</div>
+            <select class="fe-select" id="fltRoof" aria-label="Roofing filter" title="Roofing filter (CAT RF). 300 Hz is an optional filter">
+              <option value="1">12 kHz</option><option value="2">3 kHz</option><option value="4">500 Hz</option><option value="5">300 Hz</option>
+            </select>
           </div>
-          <div class="flt-item">
-            <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValMain">--</span>
-              <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroMain" title="IF shift to 0 Hz">0</button></div>
-            <input type="range" class="flt-range" id="nrIfsMain" min="-1200" max="1200" step="20" value="0"
-                   aria-label="MAIN IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+          <div class="flt-sliders">
+            <div class="flt-item">
+              <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValMain">--</span></div>
+              <input type="range" class="flt-range" id="fltWidthMain" min="1" max="23" step="1" value="13"
+                     aria-label="MAIN filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
+            </div>
+            <div class="flt-item">
+              <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValMain">--</span>
+                <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroMain" title="IF shift to 0 Hz">0</button></div>
+              <input type="range" class="flt-range" id="nrIfsMain" min="-1200" max="1200" step="20" value="0"
+                     aria-label="MAIN IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+            </div>
           </div>
         </div>
-      </div>
+      </details>
 
     </div>
 
@@ -1758,82 +1778,92 @@
       </form>
 
       <!-- AF GAIN & SQUELCH (CAT) -->
-      <div class="button-group-label dual-rx-only">AF GAIN / SQL (CAT):</div>
-      <div class="analog-knobs-row dual-rx-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">AF GAIN</div>
-          <svg class="mini-knob-svg" id="knobVolSub" viewBox="0 0 60 60" role="slider" aria-label="SUB AF GAIN"></svg>
-          <div class="mini-knob-val" id="valVolSub">--</div>
+      <details class="rx-sec dual-rx-only" data-sec="afsqlSub" open>
+        <summary class="button-group-label rx-sec-sum">AF GAIN / SQL (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AF GAIN</div>
+            <svg class="mini-knob-svg" id="knobVolSub" viewBox="0 0 60 60" role="slider" aria-label="SUB AF GAIN"></svg>
+            <div class="mini-knob-val" id="valVolSub">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">SQUELCH</div>
+            <svg class="mini-knob-svg" id="knobSqSub" viewBox="0 0 60 60" role="slider" aria-label="SUB SQL"></svg>
+            <div class="mini-knob-val" id="valSqSub">--</div>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">SQUELCH</div>
-          <svg class="mini-knob-svg" id="knobSqSub" viewBox="0 0 60 60" role="slider" aria-label="SUB SQL"></svg>
-          <div class="mini-knob-val" id="valSqSub">--</div>
-        </div>
-      </div>
+      </details>
 
       <!-- MANUAL NOTCH (CAT BP) -->
-      <div class="button-group-label dual-rx-only">MANUAL NOTCH (CAT):</div>
-      <div class="analog-knobs-row dual-rx-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">NOTCH</div>
-          <button type="button" class="rig-btn notch-btn" id="notchBtnSub" aria-pressed="false">OFF</button>
+      <details class="rx-sec dual-rx-only" data-sec="notchSub" open>
+        <summary class="button-group-label rx-sec-sum">MANUAL NOTCH (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NOTCH</div>
+            <button type="button" class="rig-btn notch-btn" id="notchBtnSub" aria-pressed="false">OFF</button>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">FREQ</div>
+            <svg class="mini-knob-svg" id="knobNotchSub" viewBox="0 0 60 60" role="slider" aria-label="SUB NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
+            <div class="mini-knob-val" id="valNotchSub">--</div>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">FREQ</div>
-          <svg class="mini-knob-svg" id="knobNotchSub" viewBox="0 0 60 60" role="slider" aria-label="SUB NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
-          <div class="mini-knob-val" id="valNotchSub">--</div>
-        </div>
-      </div>
+      </details>
 
       <!-- FRONT END (CAT PA / RA / RG / GT) -->
-      <div class="button-group-label dual-rx-only fe-only">FRONT END (CAT):</div>
-      <div class="analog-knobs-row dual-rx-only fe-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">RF GAIN</div>
-          <svg class="mini-knob-svg" id="knobRfgSub" viewBox="0 0 60 60" role="slider" aria-label="SUB RF GAIN"></svg>
-          <div class="mini-knob-val" id="valRfgSub">--</div>
+      <details class="rx-sec dual-rx-only fe-only" data-sec="frontendSub" open>
+        <summary class="button-group-label rx-sec-sum">FRONT END (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">RF GAIN</div>
+            <svg class="mini-knob-svg" id="knobRfgSub" viewBox="0 0 60 60" role="slider" aria-label="SUB RF GAIN"></svg>
+            <div class="mini-knob-val" id="valRfgSub">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AGC</div>
+            <select class="fe-select" id="feAgcSub" aria-label="SUB AGC"></select>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">AGC</div>
-          <select class="fe-select" id="feAgcSub" aria-label="SUB AGC"></select>
-        </div>
-      </div>
+      </details>
 
       <!-- NOISE / DNR / DNF (CAT NB NL NR RL BC) -->
-      <div class="button-group-label dual-rx-only nr-only">NOISE / DNR / DNF (CAT):</div>
-      <div class="analog-knobs-row nr-row dual-rx-only nr-only">
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">NB</div>
-          <select class="fe-select" id="nrNbSub" aria-label="SUB noise blanker"></select>
+      <details class="rx-sec dual-rx-only nr-only" data-sec="noiseSub" open>
+        <summary class="button-group-label rx-sec-sum">NOISE / DNR / DNF (CAT)</summary>
+        <div class="analog-knobs-row nr-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NB</div>
+            <select class="fe-select" id="nrNbSub" aria-label="SUB noise blanker"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNR</div>
+            <select class="fe-select" id="nrDnrSub" aria-label="SUB DNR"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNF</div>
+            <button type="button" class="rig-btn notch-btn" id="nrDnfSub" aria-pressed="false">OFF</button>
+          </div>
         </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">DNR</div>
-          <select class="fe-select" id="nrDnrSub" aria-label="SUB DNR"></select>
-        </div>
-        <div class="mini-knob-box">
-          <div class="mini-knob-label">DNF</div>
-          <button type="button" class="rig-btn notch-btn" id="nrDnfSub" aria-pressed="false">OFF</button>
-        </div>
-      </div>
+      </details>
 
       <!-- WIDTH / IF SHIFT (CAT RF SH IS): ROOF (FTDX10) on the left, the sliders on the right -->
-      <div class="button-group-label dual-rx-only nr-only">WIDTH / IF SHIFT (CAT):</div>
-      <div class="analog-knobs-row flt-row dual-rx-only nr-only">
-        <div class="flt-sliders">
-          <div class="flt-item">
-            <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValSub">--</span></div>
-            <input type="range" class="flt-range" id="fltWidthSub" min="1" max="23" step="1" value="13"
-                   aria-label="SUB filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
-          </div>
-          <div class="flt-item">
-            <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValSub">--</span>
-              <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroSub" title="IF shift to 0 Hz">0</button></div>
-            <input type="range" class="flt-range" id="nrIfsSub" min="-1200" max="1200" step="20" value="0"
-                   aria-label="SUB IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+      <details class="rx-sec dual-rx-only nr-only" data-sec="widthSub" open>
+        <summary class="button-group-label rx-sec-sum">WIDTH / IF SHIFT (CAT)</summary>
+        <div class="analog-knobs-row flt-row">
+          <div class="flt-sliders">
+            <div class="flt-item">
+              <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValSub">--</span></div>
+              <input type="range" class="flt-range" id="fltWidthSub" min="1" max="23" step="1" value="13"
+                     aria-label="SUB filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
+            </div>
+            <div class="flt-item">
+              <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValSub">--</span>
+                <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroSub" title="IF shift to 0 Hz">0</button></div>
+              <input type="range" class="flt-range" id="nrIfsSub" min="-1200" max="1200" step="20" value="0"
+                     aria-label="SUB IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+            </div>
           </div>
         </div>
-      </div>
+      </details>
 
     </div>
   </div>
@@ -5602,6 +5632,15 @@ window.addEventListener('keyup', e => {
 });
 
 
+// Receiver sections open / closed, remembered in this browser (open by default)
+const RX_SEC_KEY = 'ftx1.sec.';
+document.querySelectorAll('details.rx-sec').forEach((d) => {
+  try { if (localStorage.getItem(RX_SEC_KEY + d.dataset.sec) === '0') d.open = false; } catch (e) {}
+  d.addEventListener('toggle', () => {
+    try { localStorage.setItem(RX_SEC_KEY + d.dataset.sec, d.open ? '1' : '0'); } catch (e) {}
+  });
+});
+
 // FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
 // receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
 // moved, so their handlers keep working; on another radio they go back to where they were.
@@ -5612,7 +5651,10 @@ function layoutRightColumn(single) {
     card.className = 'control-card tx-card';
     card.innerHTML = '<div class="card-title"><span>TX &amp; RX SETTINGS</span></div>';
     document.querySelector('.sub-card').after(card);
+    // AF GAIN / SQL and MANUAL NOTCH go in too, above FRONT END (owner's layout)
     const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
+                   document.querySelector('.main-card details[data-sec="afsqlMain"]'),
+                   document.querySelector('.main-card details[data-sec="notchMain"]'),
                    ...document.querySelectorAll('.main-card .fe-only, .main-card .nr-only')];
     for (const el of items) {
       if (!el) continue;
@@ -6408,7 +6450,8 @@ resetUiPrefs.addEventListener('click', async () => {
     if (txNetworkQuiet || rebooting) throw new Error('TX active');
     await postUiPrefs({reset: true});
     const keys = [...SPEAKER_VOL_KEYS, STREAM_RATE_KEY, 'ftx1.latency', 'ftx1.catLogPolls',
-      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr'];
+      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr',
+      ...[...document.querySelectorAll('details.rx-sec')].map((d) => RX_SEC_KEY + d.dataset.sec)];
     try { keys.forEach(key => localStorage.removeItem(key)); } catch (e) {}
     location.reload();
   } catch (e) {

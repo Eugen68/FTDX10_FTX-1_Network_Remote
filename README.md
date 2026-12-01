@@ -400,6 +400,10 @@ radio, and the change is refused while the radio transmits.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
+The receiver boxes **AF GAIN / SQL**, **MANUAL NOTCH**, **FRONT END**, **NOISE / DNR / DNF** and **WIDTH / IF SHIFT**
+open and close like the DSP settings panel: tap or click their title bar (▼ open, ▶ closed). Each box keeps its
+state in this browser (open by default); **Reset UI settings** opens them all again.
+
 Below the notch, each receiver has a **FRONT END** row read from the radio every 5 s and after each change:
 
 - **AMP** (MAIN only): IPO / AMP1 / AMP2. On the FTX-1 the CAT pre-amp command is per band and follows MAIN's frequency: IPO / AMP1 / AMP2 on HF and 50 MHz, OFF / ON on VHF and on UHF. The FTX-1 keeps a separate IPO for SUB, but CAT reaches only MAIN's, so set SUB's on the radio.
@@ -444,7 +448,7 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
   with the active one framed in green. There is no separate VFO-B card on the FTDX10: the right column is
-  **TX & RX SETTINGS** instead, with the TX panel and, under it, the FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
+  **TX & RX SETTINGS** instead, with the TX panel and, under it, the AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
 - FT8, the scope and recordings follow the active VFO.
 - **Remote PTT (and FT8 transmit) works on VFO-A only**: with VFO-B active the TX panel reports
   "Select VFO-A (A/B) for remote PTT", and VFO-B becoming active while transmitting releases PTT.
