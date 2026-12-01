@@ -201,6 +201,30 @@ function ft8ShowCountry(td, call) {
   }
 }
 
+// One of our own transmissions, as a red row on top of the decode list of the receiver we transmit on
+// (SUB on the FTX-1 in split, MAIN otherwise): slot UTC, "TX" for dB, the audio Hz and the message.
+function ft8ShowOwnTx(message, hz) {
+  const f = ft8Chans[catTxVfo === 'sub' && !document.body.classList.contains('single-rx') ? 1 : 0];
+  if (!f || !message) return;
+  if (f.emptyRow.parentNode) f.emptyRow.parentNode.removeChild(f.emptyRow);
+  const slotMs = Math.floor(Date.now() / (FT8_PERIOD_SEC * 1000)) * FT8_PERIOD_SEC * 1000;
+  const dial = catTxVfo === 'sub' ? curFreqSub : curFreqMain;
+  const tr = document.createElement('tr');
+  tr.className = 'ft8-own-tx';
+  tr.title = 'Your transmission';
+  const cells = [new Date(slotMs).toISOString().substr(11, 8), 'TX', '', dial > 0 ? (dial / 1e6).toFixed(3) : '--',
+                 String(hz), message];
+  const columns = f.msgBody.closest('table').tHead.rows[0].cells.length;
+  while (cells.length < columns) cells.push('');
+  for (const text of cells) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    tr.appendChild(td);
+  }
+  f.msgBody.insertBefore(tr, f.msgBody.firstChild);
+  while (f.msgBody.children.length > 80) f.msgBody.removeChild(f.msgBody.lastChild);
+}
+
 // FT8 messages come off the air, so they are untrusted: escape everything that is put into markup
 function escapeHtml(v) {
   return String(v).replace(/[&<>"'`]/g, (c) => '&#' + c.charCodeAt(0) + ';');
