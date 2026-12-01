@@ -54,6 +54,10 @@ typedef struct {
     char reason[48];                   /*!< Why the most recent rejected frame was rejected, "" if none yet */
     uint32_t rej[7];                   /*!< Rejections per reason: [1] length, [2] not FTDX10, [3] VFO copies,
                                             [4] VFO range, [5] span / placement, [6] VFO differs from CAT */
+    uint32_t lens[8];                  /*!< Lengths of the last 8 transfers, newest first (diagnostics) */
+    uint32_t gap_min_ms, gap_max_ms;   /*!< Shortest / longest time between transfers in the last second */
+    uint32_t short_run;                /*!< Transfers too short in a row now */
+    uint32_t resyncs;                  /*!< SPI slave restarts after a run of short transfers */
 } acc_scope_stats_t;
 
 /**

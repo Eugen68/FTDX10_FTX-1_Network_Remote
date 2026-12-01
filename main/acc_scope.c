@@ -52,6 +52,7 @@
 #define ACC_QUEUED        3
 #define ACC_TASK_PRIO     12          // below the USB audio tasks (19, 20)
 #define ACC_TASK_CORE     1
+#define ACC_RESYNC_SHORT  50          // short transfers in a row (about 1 s of them) before a restart
 
 static const char *TAG = "acc_scope";
 
@@ -76,6 +77,7 @@ static void queue_buf(int i)
 static esp_err_t start_spi(void)
 {
     for (int i = 0; i < ACC_QUEUED; i++) {
+        if (s_bufs[i]) continue;           // kept across a restart
         s_bufs[i] = heap_caps_aligned_alloc(4, ACC_BUF_BYTES, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
         if (s_bufs[i] == NULL) {
             ESP_LOGE(TAG, "No DMA memory for the ACC buffers");
@@ -129,6 +131,8 @@ static void acc_task(void *arg)
 
     bool first_row = true;
     uint32_t window_accepted = 0;
+    int64_t last_frame_ms = -1;
+    uint32_t gap_min = UINT32_MAX, gap_max = 0;
     const int64_t ready_ms = esp_timer_get_time() / 1000;
     int64_t window_start_ms = ready_ms;
     acc_scope_row_t row;
@@ -149,6 +153,15 @@ static void acc_task(void *arg)
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_stats.frames++;
             s_stats.last_len = (uint32_t)len;
+            memmove(&s_stats.lens[1], &s_stats.lens[0], sizeof(s_stats.lens) - sizeof(s_stats.lens[0]));
+            s_stats.lens[0] = (uint32_t)len;
+            if (last_frame_ms >= 0) {
+                const uint32_t gap = (uint32_t)(now_ms - last_frame_ms);
+                if (gap < gap_min) gap_min = gap;
+                if (gap > gap_max) gap_max = gap;
+            }
+            last_frame_ms = now_ms;
+            s_stats.short_run = why == ACC_REJ_LENGTH && len < ACC_FRAME_BYTES ? s_stats.short_run + 1 : 0;
             if (why == ACC_OK) {
                 row.seq = s_row.seq + 1;
                 row.ms = (uint32_t)now_ms;
@@ -176,7 +189,27 @@ static void acc_task(void *arg)
         if (now_ms - window_start_ms >= 1000) {
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_stats.fps = window_accepted;
+            s_stats.gap_min_ms = gap_min == UINT32_MAX ? 0 : gap_min;
+            s_stats.gap_max_ms = gap_max;
+            const bool stuck = s_stats.short_run >= ACC_RESYNC_SHORT;
+            if (stuck) {
+                s_stats.short_run = 0;
+                s_stats.resyncs++;
+            }
             xSemaphoreGive(s_lock);
+            gap_min = UINT32_MAX;
+            gap_max = 0;
+            if (stuck) {
+                // Seen on an FTDX10 while FT8 was armed: only short transfers (137 bytes), until Halt. Restart
+                // the SPI slave so that the next frame is taken from its start; /status acc.resyncs counts it.
+                ESP_LOGW(TAG, "ACC: only short transfers (%u bytes): restarting the SPI slave",
+                         (unsigned)s_stats.lens[0]);
+                spi_slave_free(ACC_SPI_HOST);
+                vTaskDelay(pdMS_TO_TICKS(20));
+                if (start_spi() != ESP_OK) {
+                    ESP_LOGE(TAG, "ACC: SPI slave restart failed");
+                }
+            }
             window_accepted = 0;
             window_start_ms = now_ms;
         }
