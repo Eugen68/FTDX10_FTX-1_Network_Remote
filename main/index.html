@@ -676,7 +676,9 @@
   /* Phone / tablet: Hold to talk across the panel, tall enough for a thumb */
   @media (pointer: coarse) {
     :not(.tx-card) > #txPanel #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
-    .tx-card #txPtt { min-height: 3.4rem; font-size: 1.1rem; }
+    /* FTDX10 card: Hold to talk on its own full-width row; TUNE under it, smaller, keeping its colours */
+    .tx-card .tx-action-row #txPtt { flex: 1 1 100%; min-height: 3.8rem; font-size: 1.25rem; }
+    .tx-card .tx-action-row #txTune { flex: 0 0 auto; min-width: 7rem; padding: .45rem 1rem; font-size: .8rem; }
   }
   /* FTX-1: TUNE sits after TUNER ON / OFF and looks like the other buttons of that row, keeping its colours */
   #antennaTunerRow #txTune { min-width: 4.2rem; padding: .35rem .55rem; border-radius: 5px; font-size: .72rem; font-weight: 700;
