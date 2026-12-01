@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: MIT
+# Host tests and the firmware build on every pull request and push to main. No secrets, read-only token.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - name: Playwright (Chromium) for the browser test
+        run: |
+          npm install --no-save --no-audit --no-fund playwright@1.48.2
+          npx playwright install --with-deps chromium
+      - name: Host tests (GEMINI.md list)
+        run: |
+          set -u
+          failed=""
+          for t in host_cat host_ft8 host_tx host_tx_ws host_rigctl host_yaesu_cat host_ui_prefs host_acc \
+                   host_cw host_hn host_rtty host_audio host_calls host_browser; do
+            echo "::group::$t"
+            if bash "test/$t/run.sh"; then echo "$t passed"; else echo "::error::$t failed"; failed="$failed $t"; fi
+            echo "::endgroup::"
+          done
+          if [ -n "$failed" ]; then echo "Failed:$failed"; exit 1; fi
+
+  firmware-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: idf.py build
+        shell: bash
+        run: |
+          . "$IDF_PATH/export.sh"
+          idf.py build
