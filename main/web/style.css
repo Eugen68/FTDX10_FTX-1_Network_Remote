@@ -742,6 +742,12 @@
   #ft8TxControls { flex-wrap: wrap; }
   #ft8TxControls[hidden] { display: none; }
   #ft8TxControls input[type="number"] { width: 4.2rem; }
+  #ft8LogControls { flex-wrap: wrap; }
+  #ft8LogEntry { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+  #ft8LogEntry[hidden] { display: none; }
+  #ft8LogDownload { text-decoration: none; }
+  #ft8LogDownload[hidden] { display: none; }
+  #ft8LogSave.ft8-log-ready { color: #0f172a; background: #22c55e; border-color: #22c55e; }
   .acc-only { display: none; }
   body.has-acc .acc-only { display: inline-flex; }
   .scope-source-controls { display: inline-flex; align-items: center; gap: .35rem; margin: 0 .4rem; }
