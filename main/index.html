@@ -5276,7 +5276,9 @@ ft8Tx.Arm.addEventListener('click', async () => {
   ft8Pending = txNetworkQuiet = true;
   ft8Tx.Info.textContent = "Preparing FT8…";
   updateTxControls();
-  await devicePoll;
+  // As for PTT: wait for the poll in flight at most PTT_POLL_WAIT_MS. On a slow link (VPN, 48 kHz audio)
+  // a poll can take seconds, and FT8 could then miss its slot.
+  await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
   if (!ft8Pending || socket !== txSocket || !activeTxPage()) {
     ft8Pending = false;
     txNetworkQuiet = txKeyed || txStopping;
