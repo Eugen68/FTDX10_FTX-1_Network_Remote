@@ -63,7 +63,7 @@ The firmware recognises the radio from its answer to the CAT command `ID;` and l
 | USB audio (measured) | UAC 1.0, 48 kHz / 44.1 kHz, 2 ch, 16 bit; L = MAIN, R = SUB | UAC 1.0, 18 formats from 8 to 48 kHz, 1 or 2 ch, 8 or 16 bit; 48 kHz 2 ch 16 bit is used |
 | USB descriptor | fits the default 256-byte control buffer | larger: needs `CONFIG_USB_HOST_CONTROL_TRANSFER_MAX_SIZE=2048` (set in `sdkconfig.defaults`) |
 
-Both radios connect the same way: one USB cable carries the two CP210x serial ports (the CAT one is found automatically) and the USB audio codec. The browser page adapts to the radio it reports: on the FTDX10 the SUB receiver controls, the SUB scope and the SUB FT8 decoder are hidden, and the 2 m / 70 cm band buttons and the C4FM modes are not shown.
+Both radios connect the same way: one USB cable carries the two CP210x serial ports (the CAT one is found automatically) and the USB audio codec. The browser page adapts to the radio it reports: on the FTDX10 the SUB receiver controls, the SUB scope and the SUB FT8 decoder are hidden, and 2 m / 70 cm and the C4FM modes are not offered. Each receiver card has a **BAND** and a **MODE** list on one row: BAND shows the band of the current frequency (— outside the amateur bands) and jumps to a band's usual frequency; MODE lists all of the radio's modes.
 
 A radio that answers `ID;` with a model the firmware does not know gets a read-only profile: its frequency and mode are shown, but nothing is ever sent to it except read commands.
 
@@ -400,6 +400,10 @@ radio, and the change is refused while the radio transmits.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
+The receiver boxes **AF GAIN / SQL**, **MANUAL NOTCH**, **FRONT END**, **NOISE / DNR / DNF** and **WIDTH / IF SHIFT**
+open and close like the DSP settings panel: tap or click their title bar (▼ open, ▶ closed). Each box keeps its
+state in this browser (open by default); **Reset UI settings** opens them all again.
+
 Below the notch, each receiver has a **FRONT END** row read from the radio every 5 s and after each change:
 
 - **AMP** (MAIN only): IPO / AMP1 / AMP2. On the FTX-1 the CAT pre-amp command is per band and follows MAIN's frequency: IPO / AMP1 / AMP2 on HF and 50 MHz, OFF / ON on VHF and on UHF. The FTX-1 keeps a separate IPO for SUB, but CAT reaches only MAIN's, so set SUB's on the radio.
@@ -444,7 +448,7 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
   with the active one framed in green. There is no separate VFO-B card on the FTDX10: the right column is
-  **TX & RX SETTINGS** instead, with the TX panel and, under it, the FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
+  **TX & RX SETTINGS** instead, with the TX panel and, under it, the AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
 - FT8, the scope and recordings follow the active VFO.
 - **Remote PTT (and FT8 transmit) works on VFO-A only**: with VFO-B active the TX panel reports
   "Select VFO-A (A/B) for remote PTT", and VFO-B becoming active while transmitting releases PTT.
@@ -602,6 +606,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
   **Auto** (the ACC scope when its data arrives, otherwise the audio scope), **Audio**, **ACC**. Click or tap on the
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
+- Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
+  ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
+  frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
 - While the ACC scope is shown, a **SPAN** selector (1 kHz – 1 MHz) in the MAIN scope header sets the radio's scope
   span over CAT (`SS05…`); it shows the span the radio reports in its scope data, so it also follows the radio's own knob.
   Beside it, a **LEVEL** slider (−30 to +30 dB in 0.5 dB steps) sets the radio's scope LEVEL (`SS04…`) and shows
@@ -1043,7 +1050,10 @@ confirmed. Set the radio's modulation gain locally and use the microphone slider
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
-spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The browser sends
+spans the panel and is taller. The keys and the button are the same PTT, with the same protections. Next to TUNE, a
+phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
+open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
+choice is saved in this browser. The browser sends
 microphone audio only while it holds PTT and the firmware confirms it is the keyed owner. RX playback
 is muted during remote TX and resumes after confirmed RX or after USB input restarts if it was paused. A release, focus loss, or ended microphone track releases PTT. Audio
 packets never refresh the control heartbeat. The other automatic stops described above apply to voice.
