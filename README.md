@@ -1239,6 +1239,7 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 - The finished QSO is **logged by itself** (see "FT8 QSO log").
 - Each of your transmissions appears **in red** at the top of the decode list (slot UTC, `TX`, audio Hz,
   message), on the receiver you transmit on.
+- Stations **calling you** (messages that start with your call) are marked in yellow on an amber background.
 - Another station calling during the QSO is not answered.
 - **Halt** stops everything. **Clear QSO** forgets the current QSO: it stops a message armed for that
   station (not a CQ), empties the QSO and log fields and puts your CQ back in the message.

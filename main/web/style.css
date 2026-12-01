@@ -853,6 +853,9 @@
   }
   /* Our own transmissions in the decode list */
   .ft8-table tr.ft8-own-tx td { color: #fca5a5; background: rgba(127, 29, 29, .45); font-weight: bold; }
+  /* Stations calling us (the message starts with our call) */
+  .ft8-table tr.ft8-to-me td { background: rgba(161, 98, 7, .45); }
+  .ft8-table tr.ft8-to-me td:nth-child(6) { color: #fde047; font-weight: bold; }
   .ft8-placeholder {
     color: #475569;
     text-align: center;
