@@ -872,6 +872,14 @@
   .dec-panel:not([data-dec="ft8"]) .dec-ft8, .dec-panel:not([data-dec="cw"]) .dec-cw,
   .dec-panel:not([data-dec="rtty"]) .dec-rtty { display: none !important; }
   body:not(.uses-ft8) .dec-any-ft8, body:not(.uses-cw) .dec-any-cw, body:not(.uses-rtty) .dec-any-rtty { display: none !important; }
+  body:not(.uses-cw):not(.uses-rtty) .dec-any-text { display: none !important; }
+  .ham-call { cursor: pointer; white-space: nowrap; }
+  .ham-call-known { color: #4ade80; }
+  .ham-call-formatonly { color: #fbbf24; }
+  .ham-call-own { color: #fb923c; }
+  .ham-call-sender { font-weight: 800; }
+  .ham-call.copied::after { content: " COPIED"; color: #94a3b8; font-size: .68em; font-weight: normal; }
+  .dec-mycall { width: 5.2em; }
   .rtty-mark { width: 4.6em; }
 
   /* Control Card (Left / Right Column Hardware Panels) */
@@ -1615,6 +1623,8 @@
               <input type="number" class="ft8-dtcorr rtty-mark" id="rttyMark" min="300" max="2800" step="5" value="2125"></label>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRevBtn" title="RTTY: reverse (Mark is the higher tone). With RIG it is relative to the radio's POLARITY-RX">REV</button>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRigBtn" title="RTTY: use the radio's MARK FREQUENCY (and POLARITY-RX on the FTDX10), read from the radio">RIG</button>
+            <label class="ft8-dtcorr-label dec-any-text" title="Your callsign is excluded from the received-station score. Saved in this browser">My call
+              <input type="text" class="ft8-dtcorr dec-mycall" id="decMyCall" maxlength="20" autocomplete="off" spellcheck="false"></label>
             <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 5.7 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
@@ -6717,8 +6727,13 @@ function cwOnMessage(m) {
     let done = c.doneEl.textContent;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
     if (m.commit) done += (done && !/\s$/.test(done) ? ' ' : '') + m.commit;
-    if (done.length > CW_MAX_TEXT) done = done.slice(done.length - CW_MAX_TEXT);
+    if (done.length > CW_MAX_TEXT) {
+      const trimmed = done.length - CW_MAX_TEXT;
+      done = done.slice(trimmed);
+      decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
+    }
     if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
+    decRenderConfirmed(c.doneEl, done, c.idx);
     c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) ? ' ' : '') + m.pending : '';
     c.hz = m.hz || null;
     cwShowTone(c);
@@ -6795,6 +6810,7 @@ const CW_QSY_BREAK_HZ = 150;
 function cwQsy(idx) {
   if (!cwReady || !cwSettings.on[idx] || !cwWorker) return;
   const c = cwChans[idx];
+  decResetCall(idx, c.doneEl.textContent);
   c.fixedHz = null;          // a tone chosen on the scope belonged to the old station
   c.hz = null;
   c.pendingEl.textContent = '';
@@ -6895,7 +6911,7 @@ cwPitchInput.addEventListener('change', () => {
 });
 cwChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => cwSetTone(c.idx, null));
-  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; cwShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
 });
 
 // 4th-order Butterworth low-pass (two biquads) against aliasing, then linear interpolation to 9600 Hz
@@ -7047,8 +7063,13 @@ function rttyOnMessage(m) {
     let done = c.doneEl.textContent;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
     if (m.commit) done = (done + m.commit).replace(/\n{2,}/g, '\n');
-    if (done.length > CW_MAX_TEXT) done = done.slice(done.length - CW_MAX_TEXT);
+    if (done.length > CW_MAX_TEXT) {
+      const trimmed = done.length - CW_MAX_TEXT;
+      done = done.slice(trimmed);
+      decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
+    }
     if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
+    decRenderConfirmed(c.doneEl, done, c.idx);
     if (m.pending !== null && m.pending !== undefined) c.pendingEl.textContent = m.pending;
     rttyShowInfo();
     if (nearBottom) c.box.scrollTop = c.box.scrollHeight;
@@ -7318,6 +7339,7 @@ function rttyTrackRx() {
     const c = rttyChans[idx];
     const changed = c.rxFreq > 0 && (Math.abs(f - c.rxFreq) >= CW_QSY_BREAK_HZ || m !== c.rxMode);
     if (changed) {
+      decResetCall(idx, c.doneEl.textContent);
       c.pendingEl.textContent = '';
       if (c.fixedLow) { c.fixedLow = null; rttyApply(); }   // a new centre restarts the worker's stream
       else rttyWorker?.postMessage({ type: 'qsy', ch: idx });
@@ -7371,12 +7393,379 @@ rttyRigBtn.addEventListener('click', () => {
 rttyChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => { if (c.fixedLow) rttySetLow(c.idx, null); });
   c.atuneBtn.addEventListener('click', () => rttyAtune(c.idx));
-  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; rttyShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); rttyShowInfo(); });
 });
 
 rttyReady = true;
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', rttyApply);
 else rttyApply();
+
+// ---- HamCallsign JavaScript port (MIT; source commit be00a709e2cc16dbb4eb59c16e0c491cfd89239f) ----
+// Rule source: HamCallsign/Callsign.cs. The no-database format is the Android HomeCallRegex.
+const HAMCALL_HOME_RE = /^(?:[A-Z]{1,2}|[0-9][A-Z])[0-9][A-Z]{1,4}$/;
+const HAMCALL_LETTER_DIGIT_RE = /^[A-Z][0-9][0-9][A-Z]{1,4}$/;
+const HAMCALL_DIGIT_LETTER_LETTER_RE = /^[0-9][A-Z]{2}[0-9][A-Z]{1,4}$/;
+const HAMCALL_COUNTRY_PREFIX_RE = /^(?=.*[A-Z])[A-Z0-9]{1,4}$/;
+const HAMCALL_NEUTRAL_SUFFIXES = new Set(['P','M','QRP','A','B','LH','J','R']);
+const HAMCALL_MOBILE_SUFFIXES = new Set(['MM','AM']);
+const HAMCALL_PUNCTUATION = ".,;:!?\'\"()< >-=+".replace(" ", "");
+function hamCallTrim(word) {
+  let a = 0, b = word.length;
+  const punct = HAMCALL_PUNCTUATION;
+  while (a < b && (punct.indexOf(word[a]) >= 0 || word[a] === '/')) a++;
+  while (b > a && (punct.indexOf(word[b - 1]) >= 0 || word[b - 1] === '/')) b--;
+  return { start: a, length: b - a };
+}
+function hamCallAndroidFormat(text) {
+  return typeof text === 'string' && text.length >= 3 && text.length <= 10 && HAMCALL_HOME_RE.test(text);
+}
+function hamCallExtendedPrefixLength(part) {
+  if (part.length < 4 || part.length > 10) return 0;
+  if (HAMCALL_LETTER_DIGIT_RE.test(part)) return 2;
+  if (HAMCALL_DIGIT_LETTER_LETTER_RE.test(part)) return 3;
+  return 0;
+}
+function hamCallChangeDistrict(call, digit) {
+  for (let i = 1; i < call.length; i++) {
+    if (/[0-9]/.test(call[i])) return call.slice(0, i) + digit + call.slice(i + 1);
+  }
+  return call;
+}
+// Port of Callsign.PrefixLookupKey: /MM and /AM deliberately have no DXCC country.
+function hamCallPrefixLookupKey(call) {
+  if (call.suffix && HAMCALL_MOBILE_SUFFIXES.has(call.suffix)) return null;
+  if (call.countryPrefix) return call.countryPrefix;
+  if (call.suffix && /^[0-9]$/.test(call.suffix)) return hamCallChangeDistrict(call.homeCall, call.suffix);
+  if (call.suffix && !HAMCALL_NEUTRAL_SUFFIXES.has(call.suffix) && HAMCALL_COUNTRY_PREFIX_RE.test(call.suffix)) return call.suffix;
+  return call.homeCall;
+}
+function hamCallParse(word, cty) {
+  if (typeof word !== 'string' || !word || word.length > 20) return null;
+  const w = word.trim().toUpperCase();
+  if (w.length < 3) return null;
+  const isHome = (part) => hamCallAndroidFormat(part) ||
+    (!!cty && hamCallExtendedPrefixLength(part) > 0 &&
+      cty.prefixMatchLength(part) >= hamCallExtendedPrefixLength(part));
+  if (w.indexOf('/') < 0) {
+    if (!isHome(w)) return null;
+    const c = { full:w, homeCall:w, countryPrefix:null, suffix:null };
+    c.prefixLookupKey = hamCallPrefixLookupKey(c);
+    return c;
+  }
+  const parts = w.split('/');
+  if (parts.length > 3 || parts.some((p) => !p)) return null;
+  let home = -1;
+  for (let i = 0; i < parts.length; i++) {
+    if (!isHome(parts[i])) continue;
+    if (home < 0 || parts[i].length > parts[home].length) home = i;
+  }
+  if (home < 0) return null;
+  let prefix = null, suffix = null;
+  for (let i = 0; i < parts.length; i++) {
+    if (i === home) continue;
+    const p = parts[i];
+    if (i < home) {
+      if (prefix !== null || !HAMCALL_COUNTRY_PREFIX_RE.test(p) || p.length >= parts[home].length) return null;
+      prefix = p;
+    } else {
+      const ok = HAMCALL_NEUTRAL_SUFFIXES.has(p) || HAMCALL_MOBILE_SUFFIXES.has(p) ||
+        /^[0-9]$/.test(p) || (HAMCALL_COUNTRY_PREFIX_RE.test(p) && p.length < parts[home].length);
+      if (!ok || suffix !== null) return null;
+      suffix = p;
+    }
+  }
+  const c = { full:w, homeCall:parts[home], countryPrefix:prefix, suffix };
+  c.prefixLookupKey = hamCallPrefixLookupKey(c);
+  return c;
+}
+// Port of CtyDatabase.cs: entity header, aliases, exact-call entries, zone overrides and longest prefix.
+function hamCallParseAlias(alias) {
+  let end = 0;
+  while (end < alias.length && "()[]<>{}~".indexOf(alias[end]) < 0) end++;
+  const key = alias.slice(0, end).toUpperCase();
+  const between = (open, close) => {
+    const a = alias.indexOf(open), b = alias.indexOf(close, a + 1);
+    return a >= 0 && b > a ? alias.slice(a + 1, b) : null;
+  };
+  const cq = between('(', ')'), itu = between('[', ']'), cont = between('{', '}');
+  return { key, cq: cq !== null && /^-?\d+$/.test(cq) ? Number(cq) : null,
+    itu: itu !== null && /^-?\d+$/.test(itu) ? Number(itu) : null, continent:cont };
+}
+function hamCallLoadCty(text) {
+  const db = { prefixes:new Map(), exact:new Map(), maxPrefixLength:0, entityCount:0 };
+  let current = null, skip = false, aliases = '';
+  const addAliases = (entity, list) => {
+    list.replace(/;$/, '').split(',').forEach((raw) => {
+      const a = hamCallParseAlias(raw.trim());
+      if (!a.key) return;
+      const e = Object.assign({}, entity, {
+        cqZone:a.cq === null ? entity.cqZone : a.cq,
+        ituZone:a.itu === null ? entity.ituZone : a.itu,
+        continent:a.continent === null ? entity.continent : a.continent
+      });
+      if (a.key[0] === '=') {
+        const exact = a.key.slice(1);
+        if (exact !== 'VERSION') db.exact.set(exact, e);
+      } else {
+        db.prefixes.set(a.key, e);
+        db.maxPrefixLength = Math.max(db.maxPrefixLength, a.key.length);
+      }
+    });
+  };
+  String(text || '').split(/\r?\n/).forEach((line) => {
+    if (!line) return;
+    if (!/^\s/.test(line)) {
+      const c = line.split(':');
+      if (c.length < 8) { current = null; return; }
+      const prefix = c[7].trim();
+      skip = prefix.startsWith('*');
+      current = { name:c[0].trim(), primaryPrefix:prefix, continent:c[3].trim(),
+        cqZone:parseInt(c[1],10)||0, ituZone:parseInt(c[2],10)||0,
+        latitude:parseFloat(c[4])||0, longitude:-(parseFloat(c[5])||0), utcOffset:-(parseFloat(c[6])||0) };
+      if (!skip) db.entityCount++;
+      aliases = '';
+    } else if (current) {
+      aliases += line.trim();
+      if (line.trimEnd().endsWith(';')) {
+        if (!skip) addAliases(current, aliases);
+        aliases = '';
+      }
+    }
+  });
+  db.prefixMatchLength = (call) => {
+    if (db.exact.has(call)) return call.length;
+    for (let n = Math.min(db.maxPrefixLength, call.length); n > 0; n--)
+      if (db.prefixes.has(call.slice(0,n))) return n;
+    return 0;
+  };
+  db.lookupPrefix = (text) => {
+    if (typeof text !== 'string' || !text.trim()) return null;
+    const call = text.trim().toUpperCase();
+    if (db.exact.has(call)) return db.exact.get(call);
+    for (let n = Math.min(db.maxPrefixLength, call.length); n > 0; n--)
+      if (db.prefixes.has(call.slice(0,n))) return db.prefixes.get(call.slice(0,n));
+    return null;
+  };
+  db.lookup = (call) => {
+    if (typeof call === 'string') {
+      const parsed = hamCallParse(call, db);
+      return parsed ? db.lookup(parsed) : null;
+    }
+    if (!call) return null;
+    if (db.exact.has(call.full)) return db.exact.get(call.full);
+    const key = call.prefixLookupKey;
+    if (key === null) return null;
+    if (db.exact.has(key)) return db.exact.get(key);
+    return db.lookupPrefix(key);
+  };
+  return db;
+}
+// Port of MasterScp.cs. Only # and ! lines are comments; no LoTW list is used in this page.
+function hamCallLoadMaster(text) {
+  const calls = new Set();
+  String(text || '').split(/\r?\n/).forEach((line) => {
+    const t = line.trim();
+    if (t && t[0] !== '#' && t[0] !== '!') calls.add(t.toUpperCase());
+  });
+  return { calls, count:calls.size, contains:(call) => !!call && (calls.has(call.full) || calls.has(call.homeCall)) };
+}
+// Port of CallsignRecognizer.Recognize. A missing database means Android-format only.
+function hamCallRecognize(word, myCall, data) {
+  if (!word) return null;
+  const trimmed = hamCallTrim(word);
+  if (trimmed.length < 3) return null;
+  const core = word.slice(trimmed.start, trimmed.start + trimmed.length);
+  const call = hamCallParse(core, data && data.cty);
+  if (!call) return null;
+  const known = !!(data && data.master && data.master.contains(call));
+  const mine = myCall ? hamCallParse(String(myCall).trim(), data && data.cty) : null;
+  const status = mine && mine.homeCall === call.homeCall ? 'Own' : known ? 'Known' : 'FormatOnly';
+  return { callsign:call, status, entity:data && data.cty ? data.cty.lookup(call) : null,
+    start:trimmed.start, length:trimmed.length };
+}
+// Port of Words.Split + CallsignHighlighter: separators and punctuation stay as plain text.
+function hamCallSplitText(text, myCall, data) {
+  const source = String(text || ''), out = [];
+  let last = 0, m;
+  const re = /[^ \n\r\t]+/g;
+  while ((m = re.exec(source))) {
+    const match = hamCallRecognize(m[0], myCall, data);
+    if (!match) continue;
+    const a = m.index + match.start, b = a + match.length;
+    if (a > last) out.push({ text:source.slice(last,a), match:null });
+    out.push({ text:source.slice(a,b), match });
+    last = b;
+  }
+  if (last < source.length) out.push({ text:source.slice(last), match:null });
+  return out;
+}
+// ---- end of HamCallsign JavaScript port ----
+
+const HAMCALL_COMMIT = 'be00a709e2cc16dbb4eb59c16e0c491cfd89239f';
+const HAMCALL_ASSETS = {
+  cty: { path:'/gh/Eugen68/HamCallsign@' + HAMCALL_COMMIT + '/src/HamCallsign/Data/cty.dat',
+    sha:'a721943c597551a6c9b8bc358d10cd3767d507df68a55738b8a51923013ec487', size:104992 },
+  master: { path:'/gh/Eugen68/HamCallsign@' + HAMCALL_COMMIT + '/src/HamCallsign/Data/master.scp',
+    sha:'0e7cf17797bd02c3c652dcfdcab30fd0c69ddbefcadee265840d174eb5382c47', size:309364 }
+};
+const HAMCALL_CACHE = 'hamcallsign-v1';
+let hamCallData = null, hamCallLoadPromise = null, hamCallLoadState = 'idle';
+async function hamCallSha256(buf) {
+  const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
+  return Array.from(hash, (b) => b.toString(16).padStart(2,'0')).join('');
+}
+async function hamCallFetchAsset(key) {
+  const a = HAMCALL_ASSETS[key], url = 'https://cdn.jsdelivr.net' + a.path;
+  let cache = null;
+  try { cache = await caches.open(HAMCALL_CACHE); } catch (e) { /* Cache Storage unavailable: fetch and verify */ }
+  if (cache) {
+    try {
+      const hit = await cache.match(url);
+      if (hit) {
+        const buf = await hit.arrayBuffer();
+        if (buf.byteLength === a.size && await hamCallSha256(buf) === a.sha) return new TextDecoder('utf-8').decode(buf);
+        await cache.delete(url);
+      }
+    } catch (e) { /* network fallback */ }
+  }
+  const response = await fetch(url, { mode:'cors', credentials:'omit' });
+  if (!response.ok) throw new Error(key + ' download failed (' + response.status + ')');
+  const buf = await response.arrayBuffer();
+  if (buf.byteLength !== a.size || await hamCallSha256(buf) !== a.sha)
+    throw new Error(key + ': size or SHA-256 mismatch; data refused');
+  if (cache) {
+    try { await cache.put(url, new Response(buf.slice(0), { headers:{'Content-Type':'text/plain; charset=utf-8'} })); }
+    catch (e) { /* cache full: verified data remains usable in this session */ }
+  }
+  return new TextDecoder('utf-8').decode(buf);
+}
+function hamCallRefreshVisible() {
+  if (typeof cwChans !== 'undefined') cwChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
+  if (typeof rttyChans !== 'undefined') rttyChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
+}
+function hamCallEnsureData() {
+  if (hamCallData || hamCallLoadPromise || hamCallLoadState === 'error') return hamCallLoadPromise;
+  hamCallLoadState = 'loading';
+  hamCallLoadPromise = Promise.all([hamCallFetchAsset('cty'), hamCallFetchAsset('master')]).then((files) => {
+    const cty = hamCallLoadCty(files[0]), master = hamCallLoadMaster(files[1]);
+    hamCallData = { cty, master };
+    hamCallLoadState = 'ready';
+    hamCallRefreshVisible();
+    if (typeof cwShowInfo === 'function') cwShowInfo();
+    if (typeof rttyShowInfo === 'function') rttyShowInfo();
+    return hamCallData;
+  }).catch((error) => {
+    hamCallLoadState = 'error';
+    hamCallLoadPromise = null;
+    console.warn('HamCallsign country/callsign data unavailable; using Android-format recognition only:', error);
+    hamCallRefreshVisible();
+    if (typeof cwShowInfo === 'function') cwShowInfo();
+    if (typeof rttyShowInfo === 'function') rttyShowInfo();
+    return null;
+  });
+  return hamCallLoadPromise;
+}
+
+const DEC_CALL_KEY = 'ftx1.mycall';
+const decCallState = [{from:0},{from:0}];
+const decMyCallInput = document.getElementById('decMyCall');
+try { decMyCallInput.value = localStorage.getItem(DEC_CALL_KEY) || ''; } catch(e) {}
+function decResetCall(idx, confirmedText) {
+  decCallState[idx].from = String(confirmedText || '').length;
+}
+function decFindCalls(text) {
+  const scores = new Map(), lastLine = new Map();
+  let latestDeCall = null;
+  const lines = String(text || '').toUpperCase().split(/[\r\n]+/);
+  lines.forEach((line, lineNo) => {
+    const tokens = line.match(/\S+/g) || [];
+    const parsed = tokens.map((t) => hamCallRecognize(t, decMyCallInput.value, hamCallData));
+    let cqContext = -1;
+    for (let i = 0; i < tokens.length; i++) {
+      const bareTrim = hamCallTrim(tokens[i]);
+      const bare = tokens[i].slice(bareTrim.start, bareTrim.start + bareTrim.length).toUpperCase();
+      if (bare === 'CQ') { cqContext = i; continue; }
+      const match = parsed[i], call = match && match.callsign.full;
+      if (!call) continue;
+      if (!scores.has(call)) scores.set(call, 0);
+      lastLine.set(call, lineNo);
+      let add = 1;
+      const previousTrim = tokens[i - 1] ? hamCallTrim(tokens[i - 1]) : {start:0,length:0};
+      const previous = tokens[i - 1] ? tokens[i - 1].slice(previousTrim.start, previousTrim.start + previousTrim.length).toUpperCase() : '';
+      if (previous === 'DE') { add = 4; latestDeCall = call; }
+      else if (cqContext >= 0 && i - cqContext <= 4) add = 2;
+      else if (parsed[i - 1] && parsed[i - 1].callsign.full === call) add = 2;
+      if (match.status === 'Own') add = -5;
+      scores.set(call, scores.get(call) + add);
+      cqContext = -1;
+    }
+  });
+  const newest = lines.length - 1;
+  const calls = Array.from(scores.entries()).map(([call,score]) => ({
+    call, score:score * Math.pow(0.85, newest - (lastLine.get(call) || 0))
+  })).sort((a,b) => b.score-a.score || a.call.localeCompare(b.call));
+  const best = calls[0], explicit = latestDeCall && calls.find((c) => c.call === latestDeCall);
+  const sender = explicit && explicit.score >= 4 ? explicit.call : best && best.score >= 4 ? best.call : null;
+  return { sender, calls };
+}
+function decRenderConfirmed(el, confirmedText, idx) {
+  const text = String(confirmedText || '');
+  const scoreStart = Math.max(decCallState[idx].from, text.length - 400);
+  const sender = decFindCalls(text.slice(scoreStart)).sender;
+  const parts = hamCallSplitText(text, decMyCallInput.value, hamCallData);
+  const fragment = document.createDocumentFragment();
+  let renderedAt = 0;
+  parts.forEach((part) => {
+    const partStart = renderedAt;
+    renderedAt += part.text.length;
+    if (!part.match) {
+      fragment.appendChild(document.createTextNode(part.text));
+      return;
+    }
+    const match = part.match, call = match.callsign;
+    const span = document.createElement('span');
+    span.className = 'ham-call ham-call-' + match.status.toLowerCase();
+    if (sender && call.full === sender && partStart >= scoreStart) span.classList.add('ham-call-sender');
+    span.textContent = part.text;
+    span.dataset.call = call.full;
+    span.dataset.home = call.homeCall;
+    const entity = match.entity;
+    const status = match.status === 'Known' ? 'in MASTER.SCP'
+      : match.status === 'Own' ? 'your call' : 'unknown: maybe a decoding error';
+    const country = entity
+      ? 'Country: ' + entity.name + '; continent: ' + entity.continent + '; CQ zone: ' + entity.cqZone + '; ITU zone: ' + entity.ituZone
+      : hamCallLoadState === 'ready' ? 'Country: unknown; no DXCC prefix match'
+        : 'country data not loaded';
+    span.title = country + '. Status: ' + status + '. Click: copy full callsign. Double-click: open QRZ.com.';
+    span.setAttribute('role','link');
+    fragment.appendChild(span);
+  });
+  el.replaceChildren(fragment);
+}
+function decBindCallActions(el) {
+  if (el.dataset.hamCallActions === '1') return;
+  el.dataset.hamCallActions = '1';
+  el.addEventListener('click', (event) => {
+    const span = event.target.closest && event.target.closest('.ham-call');
+    if (!span || !el.contains(span) || !navigator.clipboard || !navigator.clipboard.writeText) return;
+    navigator.clipboard.writeText(span.dataset.call).then(() => {
+      span.classList.add('copied');
+      setTimeout(() => span.classList.remove('copied'), 850);
+    }).catch(() => {});
+  });
+  el.addEventListener('dblclick', (event) => {
+    const span = event.target.closest && event.target.closest('.ham-call');
+    if (!span || !el.contains(span)) return;
+    event.preventDefault();
+    if (span.dataset.home) window.open('https://www.qrz.com/db/' + span.dataset.home, '_blank', 'noopener,noreferrer');
+  });
+}
+document.querySelectorAll('.cw-done').forEach(decBindCallActions);
+decMyCallInput.addEventListener('change', () => {
+  decMyCallInput.value = decMyCallInput.value.trim().toUpperCase().slice(0,20);
+  try { localStorage.setItem(DEC_CALL_KEY, decMyCallInput.value); } catch(e) {}
+  hamCallRefreshVisible();
+});
 
 // ============================================================================
 // Decoder selector: one decoder per receiver (OFF, FT8, CW, RTTY). Choosing one starts it.
@@ -7421,6 +7810,14 @@ function decFt8Changed(idx) {
 }
 
 function decChoose(idx, kind) {
+  if (kind === 'cw' || kind === 'rtty') hamCallEnsureData();
+  const current = decCurrent(idx);
+  if (current !== kind) {
+    const text = kind === 'rtty' ? rttyChans[idx].doneEl.textContent
+      : kind === 'cw' ? cwChans[idx].doneEl.textContent
+      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].doneEl.textContent;
+    decResetCall(idx, text);
+  }
   const f = ft8Chans[idx];
   if (f.enabled !== (kind === 'ft8')) {
     setFt8Decoder(f, kind === 'ft8');
@@ -8950,6 +9347,7 @@ const RT_STEP_S = { fast: 2, normal: 4, precise: 8 };
 const RT_PREVIEW_MS = 2000;
 const RT_BUF = RT_WINDOW + 20 * RT_RATE;            // kept audio: a window and the steps behind it
 const RT_RETUNE_HZ = 20;                            // a larger move of the tones restarts the stream
+const RT_GAP = 2 * RT_RATE;                         // no character for 2 s: the next text starts after a space
 const rtHop = (s) => Math.min(Math.max(Math.round(s * RT_RATE / RT_OUT_HOP), 1), RT_WINDOW / RT_OUT_HOP) * RT_OUT_HOP;
 
 // ---- Front end (port of RttyFrontEnd.cs): the pair centred on `centre` Hz -> complex baseband, low-pass
@@ -9141,6 +9539,22 @@ function rtIta2(state, codes) {
   return text.replace(/\x07/g, '').replace(/\r/g, '');
 }
 
+// ITA2 for confirmed tokens. A pause on air (no printed character for `gap` samples) becomes a space, so
+// the next over does not run into the last word ("YO3YX" then "RST 599" gave "YO3YXRST 599").
+// state.lastSample / state.lastChar carry across calls.
+function rtIta2Gaps(state, tokens, gap) {
+  let text = '';
+  for (const t of tokens) {
+    const ch = rtIta2(state, [t.code]);
+    if (!ch) continue;
+    if (state.lastSample !== undefined && t.sample - state.lastSample > gap &&
+        !/\s/.test(state.lastChar) && !/^\s/.test(ch)) text += ' ';
+    text += ch;
+    state.lastSample = t.sample; state.lastChar = ch.slice(-1);
+  }
+  return text;
+}
+
 // Mirror-pad to `length` (numpy "symmetric"), for the preview of a tail shorter than a window
 function rtMirror(x, length) {
   if (x.length >= length) return x.subarray(x.length - length);
@@ -9211,7 +9625,7 @@ async function rtProcess(c) {
     c.nextWin = start + rtHop(RT_STEP_S[rtCfg.stream] || RT_STEP_S.normal);
     if (committed.length) c.lastCommitted = committed[committed.length - 1].sample;
     rtDrop(c, c.lastWin);
-    const commit = rtIta2(c.ita2, committed.map((t) => t.code));
+    const commit = rtIta2Gaps(c.ita2, committed, RT_GAP);
     // The grey text shown so far may hold what was just confirmed: until the next preview, show only the
     // merger's tokens still waiting
     const after = Math.max(c.merger.cutoff, c.lastCommitted + RT_TOL);

@@ -15,7 +15,7 @@ const code = section('const CW_QSY_BREAK_HZ', '// ---- end of the QSY tracking')
 
 const rx = [{ f: 0, m: '' }, { f: 0, m: '' }];
 const sent = [];
-const chan = (idx) => ({ idx, fixedHz: null, hz: null, rxFreq: 0, rxMode: '', pendingEl: { textContent: '' } });
+const chan = (idx) => ({ idx, fixedHz: null, hz: null, rxFreq: 0, rxMode: '', pendingEl: { textContent: '' }, doneEl: { textContent: '' } });
 const context = vm.createContext({
   cwReady: true,
   cwSettings: { on: [true, false] },
@@ -24,6 +24,7 @@ const context = vm.createContext({
   rxFreq: (idx) => rx[idx].f,
   rxMode: (idx) => rx[idx].m,
   cwShowTone: () => {},
+  decResetCall: () => {},
 });
 vm.runInContext(code, context);
 const poll = (f, m, idx = 0) => { rx[idx].f = f; rx[idx].m = m; const n = sent.length; context.cwTrackRx(); return sent.length - n; };
