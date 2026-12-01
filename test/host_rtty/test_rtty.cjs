@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const page = fs.readFileSync(require('node:path').join(__dirname, '../../main/index.html'), 'utf8');
+const page = require('../page.cjs');
 const script = (id) => {
   const a = page.indexOf('<script type="text/plain" id="' + id + '">');
   assert.ok(a >= 0, id);

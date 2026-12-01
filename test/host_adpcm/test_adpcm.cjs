@@ -1,12 +1,12 @@
 /* SPDX-License-Identifier: MIT */
-// The page's ADPCM decoder (cut out of main/index.html) against the board's encoder (main/adpcm.c, via gen.c):
+// The page's ADPCM decoder (cut out of the page, main/web/) against the board's encoder (main/adpcm.c, via gen.c):
 // bit-exact with the C reference decoder, the same output whatever the network splits, and a good SNR.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
 const dir = process.argv[2];
-const page = fs.readFileSync(path.join(__dirname, '../../main/index.html'), 'utf8');
+const page = require('../page.cjs');
 const cut = (from, to) => { const a = page.indexOf(from), b = page.indexOf(to, a); assert.ok(a >= 0 && b > a, from); return page.slice(a, b); };
 const src = cut('function concat(a, b) {', '\n}\n') + '\n}\n' +
   cut('const ADPCM_STEPS = [', 'function decode(bytes, ch, width) {') +

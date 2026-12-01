@@ -1,0 +1,512 @@
+// SPDX-License-Identifier: MIT
+// ============================================================================
+// FT8 Full-Stack Real-Time Browser-Side Decoder Module
+// JavaScript implementation written for this project, with the specifications and
+// implementations of the open-source projects below as reference.
+//
+// Protocol constants and data tables are derived from the following
+// open-source projects — gratitude to their authors:
+//
+//   ft8_lib  by Karlis Goba (YL3JG)
+//     https://github.com/kgoba/ft8_lib  (MIT License)
+//     Source of: LDPC(174,91) parity-check matrices (NM / MN), CRC-14
+//     polynomial (0x2757), 8-FSK Gray code mapping, and 77-bit message
+//     unpacking tables.
+//
+//   WSJT-X  by Joe Taylor (K1JT), Steve Franke (K9AN), Bill Somerville (G4WJS)
+//     et al.  https://wsjt.sourceforge.io/  (GNU GPL v3)
+//     Source of: FT8 protocol specification — Costas array [3,1,4,0,6,5,2],
+//     77-bit message format, LDPC(174,91) code parameters, and
+//     15-second transmission timing.
+//
+// To the best of the author's knowledge no source code from either project
+// was copied verbatim; the signal-processing logic (STFT, sync search, LLR
+// extraction, BP decoder) was written for this project.  The protocol
+// constants above are re-used because interoperability requires exact
+// agreement with the specification.  See the NOTICE file.
+// ============================================================================
+//
+// Algorithms implemented:
+// - STFT / Costas Pattern 2D Sync (Time Offset DT & Frequency Fine Search)
+// - 8-FSK Gray Demodulation & Soft Log-Likelihood Ratio (LLR) Extraction
+// - LDPC(174, 91) Belief Propagation Decoder (Sum-Product / Parity Checks)
+// - CRC-14 Validation & Standard 77-bit Message Unpacking (Std/Free/Telemetry)
+// ============================================================================
+
+const FT8_SAMPLE_RATE = 6400; // 6400 Hz downsampled audio (1024-point FFT = exactly 6.25 Hz/bin)
+const FT8_PERIOD_SEC = 15;
+const FT8_SLOT_SAMPLES = FT8_SAMPLE_RATE * FT8_PERIOD_SEC; // 96,000 samples @ 6.4kHz
+
+// DT correction: the audio's delay on its way here, subtracted from the DT shown (not from decoding)
+const ft8DtCorrInput = document.getElementById('ft8DtCorr');
+function ft8DtCorrection() {
+  const v = parseFloat(ft8DtCorrInput.value);
+  return isFinite(v) ? Math.max(-1, Math.min(2, v)) : 0;
+}
+
+// Median raw DT of recent decodes: a robust estimate of the audio delay, offered for DT corr.
+// One station with a wrong clock moves a mean, not the median.
+const FT8_DT_SLOTS = 4, FT8_DT_MIN_STATIONS = 5;
+const ft8DtMedianEl = document.getElementById('ft8DtMedian');
+const ft8DtApplyBtn = document.getElementById('ft8DtApply');
+let ft8RawDts = [];   // { utc, dt }
+let ft8DtMedianValue = null;
+function ft8NoteRawDt(utc, dt) {
+  if (!isFinite(dt)) return;
+  ft8RawDts.push({ utc, dt });
+  const slots = [...new Set(ft8RawDts.map(e => e.utc))].slice(-FT8_DT_SLOTS);   // arrival order: safe at midnight
+  ft8RawDts = ft8RawDts.filter(e => slots.includes(e.utc));
+  const dts = ft8RawDts.map(e => e.dt).sort((a, b) => a - b);
+  const n = dts.length, mid = n >> 1;
+  ft8DtMedianValue = n >= FT8_DT_MIN_STATIONS ? (n % 2 ? dts[mid] : (dts[mid - 1] + dts[mid]) / 2) : null;
+  ft8DtMedianEl.textContent = ft8DtMedianValue === null ? 'med —'
+    : `med ${ft8DtMedianValue >= 0 ? '+' : ''}${ft8DtMedianValue.toFixed(2)} (${n})`;
+  ft8DtApplyBtn.disabled = ft8DtMedianValue === null;
+}
+ft8DtApplyBtn.addEventListener('click', () => {
+  if (ft8DtMedianValue === null) return;
+  const v = Math.max(-1, Math.min(2, Math.round(ft8DtMedianValue * 10) / 10));
+  ft8DtCorrInput.value = v.toFixed(1);
+  ft8DtCorrInput.dispatchEvent(new Event('input'));   // saved like a typed value
+});
+
+let decReady = false;   // the decoder selector below (after the CW decoder) is set up
+
+// One independent decoder state per receiver channel (left = MAIN, right = SUB)
+const ft8Chans = ['Main', 'Sub'].map((name, idx) => {
+  const f = {
+    name, idx,
+    enabled: false,
+    ring: new Float32Array(FT8_SLOT_SAMPLES),
+    ringIdx: 0,
+    decodedInPeriod: false,
+    resampleAcc: 0,
+    resampleSum: 0,
+    resampleCount: 0,
+    clearBtn: document.getElementById('ft8ClearBtn' + name),
+    syncBadge: document.getElementById('ft8SyncBadge' + name),
+    progressFill: document.getElementById('ft8ProgressFill' + name),
+    msgBody: document.getElementById('ft8MsgBody' + name),
+    emptyRow: document.getElementById('ft8EmptyRow' + name)
+  };
+  f.clearBtn.addEventListener('click', () => {
+    f.msgBody.innerHTML = '';
+    f.msgBody.appendChild(f.emptyRow);
+  });
+  return f;
+});
+
+function setFt8Decoder(f, enabled) {
+  f.enabled = enabled;
+  if (decReady) decFt8Changed(f.idx);
+}
+
+// Low-pass filtered decimation audio feeder (any input rate -> 6400Hz)
+function ft8FeedAudio(f, samples, inRate) {
+  if (!f.enabled || !samples || samples.length === 0) return;
+  const ratio = inRate / FT8_SAMPLE_RATE;
+  for (let i = 0; i < samples.length; i++) {
+    f.resampleSum += samples[i];
+    f.resampleCount++;
+    f.resampleAcc += 1.0;
+    if (f.resampleAcc >= ratio) {
+      f.resampleAcc -= ratio;
+      const val = f.resampleSum / f.resampleCount;
+      f.resampleSum = 0;
+      f.resampleCount = 0;
+      f.ring[f.ringIdx] = val;
+      f.ringIdx = (f.ringIdx + 1) % FT8_SLOT_SAMPLES;
+    }
+  }
+}
+
+// FT8 Sync & Period Tracking (15s UTC Interval)
+setInterval(() => {
+  const now = new Date();
+  const sec = now.getUTCSeconds() + now.getUTCMilliseconds() / 1000;
+  const periodSec = sec % FT8_PERIOD_SEC;
+
+  ft8Chans.forEach((f) => {
+    f.progressFill.style.width = ((periodSec / FT8_PERIOD_SEC) * 100).toFixed(1) + '%';
+    f.syncBadge.textContent = 'SYNC: ' + Math.floor(periodSec).toString().padStart(2, '0') + 's';
+
+    // Trigger decode at 14.0s of the 15s window. A transmission starts 0.5s into the slot and
+    // lasts 12.64s (ends at 13.14s for DT=0), so decoding earlier would cut off late signals.
+    if (f.enabled && periodSec >= 14.0 && !f.decodedInPeriod) {
+      f.decodedInPeriod = true;
+      runFt8Decode(f, now, periodSec);
+    } else if (periodSec < 2.0) {
+      f.decodedInPeriod = false;
+    }
+  });
+}, 100);
+
+// Hand the slot audio to the decoder worker (see <script id="ft8-worker-src"> at the end of the page).
+let ft8Worker = null;
+function ft8GetWorker() {
+  if (ft8Worker) return ft8Worker;
+  const src = document.getElementById('ft8-worker-src').textContent;
+  ft8Worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  ft8Worker.onmessage = (e) => {
+    const r = e.data;
+    const f = ft8Chans[r.idx];
+    for (const m of r.results) addFt8Message(f, r.utc, m.snr, m.dt, m.freq, m.msg, r.dialHz);
+  };
+  ft8Worker.onerror = (e) => { console.error('FT8 worker error:', e.message); };
+  return ft8Worker;
+}
+
+function runFt8Decode(f, utcDate, periodSec) {
+  // Snapshot 15.0 seconds of contiguous audio aligned precisely to second 0.0 of this cycle
+  const samplesSinceSlotStart = Math.round(periodSec * FT8_SAMPLE_RATE);
+  const slotStartIdx = (f.ringIdx - samplesSinceSlotStart + FT8_SLOT_SAMPLES) % FT8_SLOT_SAMPLES;
+
+  // Only audio received so far is valid; the rest of the ring still holds the previous slot's
+  // tail, which would put stale tones on top of the last symbols, so leave it at zero.
+  const audio = new Float32Array(FT8_SLOT_SAMPLES);
+  const validSamples = Math.min(FT8_SLOT_SAMPLES, samplesSinceSlotStart);
+  for (let i = 0; i < validSamples; i++) {
+    audio[i] = f.ring[(slotStartIdx + i) % FT8_SLOT_SAMPLES];
+  }
+
+  const slotStartMs = Math.floor(utcDate.getTime() / (FT8_PERIOD_SEC * 1000)) * (FT8_PERIOD_SEC * 1000);
+  const utc = new Date(slotStartMs).toISOString().substr(11, 8);
+  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio }, [audio.buffer]);
+}
+
+// FT8 messages come off the air, so they are untrusted: escape everything that is put into markup
+function escapeHtml(v) {
+  return String(v).replace(/[&<>"'`]/g, (c) => '&#' + c.charCodeAt(0) + ';');
+}
+
+function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
+  if (f.emptyRow.parentNode) {
+    f.emptyRow.parentNode.removeChild(f.emptyRow);
+  }
+
+  const tr = document.createElement('tr');
+  let msgClass = '';
+  if (msg.startsWith('CQ')) msgClass = 'ft8-msg-cq';
+  else if (msg.includes(' 73') || msg.includes(' RR73')) msgClass = 'ft8-msg-73';
+  else if (msg.includes(' +') || msg.includes(' -') || msg.includes(' R+')) msgClass = 'ft8-msg-report';
+
+  const dial = dialHz > 0 ? dialHz : 0;
+  const dialStr = dial > 0 ? (dial / 1e6).toFixed(3) : '--';
+  const rfTitle = dial > 0 ? `RF: ${((dial + freq) / 1e6).toFixed(6)} MHz (${(dial / 1e6).toFixed(3)} MHz + ${freq} Hz)` : `Audio: ${freq} Hz`;
+
+  ft8NoteRawDt(utc, dt);
+  dt = dt - ft8DtCorrection();
+  tr.innerHTML = `
+    <td>${escapeHtml(utc)}</td>
+    <td>${db >= 0 ? '+' : ''}${escapeHtml(db)}</td>
+    <td>${dt >= 0 ? '+' : ''}${escapeHtml(dt.toFixed(1))}</td>
+    <td style="color:#38bdf8; font-weight:600;" title="${escapeHtml(rfTitle)}">${escapeHtml(dialStr)}</td>
+    <td title="${escapeHtml(rfTitle)}">${escapeHtml(freq)}</td>
+    <td class="${msgClass}">${escapeHtml(msg)}</td>
+  `;
+
+  const cq = /^CQ(?: [A-Z]{1,4}| [0-9]{3})? ([A-Z0-9/]+)(?: [A-R]{2}[0-9]{2})?$/.exec(msg);
+  if (cq && /[0-9]/.test(cq[1])) {
+    const answer = document.createElement('button');
+    answer.type = 'button';
+    answer.className = 'ft8-btn';
+    answer.textContent = msg;
+    answer.title = 'Fill an FT8 reply';
+    answer.addEventListener('click', () => {
+      if (!txAuthenticated || ft8Armed || ft8Pending) return;
+      const call = ft8Tx.Call.value.trim().toUpperCase();
+      const grid = ft8Tx.Grid.value.trim().toUpperCase();
+      if (!/^[A-Z0-9/]{3,11}$/.test(call) || !/[0-9]/.test(call) || !/^[A-R]{2}[0-9]{2}$/.test(grid)) {
+        ft8Tx.Info.textContent = 'Enter your callsign and four-character grid';
+        return;
+      }
+      ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
+      ft8Tx.Message.focus();
+    });
+    tr.lastElementChild.replaceChildren(answer);
+  }
+  f.msgBody.insertBefore(tr, f.msgBody.firstChild);
+
+  // Keep maximum 80 messages in list
+  while (f.msgBody.children.length > 80) {
+    f.msgBody.removeChild(f.msgBody.lastChild);
+  }
+
+  ft8PublishSpot(f, msg, db, dial);
+}
+
+// Serve shared choices from the board. Send only edited fields so two clients
+// cannot overwrite each other's unrelated choices with old page state.
+const uiPrefsFields = Object.create(null);
+const uiPrefsFeedback = document.getElementById('uiPrefsFeedback');
+const resetUiPrefs = document.getElementById('resetUiPrefs');
+const wfSourceLegacy = 'ftx1.wfSource';
+const intRange = (min, max) => value => Number.isInteger(value) && value >= min && value <= max;
+const oneOf = choices => value => choices.includes(value);
+
+function bindUiPref(name, element, valid, {event = 'change', read = () => element.value,
+                     apply = value => { element.value = value; }} = {}) {
+  uiPrefsFields[name] = {valid, apply};
+  element.addEventListener(event, () => queueUiPref(name, read()));
+}
+
+for (const [side, idx] of [['Main', 0], ['Sub', 1]]) {
+  for (const group of Object.keys(STEP_DEFAULT)) {
+    uiPrefsFields['step' + side + group] = {
+      valid: oneOf(PREF_STEP_VALUES),
+      apply: () => refreshStep(idx === 1)
+    };
+  }
+  uiPrefsFields['span' + side] = {
+    valid: oneOf([1000, 3500, 6000]), apply: value => scopes[idx].setSpan(value)
+  };
+  uiPrefsFields['wfBase' + side] = {
+    valid: intRange(0, 200), apply: value => scopes[idx].setBase(value)
+  };
+  uiPrefsFields['decoder' + side] = {
+    valid: value => typeof value === 'boolean',
+    apply: value => setFt8Decoder(ft8Chans[idx], value && (!idx ||
+      (!!rigProfileKey && !document.body.classList.contains('single-rx'))))
+  };
+}
+
+function numericPref(name, input, min, max, event = 'change', update = false) {
+  bindUiPref(name, input, intRange(min, max), {
+    event,
+    read: () => input.valueAsNumber,
+    apply: value => {
+      input.value = value;
+      if (update) input.dispatchEvent(new Event('input'));
+    }
+  });
+}
+
+bindUiPref('txTone', txTone, oneOf(['off', 'single', 'dual', 'voice']), {
+  apply: value => { txTone.value = value; updateTxControls(); }
+});
+numericPref('txLevel', txLevel, -60, -6, 'input');
+numericPref('micGain', micGain, -60, 0, 'input', true);
+numericPref('ft8Hz', ft8Tx.Hz, 200, 3000, 'input');
+numericPref('ft8Level', ft8Tx.Level, -60, -6, 'input', true);
+bindUiPref('ft8Slot', ft8Tx.Slot, oneOf(['even', 'odd']));
+bindUiPref('ft8Call', ft8Tx.Call, value => typeof value === 'string' && /^[A-Z0-9/]{0,11}$/.test(value), {
+  event: 'input', read: () => ft8Tx.Call.value.trim().toUpperCase()
+});
+bindUiPref('ft8Grid', ft8Tx.Grid, value => typeof value === 'string' && /^(?:[A-R]{2}[0-9]{2})?$/.test(value), {
+  event: 'input', read: () => ft8Tx.Grid.value.trim().toUpperCase()
+});
+bindUiPref('dtCorrTenths', ft8DtCorrInput, intRange(-10, 20), {
+  event: 'input', read: () => ft8DtCorrInput.validity.valid ? Math.round(ft8DtCorrInput.valueAsNumber * 10) : NaN,
+  apply: value => { ft8DtCorrInput.value = (value / 10).toFixed(1); }
+});
+uiPrefsFields.wfSource = {
+  valid: oneOf(['auto', 'audio', 'acc']),
+  apply: value => { wfSourceSel.value = value; accManage(); }
+};
+uiPrefsFields.font = {valid: oneOf(FONT_CLASSES), apply: applyVfoFont};
+
+function uiPrefsMessage(message) {
+  uiPrefsFeedback.textContent = message;
+  uiPrefsFeedback.hidden = !message;
+}
+
+function queueUiPref(name, value) {
+  if (uiPrefsApplying || uiPrefsResetting || !uiPrefsFields[name]?.valid(value)) return;
+  if (uiPrefValues[name] === value) return;
+  uiPrefValues[name] = value;
+  uiPrefPending[name] = value;
+  scheduleUiPrefs();
+}
+
+function scheduleUiPrefs(delay = 1000) {
+  clearTimeout(uiPrefsTimer);
+  uiPrefsTimer = setTimeout(flushUiPrefs, delay);
+}
+
+async function postUiPrefs(body) {
+  const res = await fetch('/prefs', { method: 'POST', headers: CAT_POST_HEADERS,
+    body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
+  if (!res.ok) throw new Error('HTTP ' + res.status);
+}
+
+function flushUiPrefs() {
+  if (uiPrefsResetting || uiPrefsWrite || !Object.keys(uiPrefPending).length) return;
+  if (!uiPrefsReady || txNetworkQuiet || rebooting) {
+    scheduleUiPrefs();
+    return;
+  }
+  const patch = { ...uiPrefPending };
+  Object.keys(patch).forEach(key => delete uiPrefPending[key]);
+  let delay = 1000;
+  uiPrefsWrite = postUiPrefs(patch).then(() => {
+    if (Object.hasOwn(patch, 'wfSource')) {
+      try { localStorage.removeItem(wfSourceLegacy); } catch (e) {}
+    }
+    if (!uiPrefsResetting) uiPrefsMessage('');
+  }).catch(() => {
+    for (const [key, value] of Object.entries(patch)) {
+      if (!Object.hasOwn(uiPrefPending, key)) uiPrefPending[key] = value;
+    }
+    delay = 5000;
+    if (!uiPrefsResetting) uiPrefsMessage('UI settings not saved · retrying');
+  }).finally(() => {
+    uiPrefsWrite = null;
+    if (!uiPrefsResetting && Object.keys(uiPrefPending).length) scheduleUiPrefs(delay);
+  });
+}
+
+async function loadUiPrefs() {
+  if (uiPrefsResetting) return;
+  try {
+    const saved = await pollDeviceJson('/prefs');
+    if (!saved || uiPrefsResetting) {
+      if (!uiPrefsResetting) setTimeout(loadUiPrefs, 1000);
+      return;
+    }
+    uiPrefsApplying = true;
+    try {
+      for (const [key, value] of Object.entries(saved)) {
+        const field = uiPrefsFields[key];
+        if (!field?.valid(value) || Object.hasOwn(uiPrefPending, key)) continue;
+        uiPrefValues[key] = value;
+        field.apply(value);
+      }
+    } finally { uiPrefsApplying = false; }
+    uiPrefsReady = true;
+    if (uiPrefsFields.wfSource.valid(saved.wfSource)) {
+      try { localStorage.removeItem(wfSourceLegacy); } catch (e) {}
+    } else if (!Object.hasOwn(uiPrefPending, 'wfSource')) {
+      let legacy;
+      try { legacy = localStorage.getItem(wfSourceLegacy); } catch (e) {}
+      if (uiPrefsFields.wfSource.valid(legacy)) {
+        uiPrefsFields.wfSource.apply(legacy);
+        queueUiPref('wfSource', legacy);
+      }
+    }
+    if (Object.keys(uiPrefPending).length) scheduleUiPrefs();
+    uiPrefsMessage('');
+  } catch (e) {
+    uiPrefsMessage('UI settings unavailable · retrying');
+    setTimeout(loadUiPrefs, 5000);
+  }
+}
+
+resetUiPrefs.addEventListener('click', async () => {
+  if (uiPrefsResetting || rebooting) return;
+  if (txNetworkQuiet) {
+    uiPrefsMessage('Stop TX before resetting UI settings');
+    return;
+  }
+  uiPrefsResetting = resetUiPrefs.disabled = true;
+  clearTimeout(uiPrefsTimer);
+  try {
+    await uiPrefsWrite;
+    if (txNetworkQuiet || rebooting) throw new Error('TX active');
+    await postUiPrefs({reset: true});
+    const keys = [...SPEAKER_VOL_KEYS, STREAM_RATE_KEY, 'ftx1.latency', 'ftx1.catLogPolls',
+      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr', STREAM_CODEC_KEY,
+      ...[...document.querySelectorAll('details.rx-sec')].map((d) => RX_SEC_KEY + d.dataset.sec)];
+    try { keys.forEach(key => localStorage.removeItem(key)); } catch (e) {}
+    location.reload();
+  } catch (e) {
+    uiPrefsResetting = resetUiPrefs.disabled = false;
+    uiPrefsMessage('Could not reset UI settings');
+    if (!uiPrefsReady) loadUiPrefs();
+    if (Object.keys(uiPrefPending).length) scheduleUiPrefs();
+  }
+});
+
+loadUiPrefs();
+
+// ---- Firmware build time (shown in the rig header) ----
+pollDeviceJson('/status')
+  .then((s) => {
+    if (typeof s?.build === 'string' && /^[A-Za-z0-9 :]{1,32}$/.test(s.build)) {
+      const ver = typeof s.version === 'string' && /^[A-Za-z0-9.-]{1,32}$/.test(s.version) ? ' · v' + s.version : '';
+      document.getElementById('buildInfo').textContent = 'BUILD ' + s.build + ver;
+    }
+  })
+  .catch(() => { /* build time is informational only */ });
+
+
+// ---- World map window (/map): plots stations whose Maidenhead grid was received ----
+const FT8_MAP_CHANNEL = 'ftx1-ft8-map';
+const FT8_SPOT_GRID_RE = /^[A-R]{2}[0-9]{2}$/;
+const FT8_SPOT_CALL_RE = /^[A-Z0-9]{1,3}[0-9][A-Z0-9]{0,3}[A-Z](\/[A-Z0-9]{1,4})?$/;
+const ft8MapChannel = new BroadcastChannel(FT8_MAP_CHANNEL);
+const ft8Spots = new Map(); // callsign -> latest spot, replayed to a map window opened later
+let ft8MapWin = null;
+
+function openFt8Map() {
+  if (ft8MapWin && !ft8MapWin.closed) return;
+  ft8MapWin = window.open('/map', 'ftx1_ft8_map', 'popup=yes,width=1100,height=680');
+}
+
+// The sender is the callsign directly before the grid ("CQ DX JA1XXX PM95", "JA1YYY JA1XXX R PM95").
+// "RR73" also looks like a grid square, so it is excluded explicitly.
+function ft8ParseSpot(msg) {
+  const tok = msg.trim().split(/\s+/);
+  if (tok.length < 3) return null;
+  const grid = tok[tok.length - 1];
+  if (grid === 'RR73' || !FT8_SPOT_GRID_RE.test(grid)) return null;
+  let ci = tok.length - 2;
+  if (tok[ci] === 'R' && ci > 0) ci--;
+  const call = tok[ci];
+  if (!FT8_SPOT_CALL_RE.test(call)) return null;
+  return { call, grid };
+}
+
+// A directed message is "<to> <from> <payload>". A link (who is working whom) exists when both are real callsigns.
+// "<JA1XXX>" (hashed call that was resolved) is accepted; "<...>" (unresolved) and CQ/QRZ/DE are not.
+function ft8ParseLink(msg) {
+  const tok = msg.trim().split(/\s+/);
+  if (tok.length < 3) return null;
+  const strip = (s) => s.replace(/^<(.+)>$/, '$1');
+  const to = strip(tok[0]), from = strip(tok[1]);
+  if (!FT8_SPOT_CALL_RE.test(to) || !FT8_SPOT_CALL_RE.test(from) || to === from) return null;
+  return { a: from, b: to };
+}
+
+const ft8Links = new Map(); // "A|B" (sorted) -> latest link, replayed to a map window opened later
+
+// Band name of a dial frequency, "" when it is outside the amateur bands the map knows (map.html colours by this)
+const FT8_BANDS = [
+  ['160m', 1800000, 2000000], ['80m', 3500000, 3805000], ['60m', 5351500, 5366500], ['40m', 7000000, 7200000],
+  ['30m', 10100000, 10150000], ['20m', 14000000, 14350000], ['17m', 18068000, 18168000], ['15m', 21000000, 21450000],
+  ['12m', 24890000, 24990000], ['10m', 28000000, 29700000], ['6m', 50000000, 54000000], ['2m', 144000000, 146000000],
+  ['70cm', 430000000, 440000000]
+];
+function ft8BandOf(hz) {
+  for (const b of FT8_BANDS) if (hz >= b[1] && hz <= b[2]) return b[0];
+  return '';
+}
+
+function ft8PublishSpot(f, msg, snr, dialHz) {
+  const now = Date.now();
+  const p = ft8ParseSpot(msg);
+  if (p) {
+    const spot = { call: p.call, grid: p.grid, snr, ch: f.name, t: now, band: ft8BandOf(dialHz) };
+    ft8Spots.set(spot.call, spot);
+    if (ft8Spots.size > 500) ft8Spots.delete(ft8Spots.keys().next().value);
+    ft8MapChannel.postMessage({ type: 'spot', spot });
+  }
+  const l = ft8ParseLink(msg);
+  if (l) {
+    const key = [l.a, l.b].sort().join('|');
+    const link = { a: l.a, b: l.b, t: now };
+    ft8Links.delete(key);   // re-insert so the oldest entry is always first
+    ft8Links.set(key, link);
+    if (ft8Links.size > 1000) ft8Links.delete(ft8Links.keys().next().value);
+    ft8MapChannel.postMessage({ type: 'link', link });
+  }
+}
+
+ft8MapChannel.onmessage = (e) => {
+  if (e.data && e.data.type === 'hello') {
+    ft8MapChannel.postMessage({ type: 'snapshot', spots: [...ft8Spots.values()], links: [...ft8Links.values()] });
+  }
+};
+
+// The CW section below is set up (var, not const: resetChannelAudio may test it at any time)
+var cwReady = false;
+

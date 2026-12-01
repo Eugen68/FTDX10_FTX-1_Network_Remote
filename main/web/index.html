@@ -1,0 +1,936 @@
+<!DOCTYPE html>
+<!--
+  Main page of the FTDX10 / FTX-1 Network Remote, served by the device at https://<host name>.local/.
+  Shows the radio's state (frequency, mode, S meter, ...), sends CAT controls through POST /cat,
+  plays the radio's audio from /stream.pcm, and decodes FT8 and CW from that audio in the browser.
+  All scripts are inline; the external resources are the Google Fonts stylesheet and, only when the
+  CW decoder is turned on, its ONNX runtime and model from cdn.jsdelivr.net (checked by SHA-256).
+-->
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FTDX10 / FTX-1 Network Remote</title>
+<style>
+<!-- #include style.css -->
+</style>
+</head>
+<body>
+
+<!-- Phones: the audio is played through this element so the browser treats the page as media playback
+     and keeps it playing in the background and with the screen off (see BG_AUDIO in the script) -->
+<audio id="bgAudio" playsinline hidden></audio>
+
+<div class="rig-chassis">
+  <!-- Header -->
+  <div class="rig-header">
+    <div class="brand-logo">
+      <div class="brand-title" id="brandTitle">FTDX10 / FTX-1 Network Remote</div>
+      <div class="brand-build" id="buildInfo" title="Firmware build time and version"></div>
+    </div>
+    <span id="catCommandError" role="status" hidden></span>
+    <span id="catRecoveryStatus" role="status" hidden></span>
+    <span id="uiPrefsFeedback" role="status" hidden></span>
+    <div class="header-controls">
+      <div class="led-group">
+        <div class="led-item"><div class="led" id="ledCat"></div>CAT</div>
+        <div class="led-item"><div class="led" id="ledBusy"></div>BUSY</div>
+        <div class="led-item"><div class="led" id="ledRx"></div>RX</div>
+      </div>
+      <button class="reboot-btn" id="btnReboot" title="Reboot the ESP32-S3 companion device">REBOOT</button>
+      <button class="rig-off-btn" id="btnRigOff" title="Turn the radio power OFF (CAT: PS0;)">RIG OFF</button>
+      <button class="pwr-btn" id="btnPlay">POWER / PLAY</button>
+      <a class="pwr-btn" href="/status" target="_blank" rel="noopener">STATUS</a>
+      <button type="button" class="pwr-btn" id="resetUiPrefs">Reset UI settings</button>
+    </div>
+  </div>
+
+  <!-- 3-Column Chassis Body -->
+  <div class="rig-body-grid">
+    <!-- LEFT: MAIN Controls Card -->
+    <div class="control-card main-card">
+      <div class="card-title">
+        <span id="cardTitleMain">MAIN VFO-A</span>
+      </div>
+
+      <!-- BAND and MODE lists on one row (the band buttons stay, hidden, as the list's actions) -->
+      <div class="bm-row">
+        <label class="bm-item">BAND <select class="bm-select" id="bandPickMain" aria-label="MAIN band"></select></label>
+        <label class="bm-item">MODE
+          <select id="modeSelectMain" class="bm-select" title="MAIN mode">
+          <option value="LSB">LSB</option>
+          <option value="USB">USB</option>
+          <option value="CW-U">CW-U</option>
+          <option value="FM">FM</option>
+          <option value="AM">AM</option>
+          <option value="RTTY-LSB">RTTY-LSB</option>
+          <option value="CW-L">CW-L</option>
+          <option value="DATA-LSB">DATA-LSB</option>
+          <option value="RTTY-USB">RTTY-USB</option>
+          <option value="DATA-FM">DATA-FM</option>
+          <option value="FM-N">FM-N</option>
+          <option value="DATA-USB">DATA-USB</option>
+          <option value="AM-N">AM-N</option>
+          <option value="PSK">PSK</option>
+          <option value="DATA-FM-N">DATA-FM-N</option>
+          <option value="C4FM-DN">C4FM-DN</option>
+          <option value="C4FM-VW">C4FM-VW</option>
+        </select>
+        </label>
+      </div>
+      <div class="band-grid" id="bandBtnsMain" hidden>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 1910000, 'LSB')">160m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 3500000, 'LSB')">80m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 7074000, 'LSB')">40m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 10136000, 'USB')">30m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 14074000, 'USB')">20m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 18100000, 'USB')">17m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 21074000, 'USB')">15m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 24915000, 'USB')">12m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 28074000, 'USB')">10m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 50313000, 'USB')">6m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 145000000, 'FM')">2m</button>
+        <button type="button" class="rig-btn" onclick="setBand(panelB(), 433000000, 'FM')">70cm</button>
+      </div>
+
+      <!-- Mode buttons: replaced by the MODE list above; kept hidden (their active state is still updated) -->
+      <div class="mode-grid" id="modeBtnsMain" hidden>
+        <button type="button" class="rig-btn" data-mode="LSB" onclick="setMode(panelB(), 'LSB')">LSB</button>
+        <button type="button" class="rig-btn" data-mode="USB" onclick="setMode(panelB(), 'USB')">USB</button>
+        <button type="button" class="rig-btn" data-mode="CW-U CW-L" onclick="setCwMode(panelB())">CW</button>
+        <button type="button" class="rig-btn" data-mode="AM" onclick="setMode(panelB(), 'AM')">AM</button>
+        <button type="button" class="rig-btn" data-mode="FM" onclick="setMode(panelB(), 'FM')">FM</button>
+        <button type="button" class="rig-btn" data-mode="DATA-LSB" onclick="setMode(panelB(), 'DATA-LSB')">DATA-L</button>
+        <button type="button" class="rig-btn" data-mode="DATA-USB" onclick="setMode(panelB(), 'DATA-USB')">DATA-U</button>
+        <button type="button" class="rig-btn" data-mode="DATA-FM" onclick="setMode(panelB(), 'DATA-FM')">DATA-F</button>
+        <button type="button" class="rig-btn" data-mode="RTTY-USB" onclick="setMode(panelB(), 'RTTY-USB')">RTTY</button>
+        <button type="button" class="rig-btn" data-mode="PSK" onclick="setMode(panelB(), 'PSK')">PSK</button>
+        <button type="button" class="rig-btn" data-mode="C4FM-DN" onclick="setMode(panelB(), 'C4FM-DN')">C4FM-DN</button>
+        <button type="button" class="rig-btn" data-mode="C4FM-VW" onclick="setMode(panelB(), 'C4FM-VW')">C4FM-VW</button>
+      </div>
+
+      <!-- Rotary Dial Knob -->
+      <div class="dial-section">
+        <button class="dial-btn" type="button" title="Frequency down" onclick="stepFreq(panelB(), -getStep(panelB()))">◀</button>
+        <svg class="dial-svg" id="dialMain" viewBox="0 0 100 100" role="slider" aria-label="MAIN Dial"></svg>
+        <button class="dial-btn" type="button" title="Frequency up" onclick="stepFreq(panelB(), +getStep(panelB()))">▶</button>
+      </div>
+
+      <!-- Step Selection -->
+      <div class="button-group-label step-row">STEP <span class="step-group" id="stepGroupMain"></span>
+        <select class="step-select" id="stepSelMain" aria-label="MAIN tuning step (kept per mode)">
+          <option value="10">10 Hz</option>
+          <option value="100">100 Hz</option>
+          <option value="500">500 Hz</option>
+          <option value="1000">1 kHz</option>
+          <option value="5000">5 kHz</option>
+          <option value="10000">10 kHz</option>
+          <option value="12500">12.5 kHz</option>
+          <option value="20000">20 kHz</option>
+          <option value="25000">25 kHz</option>
+          <option value="100000">100 kHz</option>
+          <option value="1000000">1 MHz</option>
+        </select>
+        <button type="button" class="rig-btn zin-btn" id="zinMain" disabled
+                title="ZIN: the radio tunes MAIN onto the CW signal (CW AUTO ZERO IN, CAT ZI). CW mode only">ZIN</button>
+      </div>
+
+      <!-- Direct Input -->
+      <form class="direct-input-row" id="formFreqMain" onsubmit="return false;">
+        <input type="text" class="direct-input" id="freqMainInput" placeholder="Direct entry (MHz/Hz)">
+        <button type="submit" class="rig-btn">SET</button>
+      </form>
+
+      <!-- AF GAIN & SQUELCH (CAT) -->
+      <details class="rx-sec" data-sec="afsqlMain" open>
+        <summary class="button-group-label rx-sec-sum">AF GAIN / SQL (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AF GAIN</div>
+            <svg class="mini-knob-svg" id="knobVolMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN AF GAIN"></svg>
+            <div class="mini-knob-val" id="valVolMain">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">SQUELCH</div>
+            <svg class="mini-knob-svg" id="knobSqMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN SQL"></svg>
+            <div class="mini-knob-val" id="valSqMain">--</div>
+          </div>
+        </div>
+      </details>
+
+      <!-- MANUAL NOTCH (CAT BP) -->
+      <details class="rx-sec" data-sec="notchMain" open>
+        <summary class="button-group-label rx-sec-sum">MANUAL NOTCH (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NOTCH</div>
+            <button type="button" class="rig-btn notch-btn" id="notchBtnMain" aria-pressed="false">OFF</button>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">FREQ</div>
+            <svg class="mini-knob-svg" id="knobNotchMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
+            <div class="mini-knob-val" id="valNotchMain">--</div>
+          </div>
+        </div>
+      </details>
+
+      <!-- FRONT END (CAT PA / RA / RG / GT) -->
+      <details class="rx-sec fe-only" data-sec="frontendMain" open>
+        <summary class="button-group-label rx-sec-sum">FRONT END (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AMP</div>
+            <select class="fe-select" id="feAmpMain" aria-label="MAIN pre-amp / IPO"></select>
+            <div class="mini-knob-label">ATT</div>
+            <select class="fe-select" id="feAttMain" aria-label="Attenuator"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">RF GAIN</div>
+            <svg class="mini-knob-svg" id="knobRfgMain" viewBox="0 0 60 60" role="slider" aria-label="MAIN RF GAIN"></svg>
+            <div class="mini-knob-val" id="valRfgMain">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AGC</div>
+            <select class="fe-select" id="feAgcMain" aria-label="MAIN AGC"></select>
+          </div>
+        </div>
+      </details>
+
+      <!-- NOISE / DNR / DNF (CAT NB NL NR RL BC) -->
+      <details class="rx-sec nr-only" data-sec="noiseMain" open>
+        <summary class="button-group-label rx-sec-sum">NOISE / DNR / DNF (CAT)</summary>
+        <div class="analog-knobs-row nr-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NB</div>
+            <select class="fe-select" id="nrNbMain" aria-label="MAIN noise blanker"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNR</div>
+            <select class="fe-select" id="nrDnrMain" aria-label="MAIN DNR"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNF</div>
+            <button type="button" class="rig-btn notch-btn" id="nrDnfMain" aria-pressed="false">OFF</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- WIDTH / IF SHIFT (CAT RF SH IS): ROOF (FTDX10) on the left, the sliders on the right -->
+      <details class="rx-sec nr-only" data-sec="widthMain" open>
+        <summary class="button-group-label rx-sec-sum">WIDTH / IF SHIFT (CAT)</summary>
+        <div class="analog-knobs-row flt-row">
+          <div class="mini-knob-box flt-roof" id="fltRoofBox" hidden>
+            <div class="mini-knob-label">ROOF</div>
+            <select class="fe-select" id="fltRoof" aria-label="Roofing filter" title="Roofing filter (CAT RF). 300 Hz is an optional filter">
+              <option value="1">12 kHz</option><option value="2">3 kHz</option><option value="4">500 Hz</option><option value="5">300 Hz</option>
+            </select>
+          </div>
+          <div class="flt-sliders">
+            <div class="flt-item">
+              <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValMain">--</span></div>
+              <input type="range" class="flt-range" id="fltWidthMain" min="1" max="23" step="1" value="13"
+                     aria-label="MAIN filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
+            </div>
+            <div class="flt-item">
+              <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValMain">--</span>
+                <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroMain" title="IF shift to 0 Hz">0</button></div>
+              <input type="range" class="flt-range" id="nrIfsMain" min="-1200" max="1200" step="20" value="0"
+                     aria-label="MAIN IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </div>
+
+    <!-- CENTER: Central TFT Screen -->
+    <div class="tft-screen">
+      <!-- Dual S-Meters -->
+      <div class="screen-meters" id="smeters"></div>
+
+      <!-- Frequency & Mode Displays -->
+      <div class="vfo-display-grid">
+        <div class="vfo-box main-box">
+          <div class="vfo-box-top">
+            <span>MAIN (VFO-A)</span>
+          </div>
+          <div class="vfd-bezel" id="vfdBezelMain">
+            <span class="vfd-mode-tag" id="modeBadgeMain">USB</span>
+            <div class="freq-readout" id="freqMainDisplay" title="Mouse wheel changes frequency">--.---.---<span class="freq-unit">MHz</span></div>
+          </div>
+        </div>
+
+        <div class="vfo-box sub-box">
+          <div class="vfo-box-top">
+            <span id="vfoLabelSub">SUB (VFO-B)</span>
+          </div>
+          <div class="vfd-bezel" id="vfdBezelSub">
+            <span class="vfd-mode-tag" id="modeBadgeSub">LSB</span>
+            <div class="freq-readout" id="freqSubDisplay" title="Mouse wheel changes frequency">--.---.---<span class="freq-unit">MHz</span></div>
+          </div>
+        </div>
+      </div>
+
+      <!-- VFO Operations Bar (Swap / Copy / Font Selector) -->
+      <div class="vfo-ops-bar">
+        <button type="button" class="vfo-op-btn" id="btnSwapVfo" title="Swap frequency and mode between MAIN and SUB (SV;)">
+          <span class="vfo-op-icon">&#8596;</span> SWAP (A &#8596; B)
+        </button>
+        <button type="button" class="vfo-op-btn" id="btnCopyAtoB" title="Copy MAIN to SUB (AB;)">
+          <span class="vfo-op-icon">&#8594;</span> A &#8594; B (A=B)
+        </button>
+        <button type="button" class="vfo-op-btn" id="btnCopyBtoA" title="Copy SUB to MAIN (BA;)">
+          <span class="vfo-op-icon">&#8592;</span> A &#8592; B (B=A)
+        </button>
+        <button type="button" class="vfo-op-btn split-btn" id="btnSplit" aria-pressed="false" disabled
+                title="Split: receive on MAIN, transmit on SUB (FT). Follows the radio's own SPLIT key. Selecting the transmitter never keys the radio">
+          SPLIT
+        </button>
+        <button type="button" class="vfo-op-btn" id="btnSplitUp" disabled
+                title="Split up 1 kHz: SUB = MAIN + 1 kHz in the same mode, and transmit on SUB">
+          SPLIT +1k
+        </button>
+        <div class="vfo-font-select-wrap" title="VFO frequency display font (saved in this browser)">
+          <label for="vfoFontSelect" class="vfo-font-label">FONT</label>
+          <select id="vfoFontSelect" class="vfo-font-select">
+            <option value="font-chakra">Chakra (Slim)</option>
+            <option value="font-chakra-italic">Chakra (Italic)</option>
+            <option value="font-jetbrains">JetBrains (Sharp)</option>
+            <option value="font-rajdhani">Rajdhani (Tech)</option>
+            <option value="font-sharetech">Share Tech (Retro)</option>
+            <option value="font-system">System (Mono)</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Real-time Spectrum Scope & Waterfall (left = MAIN / right = SUB) -->
+      <div class="scope-pair">
+        <div class="scope-container">
+          <div class="scope-header">
+            <span class="scope-title main-tag">MAIN SCOPE</span>
+            <span class="scope-source-controls">
+              <span class="acc-only" title="Waterfall source. Auto: the radio's own scope from the ACC socket when its data arrives (FTDX10), otherwise the audio scope. Audio: always the audio scope. ACC: always the radio's scope">
+                <select id="wfSource" class="wf-source" aria-label="Waterfall source">
+                  <option value="auto">Auto</option>
+                  <option value="audio">Audio</option>
+                  <option value="acc">ACC</option>
+                </select>
+              </span>
+              <button type="button" class="scope-span-btn" id="btnScopePeak" aria-pressed="false" title="Hold peaks on the spectrum trace with a slow decay (P)">Peak</button>
+              <span id="accInfo" class="acc-only acc-info"></span>
+            </span>
+            <div class="scope-spans" data-scope="Main">
+              <button type="button" class="scope-span-btn scope-rec-btn" id="btnRecMain" title="Save the last 30 s of MAIN as WAV">REC</button>
+              <button type="button" class="scope-span-btn scope-mute-btn" id="btnMuteMain" aria-pressed="false" title="Mute MAIN audio (scope and FT8 keep running)">MUTE</button>
+              <button type="button" class="scope-span-btn hn-btn" id="btnHnMain" aria-pressed="false" title="AI noise reduction (HamNoise) on the MAIN audio this PC plays. The radio, the scope and the decoders are not affected. Model and strength: DSP panel">AI NR</button>
+              <input type="range" class="scope-vol" id="volMain" min="0" max="400" step="5" value="100" title="MAIN volume on this PC (the radio, the scope and FT8 are not affected)" aria-label="MAIN volume on this PC">
+              <span class="scope-span-label">SPAN:</span>
+              <button type="button" class="scope-span-btn" data-span="1000" title="Narrow span for CW">1k</button>
+              <button type="button" class="scope-span-btn active" data-span="3500">3.5k</button>
+              <button type="button" class="scope-span-btn" data-span="6000">6k</button>
+              <label class="acc-span" title="The radio's scope span (CAT SS). The value shown is the one the radio reports in its scope data">SPAN
+                <select id="accSpanSel" class="wf-source" aria-label="FTDX10 scope span">
+                  <option value="0">1k</option><option value="1">2k</option><option value="2">5k</option>
+                  <option value="3">10k</option><option value="4">20k</option><option value="5">50k</option>
+                  <option value="6">100k</option><option value="7">200k</option><option value="8">500k</option>
+                  <option value="9">1M</option>
+                </select></label>
+              <label class="acc-span" title="The radio's scope LEVEL (CAT SS04), -30 to +30 dB in 0.5 dB steps. About +20 suits the page">LEVEL
+                <input type="range" id="accLevel" class="acc-level" min="-30" max="30" step="0.5" value="20" aria-label="FTDX10 scope level">
+                <output id="accLevelVal" class="acc-level-val">--</output></label>
+            </div>
+          </div>
+          <div class="scope-canvas-wrap">
+            <canvas id="scopeCanvasMain" class="scope-canvas" width="400" height="90"></canvas>
+            <button type="button" class="wf-step wf-step-down" data-side="Main" data-dir="-1" aria-label="MAIN frequency down one step">◀</button>
+            <button type="button" class="wf-step wf-step-up" data-side="Main" data-dir="1" aria-label="MAIN frequency up one step">▶</button>
+          </div>
+          <div class="scope-base-row">
+            <span title="Waterfall baseline: values at or below this are drawn black">WF BASE</span>
+            <input type="range" id="wfBaseMain" min="0" max="200" step="1" value="0" aria-label="MAIN waterfall baseline">
+            <span class="scope-base-val" id="wfBaseValMain">0</span>
+          </div>
+        </div>
+        <div class="scope-container dual-rx-only">
+          <div class="scope-header">
+            <span class="scope-title sub-tag">SUB SCOPE</span>
+            <div class="scope-spans" data-scope="Sub">
+              <button type="button" class="scope-span-btn scope-rec-btn" id="btnRecSub" title="Save the last 30 s of SUB as WAV">REC</button>
+              <button type="button" class="scope-span-btn scope-mute-btn" id="btnMuteSub" aria-pressed="false" title="Mute SUB audio (scope and FT8 keep running)">MUTE</button>
+              <button type="button" class="scope-span-btn hn-btn" id="btnHnSub" aria-pressed="false" title="AI noise reduction (HamNoise) on the SUB audio this PC plays. The radio, the scope and the decoders are not affected. Model and strength: DSP panel">AI NR</button>
+              <input type="range" class="scope-vol" id="volSub" min="0" max="400" step="5" value="100" title="SUB volume on this PC (the radio, the scope and FT8 are not affected)" aria-label="SUB volume on this PC">
+              <span class="scope-span-label">SPAN:</span>
+              <button type="button" class="scope-span-btn" data-span="1000" title="Narrow span for CW">1k</button>
+              <button type="button" class="scope-span-btn active" data-span="3500">3.5k</button>
+              <button type="button" class="scope-span-btn" data-span="6000">6k</button>
+            </div>
+          </div>
+          <div class="scope-canvas-wrap">
+            <canvas id="scopeCanvasSub" class="scope-canvas" width="400" height="90"></canvas>
+            <button type="button" class="wf-step wf-step-down" data-side="Sub" data-dir="-1" aria-label="SUB frequency down one step">◀</button>
+            <button type="button" class="wf-step wf-step-up" data-side="Sub" data-dir="1" aria-label="SUB frequency up one step">▶</button>
+          </div>
+          <div class="scope-base-row">
+            <span title="Waterfall baseline: values at or below this are drawn black">WF BASE</span>
+            <input type="range" id="wfBaseSub" min="0" max="200" step="1" value="0" aria-label="SUB waterfall baseline">
+            <span class="scope-base-val" id="wfBaseValSub">0</span>
+          </div>
+        </div>
+      </div>
+      <div class="scope-rate-row">
+        <label title="Stream rate. 16 kHz needs a third of the Wi-Fi bandwidth of 48 kHz and still carries audio up to 8 kHz (SSB, CW, AM, FM, FT8, the 6k scope)">AUDIO
+          <select id="streamRateSel">
+            <option value="16000">16 kHz (Wi-Fi friendly)</option>
+            <option value="24000">24 kHz</option>
+            <option value="48000">48 kHz (full)</option>
+          </select>
+          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. The FTDX10 (one receiver) also gets one channel instead of two">
+            <option value="pcm">PCM</option>
+            <option value="adpcm">Compressed (¼ data)</option>
+          </select>
+        </label>
+        <span id="audioOutPanel" class="audio-device-row">
+          <label for="audioOutSel" class="audio-device-title" title="Where receive audio (MAIN, SUB and AI NR) is played">Audio out</label>
+          <span class="audio-device-line">
+            <select id="audioOutSel"><option value="">Default (system)</option></select>
+            <button type="button" id="audioOutRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+          </span>
+          <button type="button" id="audioPermission" class="audio-device-permission" hidden>Allow microphone to see names</button>
+          <output id="audioOutInfo" role="status"></output>
+        </span>
+        <label title="Delay between the radio and your speakers. Low: less delay, short gaps if the link stutters. Normal and Safe: fixed cushions for a steady or a shaky link. Auto (the default): follows the jitter measured over the last 20 s, 0.15 to 2 s">LATENCY
+          <select id="latencySel">
+            <option value="auto" selected>Auto</option>
+            <option value="low">Low</option>
+            <option value="normal">Normal</option>
+            <option value="safe">Safe</option>
+          </select>
+        </label>
+        <span id="latencyText" class="latency-text" title="Audio delay now: what is scheduled ahead in the browser plus the sound card's own delay"></span>
+        <span id="scopeRateText">48.0 kHz AUDIO</span>
+      </div>
+
+      <!-- Decoder panels (MAIN / SUB): one decoder per receiver, chosen in the DECODER list. Choosing one
+           starts it, OFF stops it. -ft8/-cw parts show only for that decoder (see decSetView). -->
+      <div class="ft8-panel dec-panel" id="decPanelMain" data-dec="off">
+        <div class="ft8-header">
+          <div class="ft8-title">
+            <span class="ft8-icon">📻</span>
+            <span>DECODER <span class="main-tag">MAIN</span></span>
+            <select class="dec-select" id="decSelMain" title="Decoder for MAIN. Choosing one starts it">
+              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option><option value="rtty">RTTY</option>
+            </select>
+            <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeMain">SYNC: 00s</span>
+            <span class="ft8-sync-badge dec-cw" id="cwToneMain" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-rtty" id="rttyToneMain" title="RTTY tones being decoded (Mark / Space)">—</span>
+          </div>
+          <div class="ft8-ctrls">
+            <!-- shared by MAIN and SUB: shown while either receiver uses that decoder -->
+            <label class="ft8-dtcorr-label dec-any-ft8" title="Subtracted from every DT shown (MAIN and SUB): the delay the audio picks up on its way here (USB, Wi-Fi, browser). Set it to the DT most stations show, so DTs read as in WSJT-X">DT corr
+              <input type="number" class="ft8-dtcorr" id="ft8DtCorr" min="-1" max="2" step="0.1" value="0.3"></label>
+            <span class="ft8-dtcorr-label dec-any-ft8" id="ft8DtMedian" title="Median raw DT (before DT corr) of the stations decoded on MAIN and SUB in the last 4 slots, and how many">med —</span>
+            <button type="button" class="ft8-btn dec-any-ft8" id="ft8DtApply" title="Set DT corr to this median" disabled>APPLY</button>
+            <label class="ft8-dtcorr-label dec-any-cw" title="CW, MAIN and SUB. Narrow: decodes one signal, the tone at the pitch (1.2 MB download). Wide: decodes the strongest signal between 400 and 1200 Hz (15 MB download)">Model
+              <select class="cw-select" id="cwModel"><option value="narrow">Narrow</option><option value="wide">Wide</option></select></label>
+            <label class="ft8-dtcorr-label dec-any-cw" title="How decoded text is confirmed. Pauses: at word gaps, re-decoding up to 30 s every second. Rapid / Normal / Precise: fixed 12 s windows every 2 / 4 / 8 s, each decoded once (lighter on phones); text is confirmed after about 4 / 7 / 13 s.">Stream
+              <select class="cw-select" id="cwStream"><option value="gap">Pauses</option><option value="fast">Rapid</option><option value="normal">Normal</option><option value="precise">Precise</option></select></label>
+            <button type="button" class="ft8-btn dec-any-cw" id="cwAutoBtn" title="CW, narrow model: follow the strongest CW tone between 300 and 1200 Hz automatically">AUTO</button>
+            <label class="ft8-dtcorr-label dec-any-cw" title="CW, narrow model with AUTO off: the audio tone to decode, normally the radio's CW pitch">Hz
+              <input type="number" class="ft8-dtcorr cw-pitch" id="cwPitch" min="300" max="1200" step="10" value="700"></label>
+            <button type="button" class="ft8-btn dec-any-cw" id="cwRigBtn" title="CW, narrow model with AUTO off: decode the radio's CW pitch (read from the radio)">RIG</button>
+            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY, MAIN and SUB: how soon the text is confirmed. Fixed 12 s windows every 2 / 4 / 8 s; text confirmed after about 4 / 7 / 13 s (Normal: practically the same text as Precise)">Stream
+              <select class="cw-select" id="rttyStream"><option value="fast">Rapid</option><option value="normal">Normal</option><option value="precise">Precise</option></select></label>
+            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY: the lower tone of the pair in the audio (Mark in NOR), normally the radio's MARK FREQUENCY. 45.45 baud, 170 Hz shift">Mark
+              <input type="number" class="ft8-dtcorr rtty-mark" id="rttyMark" min="300" max="2800" step="5" value="2125"></label>
+            <button type="button" class="ft8-btn dec-any-rtty" id="rttyRevBtn" title="RTTY: reverse (Mark is the higher tone). With RIG it is relative to the radio's POLARITY-RX">REV</button>
+            <button type="button" class="ft8-btn dec-any-rtty" id="rttyRigBtn" title="RTTY: use the radio's MARK FREQUENCY (and POLARITY-RX on the FTDX10), read from the radio">RIG</button>
+            <label class="ft8-dtcorr-label dec-any-text" title="Your callsign is excluded from the received-station score. Saved in this browser">My call
+              <input type="text" class="ft8-dtcorr dec-mycall" id="decMyCall" maxlength="20" autocomplete="off" spellcheck="false"></label>
+            <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 5.7 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
+            <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
+            <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
+            <button type="button" class="ft8-btn dec-cw" id="cwClearBtnMain">CLEAR</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneMain" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio; pressed again while on a pair, the next pair up. On the FTDX10's ACC scope: the same in the RF spectrum, and the radio is tuned onto it">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnMain">CLEAR</button>
+          </div>
+        </div>
+        <div class="ft8-ctrls dec-any-ft8" id="ft8TxControls" hidden>
+          <label>FT8 message <input id="ft8TxMessage" maxlength="34" autocomplete="off" size="24"></label>
+          <label>Hz <input id="ft8TxHz" type="number" min="200" max="3000" value="1500"></label>
+          <label>Slot <select id="ft8TxSlot"><option value="even">Even</option><option value="odd">Odd</option></select></label>
+          <label>Level <input id="ft8TxLevel" type="range" min="-60" max="-6" step="1" value="-24">
+            <output id="ft8TxLevelValue" for="ft8TxLevel">-24 dBFS</output></label>
+          <label>ALC <meter id="ft8TxAlc" min="0" max="255" value="0" aria-label="Radio ALC"></meter>
+            <span id="ft8TxAlcValue">—</span></label>
+          <button type="button" class="ft8-btn" id="ft8TxArm">Enable TX</button>
+          <button type="button" class="ft8-btn" id="ft8TxHalt" disabled>Halt</button>
+          <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7"></label>
+          <label>Grid <input id="ft8TxGrid" maxlength="4" autocomplete="off" size="4"></label>
+          <span id="ft8TxInfo" role="status"></span>
+        </div>
+        <div class="ft8-progress-bar dec-ft8"><div class="ft8-progress-fill" id="ft8ProgressFillMain"></div></div>
+        <div class="ft8-list-container dec-ft8">
+          <table class="ft8-table">
+            <thead>
+              <tr>
+                <th style="width:68px">UTC</th>
+                <th style="width:42px">dB</th>
+                <th style="width:40px">DT</th>
+                <th style="width:75px">Dial(MHz)</th>
+                <th style="width:65px">Audio(Hz)</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody id="ft8MsgBodyMain">
+              <tr class="ft8-placeholder" id="ft8EmptyRowMain"><td colspan="6">Listening for FT8 signals on 15s interval...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="cw-text dec-cw" id="cwTextMain"><span class="cw-done"></span><span class="cw-pending"></span></div>
+        <div class="cw-text dec-rtty" id="rttyTextMain"><span class="cw-done"></span><span class="cw-pending"></span></div>
+      </div>
+
+      <div class="ft8-panel dec-panel dual-rx-only" id="decPanelSub" data-dec="off">
+        <div class="ft8-header">
+          <div class="ft8-title">
+            <span class="ft8-icon">📻</span>
+            <span>DECODER <span class="sub-tag">SUB</span></span>
+            <select class="dec-select" id="decSelSub" title="Decoder for SUB. Choosing one starts it">
+              <option value="off">OFF</option><option value="ft8">FT8</option><option value="cw">CW</option><option value="rtty">RTTY</option>
+            </select>
+            <span class="ft8-sync-badge dec-ft8" id="ft8SyncBadgeSub">SYNC: 00s</span>
+            <span class="ft8-sync-badge dec-cw" id="cwToneSub" title="Tone being decoded">—</span>
+            <span class="ft8-sync-badge dec-rtty" id="rttyToneSub" title="RTTY tones being decoded (Mark / Space)">—</span>
+          </div>
+          <div class="ft8-ctrls">
+            <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnSub">CLEAR</button>
+            <button type="button" class="ft8-btn dec-cw" id="cwClearBtnSub">CLEAR</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyAtuneSub" title="Tune the decoder on the RTTY pair (two tones 170 Hz apart) nearest to where it listens now, in this receiver's audio; pressed again while on a pair, the next pair up. On the FTDX10's ACC scope: the same in the RF spectrum, and the radio is tuned onto it">A-TUNE</button>
+            <button type="button" class="ft8-btn dec-rtty" id="rttyClearBtnSub">CLEAR</button>
+          </div>
+        </div>
+        <div class="ft8-progress-bar dec-ft8"><div class="ft8-progress-fill" id="ft8ProgressFillSub"></div></div>
+        <div class="ft8-list-container dec-ft8">
+          <table class="ft8-table">
+            <thead>
+              <tr>
+                <th style="width:68px">UTC</th>
+                <th style="width:42px">dB</th>
+                <th style="width:40px">DT</th>
+                <th style="width:75px">Dial(MHz)</th>
+                <th style="width:65px">Audio(Hz)</th>
+                <th>Message</th>
+              </tr>
+            </thead>
+            <tbody id="ft8MsgBodySub">
+              <tr class="ft8-placeholder" id="ft8EmptyRowSub"><td colspan="6">Listening for FT8 signals on 15s interval...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div class="cw-text dec-cw" id="cwTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
+        <div class="cw-text dec-rtty" id="rttyTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
+      </div>
+    </div>
+
+    <!-- RIGHT: SUB Controls Card -->
+    <div class="control-card sub-card">
+      <div class="card-title">
+        <span id="cardTitleSub">SUB VFO-B</span>
+      </div>
+
+      <!-- BAND and MODE lists on one row (the band buttons stay, hidden, as the list's actions) -->
+      <div class="bm-row">
+        <label class="bm-item">BAND <select class="bm-select" id="bandPickSub" aria-label="SUB band"></select></label>
+        <label class="bm-item">MODE
+          <select id="modeSelectSub" class="bm-select" title="SUB mode">
+          <option value="LSB">LSB</option>
+          <option value="USB">USB</option>
+          <option value="CW-U">CW-U</option>
+          <option value="FM">FM</option>
+          <option value="AM">AM</option>
+          <option value="RTTY-LSB">RTTY-LSB</option>
+          <option value="CW-L">CW-L</option>
+          <option value="DATA-LSB">DATA-LSB</option>
+          <option value="RTTY-USB">RTTY-USB</option>
+          <option value="DATA-FM">DATA-FM</option>
+          <option value="FM-N">FM-N</option>
+          <option value="DATA-USB">DATA-USB</option>
+          <option value="AM-N">AM-N</option>
+          <option value="PSK">PSK</option>
+          <option value="DATA-FM-N">DATA-FM-N</option>
+          <option value="C4FM-DN">C4FM-DN</option>
+          <option value="C4FM-VW">C4FM-VW</option>
+        </select>
+        </label>
+      </div>
+      <div class="band-grid" id="bandBtnsSub" hidden>
+        <button type="button" class="rig-btn" onclick="setBand(true, 1910000, 'LSB')">160m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 3500000, 'LSB')">80m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 7074000, 'LSB')">40m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 10136000, 'USB')">30m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 14074000, 'USB')">20m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 18100000, 'USB')">17m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 21074000, 'USB')">15m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 24915000, 'USB')">12m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 28074000, 'USB')">10m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 50313000, 'USB')">6m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 145000000, 'FM')">2m</button>
+        <button type="button" class="rig-btn" onclick="setBand(true, 433000000, 'FM')">70cm</button>
+      </div>
+
+      <!-- Mode buttons: replaced by the MODE list above; kept hidden (their active state is still updated) -->
+      <div class="mode-grid" id="modeBtnsSub" hidden>
+        <button type="button" class="rig-btn" data-mode="LSB" onclick="setMode(true, 'LSB')">LSB</button>
+        <button type="button" class="rig-btn" data-mode="USB" onclick="setMode(true, 'USB')">USB</button>
+        <button type="button" class="rig-btn" data-mode="CW-U CW-L" onclick="setCwMode(true)">CW</button>
+        <button type="button" class="rig-btn" data-mode="AM" onclick="setMode(true, 'AM')">AM</button>
+        <button type="button" class="rig-btn" data-mode="FM" onclick="setMode(true, 'FM')">FM</button>
+        <button type="button" class="rig-btn" data-mode="DATA-LSB" onclick="setMode(true, 'DATA-LSB')">DATA-L</button>
+        <button type="button" class="rig-btn" data-mode="DATA-USB" onclick="setMode(true, 'DATA-USB')">DATA-U</button>
+        <button type="button" class="rig-btn" data-mode="DATA-FM" onclick="setMode(true, 'DATA-FM')">DATA-F</button>
+        <button type="button" class="rig-btn" data-mode="RTTY-USB" onclick="setMode(true, 'RTTY-USB')">RTTY</button>
+        <button type="button" class="rig-btn" data-mode="PSK" onclick="setMode(true, 'PSK')">PSK</button>
+        <button type="button" class="rig-btn" data-mode="C4FM-DN" onclick="setMode(true, 'C4FM-DN')">C4FM-DN</button>
+        <button type="button" class="rig-btn" data-mode="C4FM-VW" onclick="setMode(true, 'C4FM-VW')">C4FM-VW</button>
+      </div>
+
+      <!-- Rotary Dial Knob -->
+      <div class="dial-section">
+        <button class="dial-btn" type="button" title="Frequency down" onclick="stepFreq(true, -getStep(true))">◀</button>
+        <svg class="dial-svg" id="dialSub" viewBox="0 0 100 100" role="slider" aria-label="SUB Dial"></svg>
+        <button class="dial-btn" type="button" title="Frequency up" onclick="stepFreq(true, +getStep(true))">▶</button>
+      </div>
+
+      <!-- Step Selection -->
+      <div class="button-group-label step-row">STEP <span class="step-group" id="stepGroupSub"></span>
+        <select class="step-select" id="stepSelSub" aria-label="SUB tuning step (kept per mode)">
+          <option value="10">10 Hz</option>
+          <option value="100">100 Hz</option>
+          <option value="500">500 Hz</option>
+          <option value="1000">1 kHz</option>
+          <option value="5000">5 kHz</option>
+          <option value="10000">10 kHz</option>
+          <option value="12500">12.5 kHz</option>
+          <option value="20000">20 kHz</option>
+          <option value="25000">25 kHz</option>
+          <option value="100000">100 kHz</option>
+          <option value="1000000">1 MHz</option>
+        </select>
+        <button type="button" class="rig-btn zin-btn" id="zinSub" disabled
+                title="ZIN: the radio tunes SUB onto the CW signal (CW AUTO ZERO IN, CAT ZI). CW mode only">ZIN</button>
+      </div>
+
+      <!-- Direct Input -->
+      <form class="direct-input-row" id="formFreqSub" onsubmit="return false;">
+        <input type="text" class="direct-input" id="freqSubInput" placeholder="Direct entry (MHz/Hz)">
+        <button type="submit" class="rig-btn">SET</button>
+      </form>
+
+      <!-- AF GAIN & SQUELCH (CAT) -->
+      <details class="rx-sec dual-rx-only" data-sec="afsqlSub" open>
+        <summary class="button-group-label rx-sec-sum">AF GAIN / SQL (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AF GAIN</div>
+            <svg class="mini-knob-svg" id="knobVolSub" viewBox="0 0 60 60" role="slider" aria-label="SUB AF GAIN"></svg>
+            <div class="mini-knob-val" id="valVolSub">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">SQUELCH</div>
+            <svg class="mini-knob-svg" id="knobSqSub" viewBox="0 0 60 60" role="slider" aria-label="SUB SQL"></svg>
+            <div class="mini-knob-val" id="valSqSub">--</div>
+          </div>
+        </div>
+      </details>
+
+      <!-- MANUAL NOTCH (CAT BP) -->
+      <details class="rx-sec dual-rx-only" data-sec="notchSub" open>
+        <summary class="button-group-label rx-sec-sum">MANUAL NOTCH (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NOTCH</div>
+            <button type="button" class="rig-btn notch-btn" id="notchBtnSub" aria-pressed="false">OFF</button>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">FREQ</div>
+            <svg class="mini-knob-svg" id="knobNotchSub" viewBox="0 0 60 60" role="slider" aria-label="SUB NOTCH FREQ" aria-valuemin="10" aria-valuemax="3200"></svg>
+            <div class="mini-knob-val" id="valNotchSub">--</div>
+          </div>
+        </div>
+      </details>
+
+      <!-- FRONT END (CAT PA / RA / RG / GT) -->
+      <details class="rx-sec dual-rx-only fe-only" data-sec="frontendSub" open>
+        <summary class="button-group-label rx-sec-sum">FRONT END (CAT)</summary>
+        <div class="analog-knobs-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">RF GAIN</div>
+            <svg class="mini-knob-svg" id="knobRfgSub" viewBox="0 0 60 60" role="slider" aria-label="SUB RF GAIN"></svg>
+            <div class="mini-knob-val" id="valRfgSub">--</div>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">AGC</div>
+            <select class="fe-select" id="feAgcSub" aria-label="SUB AGC"></select>
+          </div>
+        </div>
+      </details>
+
+      <!-- NOISE / DNR / DNF (CAT NB NL NR RL BC) -->
+      <details class="rx-sec dual-rx-only nr-only" data-sec="noiseSub" open>
+        <summary class="button-group-label rx-sec-sum">NOISE / DNR / DNF (CAT)</summary>
+        <div class="analog-knobs-row nr-row">
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">NB</div>
+            <select class="fe-select" id="nrNbSub" aria-label="SUB noise blanker"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNR</div>
+            <select class="fe-select" id="nrDnrSub" aria-label="SUB DNR"></select>
+          </div>
+          <div class="mini-knob-box">
+            <div class="mini-knob-label">DNF</div>
+            <button type="button" class="rig-btn notch-btn" id="nrDnfSub" aria-pressed="false">OFF</button>
+          </div>
+        </div>
+      </details>
+
+      <!-- WIDTH / IF SHIFT (CAT RF SH IS): ROOF (FTDX10) on the left, the sliders on the right -->
+      <details class="rx-sec dual-rx-only nr-only" data-sec="widthSub" open>
+        <summary class="button-group-label rx-sec-sum">WIDTH / IF SHIFT (CAT)</summary>
+        <div class="analog-knobs-row flt-row">
+          <div class="flt-sliders">
+            <div class="flt-item">
+              <div class="mini-knob-label">WIDTH <span class="ifs-val" id="fltWidthValSub">--</span></div>
+              <input type="range" class="flt-range" id="fltWidthSub" min="1" max="23" step="1" value="13"
+                     aria-label="SUB filter width" title="Receiver filter width (CAT SH), in the steps of the radio's bandwidth chart for this mode">
+            </div>
+            <div class="flt-item">
+              <div class="mini-knob-label">IF SHIFT <span class="ifs-val" id="nrIfsValSub">--</span>
+                <button type="button" class="rig-btn ifs-zero" id="nrIfsZeroSub" title="IF shift to 0 Hz">0</button></div>
+              <input type="range" class="flt-range" id="nrIfsSub" min="-1200" max="1200" step="20" value="0"
+                     aria-label="SUB IF shift" title="IF shift, 20 Hz steps. Double-click to centre">
+            </div>
+          </div>
+        </div>
+      </details>
+
+    </div>
+  </div>
+
+  <!-- Squelch DSP Panel (Collapsible) -->
+  <details class="sq-section" id="sqSection">
+    <summary class="card-title sq-summary">
+      <span>NOISE SQUELCH GATE (DSP)</span>
+      <span class="sq-summary-hint">▼ DSP settings / meter</span>
+    </summary>
+    <div class="sq-grid">
+      <!-- MAIN Squelch -->
+      <div class="sq-box" id="sqCardMain">
+        <label><input type="checkbox" id="sqOnMain"> <strong>MAIN (L) SQUELCH</strong></label>
+        <div class="sq-row">
+          <span>Type:</span>
+          <select id="sqModeMain">
+            <option value="var">Variable AM</option>
+            <option value="level">Level FM/SSB</option>
+          </select>
+        </div>
+        <div class="sq-row" id="rowVarMain">
+          <span>Var Thr:</span>
+          <input type="range" id="sqVarMain" min="2" max="20" step="1">
+          <span id="sqVarValMain" style="font-family:monospace; min-width:32px;"></span>
+        </div>
+        <div class="sq-row" id="rowThrMain">
+          <span>Level:</span>
+          <input type="range" id="sqThrMain" min="-80" max="-5" step="1">
+          <span id="sqThrValMain" style="font-family:monospace; min-width:48px;"></span>
+        </div>
+        <div class="sq-row" id="rowInvMain">
+          <label><input type="checkbox" id="sqInvMain"> Invert (FM noise gate)</label>
+        </div>
+        <div class="audio-meter" id="meterMain"><div class="lvl"></div><div class="thr"></div></div>
+        <div class="sq-status" id="stateMain">MAIN: --</div>
+      </div>
+
+      <!-- SUB Squelch -->
+      <div class="sq-box dual-rx-only" id="sqCardSub">
+        <label><input type="checkbox" id="sqOnSub"> <strong>SUB (R) SQUELCH</strong></label>
+        <div class="sq-row">
+          <span>Type:</span>
+          <select id="sqModeSub">
+            <option value="var">Variable AM</option>
+            <option value="level">Level FM/SSB</option>
+          </select>
+        </div>
+        <div class="sq-row" id="rowVarSub">
+          <span>Var Thr:</span>
+          <input type="range" id="sqVarSub" min="2" max="20" step="1">
+          <span id="sqVarValSub" style="font-family:monospace; min-width:32px;"></span>
+        </div>
+        <div class="sq-row" id="rowThrSub">
+          <span>Level:</span>
+          <input type="range" id="sqThrSub" min="-80" max="-5" step="1">
+          <span id="sqThrValSub" style="font-family:monospace; min-width:48px;"></span>
+        </div>
+        <div class="sq-row" id="rowInvSub">
+          <label><input type="checkbox" id="sqInvSub"> Invert (FM noise gate)</label>
+        </div>
+        <div class="audio-meter" id="meterSub"><div class="lvl"></div><div class="thr"></div></div>
+        <div class="sq-status" id="stateSub">SUB: --</div>
+      </div>
+
+      <!-- AI noise reduction, one box per receiver under its squelch; on a one-receiver radio (FTDX10) the
+           MAIN box sits beside MAIN SQUELCH -->
+      <div class="sq-box hn-box" id="hnBoxMain">
+        <strong>MAIN AI NOISE REDUCTION (HamNoise, this PC only)</strong>
+        <div class="sq-row">
+          <span>Model:</span>
+          <select id="hnModelMain" title="AUTO: CW model in CW, VOICE in the other modes (VOICE LITE when AI NR is on for both receivers). VOICE is the best and the heaviest">
+            <option value="auto">AUTO (by mode)</option><option value="cw">CW</option><option value="voice">VOICE</option><option value="lite">VOICE LITE</option>
+          </select>
+        </div>
+        <div class="sq-row">
+          <span>Strength:</span>
+          <input type="range" id="hnStrengthMain" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValMain" style="font-family:monospace; min-width:40px;">100 %</span>
+        </div>
+        <div class="sq-status" id="hnStatusMain">Off. Turn it on with AI NR next to MUTE.</div>
+      </div>
+      <div class="sq-box hn-box dual-rx-only" id="hnBoxSub">
+        <strong>SUB AI NOISE REDUCTION (HamNoise, this PC only)</strong>
+        <div class="sq-row">
+          <span>Model:</span>
+          <select id="hnModelSub" title="AUTO: CW model in CW, VOICE in the other modes (VOICE LITE when AI NR is on for both receivers). VOICE is the best and the heaviest">
+            <option value="auto">AUTO (by mode)</option><option value="cw">CW</option><option value="voice">VOICE</option><option value="lite">VOICE LITE</option>
+          </select>
+        </div>
+        <div class="sq-row">
+          <span>Strength:</span>
+          <input type="range" id="hnStrengthSub" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValSub" style="font-family:monospace; min-width:40px;">100 %</span>
+        </div>
+        <div class="sq-status" id="hnStatusSub">Off. Turn it on with AI NR next to MUTE.</div>
+      </div>
+    </div>
+    <div class="sq-row" style="margin-top:8px;">
+      <label><input type="checkbox" id="sqBusyBypass"> Suspend the DSP squelch while CAT reports BUSY (rig squelch open) (MAIN/SUB)</label>
+    </div>
+  </details>
+
+  <!-- CAT traffic log (Collapsible): what the device sends to the radio and what the radio answers -->
+  <section id="txPanel" hidden aria-label="Transmit">
+    <label>TX password <input id="txPass" type="password" minlength="6" maxlength="64" autocomplete="off"></label>
+    <button id="txConnect" type="button">Authorize TX</button>
+    <label>TX audio
+      <select id="txTone">
+        <option value="off">PTT only</option>
+        <option value="voice">Microphone</option>
+        <option value="single">Test tone 1,000 Hz</option>
+        <option value="dual">Two-tone 700 + 1,900 Hz</option>
+      </select>
+    </label>
+    <label title="Microphone used as the voice source for TX">Microphone
+      <select id="micInSel"><option value="">Default (system)</option></select>
+      <button type="button" id="micInRefresh" class="audio-device-refresh" title="Refresh audio devices">⟳</button>
+      <button type="button" id="audioPermissionMic" class="audio-device-permission" hidden>Allow microphone to see names</button>
+    </label>
+    <label title="A key that keys PTT while held, besides Space: for a Bluetooth / USB clicker or foot switch (on a phone too). Same protections as Hold to talk.">PTT key
+      <select id="txPttKey">
+        <option value="">Space only</option>
+        <option value="PageDown">PageDown (clicker)</option>
+        <option value="PageUp">PageUp</option>
+        <option value="ArrowRight">Arrow right</option>
+        <option value="ArrowDown">Arrow down</option>
+        <option value="Enter">Enter</option>
+      </select>
+    </label>
+    <label id="txToneLevel">Level <input id="txLevel" type="number" value="-24" min="-60" max="-6" step="1"> dBFS</label>
+    <span id="txMicControls" hidden>
+      <button id="txMicToggle" type="button">Enable microphone</button>
+      <label>Mic gain <input id="txMicGain" type="range" min="-60" max="0" value="-20" step="5">
+        <output id="txMicGainValue">−20 dB</output>
+      </label>
+      <label title="Send the microphone as ADPCM: 8 kB/s instead of 32 kB/s, for a slow upload (mobile data, VPN). Slightly more noise in the transmitted audio"><input id="txMicAdpcm" type="checkbox"> Compressed uplink</label>
+      <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter>
+        <output id="txMicLevelValue">— dBFS</output></label>
+      <span id="txMicOptions">
+        <label title="Speech processing for SSB: 150 Hz high-pass, 2.8 kHz low-pass, compressor and limiter. Raises the average level, so check Mic level and ALC after turning it on">
+          <input id="txMicProc" type="checkbox"> SSB processing</label>
+        <label title="Browser echo cancellation. Turn it off with headphones for a cleaner voice; keep it on with speakers"><input id="txMicAec" type="checkbox" checked> Echo cancel</label>
+        <label title="Browser noise suppression of the microphone (fan, keyboard, room noise)"><input id="txMicNs" type="checkbox"> Noise suppr.</label>
+        <label title="Hear your processed microphone in this browser. Use headphones, or it will feed back"><input id="txMicMon" type="checkbox"> Monitor</label>
+      </span>
+      <output id="txMicInfo" role="status"></output>
+      <output id="txMicSource" role="status"></output>
+    </span>
+    <div class="tx-action-row">
+      <label id="txPowerRow" hidden title="The radio's TX power (CAT PC). Set from here only after Authorize TX; the radio keeps it">Power
+        <input id="txPower" type="range" min="5" max="100" step="1" value="50" disabled aria-label="TX power">
+        <output id="txPowerVal">-- W</output></label>
+      <button id="txPtt" type="button" disabled aria-pressed="false">Hold to talk</button>
+      <button id="txTune" type="button" disabled hidden
+              title="Starts the tuner selected in the radio (internal or external). The radio transmits a carrier for tuning; the radio and the tuner decide its duration and the SWR protection.">TUNE</button>
+      <label class="screen-on" id="screenOnLabel" hidden title="Keep this phone's screen on while this page is open and in front">
+        <input type="checkbox" id="screenOn"> Screen on</label>
+    </div>
+    <span id="txTuneInfo" role="status" aria-live="polite"></span>
+    <span id="txInfo" role="status"></span>
+    <output id="txMeters"></output>
+  </section>
+  <div class="antenna-tuner-row" id="antennaTunerRow" aria-label="FTX-1 antenna and tuner controls">
+    <span class="antenna-tuner-label" id="ant1Label"></span>
+    <button type="button" id="ant1Button" hidden>ANT1</button>
+    <button type="button" id="ant2Button" hidden>ANT2</button>
+    <button type="button" id="tunerButton" hidden>TUNER ?</button>
+    <span class="antenna-tuner-label" id="antennaTunerInfo" role="status" aria-live="polite"></span>
+  </div>
+
+  <details class="sq-section" id="catLogSection">
+    <summary class="card-title sq-summary">
+      <span>CAT LOG</span>
+      <span class="sq-summary-hint">&#9660; commands sent to the radio and its answers</span>
+    </summary>
+    <div class="catlog-bar">
+      <label><input type="checkbox" id="catLogPolls"> show periodic polls (S meter, BUSY, 5 s sync)</label>
+      <label><input type="checkbox" id="catLogPause"> pause</label>
+      <button type="button" class="ft8-btn" id="catLogClear">CLEAR</button>
+      <span class="catlog-legend"><span class="k0">&#8594; sent</span> <span class="k2">&#8592; received</span> <span class="k3">blocked (not sent)</span> <span class="k4">write error</span></span>
+      <span id="catLogInfo"></span>
+    </div>
+    <form class="catlog-console" id="catConsoleForm" onsubmit="return false;" hidden
+          title="Commands go through the same allow-list as the page (others are logged as BLOCKED). Transmit (TX1 / TX2) is refused here: use the TX panel. If one command is refused, none is sent.">
+      <input id="catConsoleInput" maxlength="64" autocomplete="off" spellcheck="false"
+             placeholder="CAT command, e.g. FA014074000;  or several: FA;MD0;" aria-label="CAT command">
+      <button type="submit" class="ft8-btn">SEND</button>
+      <span id="catConsoleInfo" role="status"></span>
+    </form>
+    <div class="catlog-list" id="catLogList"></div>
+  </details>
+</div>
+
+<script>
+<!-- #include js/audio.js -->
+<!-- #include js/scope.js -->
+<!-- #include js/rx.js -->
+<!-- #include js/vfo.js -->
+<!-- #include js/controls.js -->
+<!-- #include js/tx.js -->
+<!-- #include js/ft8.js -->
+<!-- #include js/cw.js -->
+<!-- #include js/rtty.js -->
+<!-- #include js/decoders.js -->
+<!-- #include js/hamnoise.js -->
+</script>
+<script type="text/plain" id="ft8-worker-src">
+<!-- #include workers/ft8_worker.js -->
+</script>
+<script type="text/plain" id="hn-worklet-src">
+<!-- #include workers/hn_worklet.js -->
+</script>
+<script type="text/plain" id="rtty-worker-src">
+<!-- #include workers/rtty_worker.js -->
+</script>
+<script type="text/plain" id="cw-worker-src">
+<!-- #include workers/cw_worker.js -->
+</script>
+</body>
+</html>

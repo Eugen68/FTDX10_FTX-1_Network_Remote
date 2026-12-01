@@ -617,7 +617,7 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 ## Pseudo squelch (in the browser)
 
 The USB audio of the Yaesu FTX-1 may ignore the radio's own squelch (noise comes out even with no signal).
-So the player page ([`main/index.html`](main/index.html)) has a pseudo squelch that judges the audio and mutes it.
+So the player page ([`main/web/`](main/web/)) has a pseudo squelch that judges the audio and mutes it.
 **It affects only playback in this page; `/stream.pcm` and `/stream.wav` are unchanged.**
 
 ### Detection modes
@@ -679,7 +679,7 @@ per receiver. The panel shows only the parts of the chosen decoder.
 
 ## About the FT8 decoder
 
-The real-time FT8 decoder implemented in the browser ([`main/index.html`](main/index.html)) is based on the specifications and implementations of the following open-source projects.
+The real-time FT8 decoder implemented in the browser ([`main/web/`](main/web/)) is based on the specifications and implementations of the following open-source projects.
 
 | Project | What was referred to |
 | --- | --- |
@@ -1254,7 +1254,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 | [`main/web_server.c`](main/web_server.c) | HTTPS server (player page, status, PCM / WAV streams). The server and the stream task run on core 1, away from Wi-Fi and USB on core 0 |
 | [`main/ota.c`](main/ota.c) | OTA update (`POST /ota`, Basic authentication, rollback) |
 | [`main/cat.c`](main/cat.c) | CAT control (over the CP210x USB serial port: detects the radio from `ID;`, then reads and sets BUSY / S-meter / frequency / mode / volume / squelch with that radio's profile) |
-| [`main/index.html`](main/index.html) | Browser player (Web Audio API) with a pseudo squelch |
+| [`main/web/`](main/web/) | The web page, in parts: `index.html` (the page, with `<!-- #include … -->` lines), `style.css`, `js/` (audio, scope, rx, vfo, controls, tx, ft8, cw, rtty, decoders, hamnoise) and `workers/` (FT8, CW, RTTY, HamNoise). [`tools/build_page.py`](tools/build_page.py) assembles them at build into the one `index.html` the board serves (and gzips); the host tests use the same assembly ([`test/page.cjs`](test/page.cjs)) |
 | [`main/map.html`](main/map.html) | FT8 world map window (`/map`). The coastline data is embedded, so it works offline |
 
 ### Using it with another radio (a hint)

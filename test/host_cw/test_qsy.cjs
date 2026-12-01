@@ -4,7 +4,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const page = fs.readFileSync(require('node:path').join(__dirname, '../../main/index.html'), 'utf8');
+const page = require('../page.cjs');
 const section = (from, to) => {
   const a = page.indexOf(from);
   const b = page.indexOf(to, a);

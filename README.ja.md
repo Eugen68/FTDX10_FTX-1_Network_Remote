@@ -386,7 +386,7 @@ ffplay -nodisp -tls_verify 0 https://trx-remote.local/stream.wav
 ## 疑似スケルチ（ブラウザ側）
 
 Yaesu FTX-1 の USB 音声は、無線機本体のスケルチが効かない（無信号時もノイズが出る）ことがあります。
-そのため、再生ページ（[`main/index.html`](main/index.html)）で音声を判定して無音にする疑似スケルチを備えています。
+そのため、再生ページ（[`main/web/`](main/web/)）で音声を判定して無音にする疑似スケルチを備えています。
 **このページの再生にだけ効き、`/stream.pcm` や `/stream.wav` はそのままです。**
 
 ### 判定方式
@@ -420,7 +420,7 @@ FTX-1 の USB 音声は 48 kHz のステレオで、L が MAIN（VFO-A）、R �
 
 ## FT8 デコーダーについて
 
-ブラウザ側（[`main/index.html`](main/index.html)）に実装した FT8 リアルタイムデコーダーは、以下のオープンソースプロジェクトの仕様・実装を参考にしています。
+ブラウザ側（[`main/web/`](main/web/)）に実装した FT8 リアルタイムデコーダーは、以下のオープンソースプロジェクトの仕様・実装を参考にしています。
 
 | プロジェクト | 参照箇所 |
 | --- | --- |
@@ -602,7 +602,7 @@ VPN からは証明書に含まれる LAN 側の IP アドレスへ接続して�
 | [`main/web_server.c`](main/web_server.c) | HTTPS サーバー（再生ページ、ステータス、PCM / WAV ストリーム）。サーバーとストリームのタスクは、Wi-Fi・USB のあるコア 0 を避け、コア 1 で動かします |
 | [`main/ota.c`](main/ota.c) | OTA 更新（`POST /ota`、Basic 認証、ロールバック） |
 | [`main/cat.c`](main/cat.c) | CAT 制御（CP210x USB シリアル経由、BUSY / S メーター / 周波数 / モード / ボリューム / スケルチの読み出しと設定） |
-| [`main/index.html`](main/index.html) | ブラウザ用プレーヤー（Web Audio API）と疑似スケルチ |
+| [`main/web/`](main/web/) | ブラウザ用プレーヤー（Web Audio API）と疑似スケルチ |
 | [`main/map.html`](main/map.html) | FT8 世界地図ウインドウ（`/map`）。海岸線データ埋め込みでオフライン動作 |
 
 ### ほかの無線機で使うには（ヒント）

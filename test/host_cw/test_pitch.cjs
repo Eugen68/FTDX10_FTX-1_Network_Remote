@@ -5,7 +5,7 @@
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
-const page = fs.readFileSync(require('node:path').join(__dirname, '../../main/index.html'), 'utf8');
+const page = require('../page.cjs');
 const a = page.indexOf('var cwRadioPitch = null;');
 const b = page.indexOf('// ---- end of RIG', a);
 assert.ok(a >= 0 && b > a);

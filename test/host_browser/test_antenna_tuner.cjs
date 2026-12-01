@@ -6,7 +6,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { chromium } = require('playwright');
 
-const html = fs.readFileSync(path.join(__dirname, '../../main/index.html'), 'utf8');
+const html = require('../page.cjs');
 const makeCat = (rig = 'FTX-1', head = 2, txEnabled = true) => ({
   connected: true, rig, rig_id: rig === 'FTX-1' ? '0840' : '0761',
   dual_rx: rig === 'FTX-1', can_control: true, c4fm: true, sq_max: 255,

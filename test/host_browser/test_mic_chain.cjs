@@ -8,7 +8,7 @@ const path = require('node:path');
 const http = require('node:http');
 const { chromium } = require('playwright');
 
-const html = fs.readFileSync(path.join(__dirname, '../../main/index.html'), 'utf8');
+const html = require('../page.cjs');
 const worklet = fs.readFileSync(path.join(__dirname, '../../main/tx_mic.js'), 'utf8');
 
 async function main() {
