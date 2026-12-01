@@ -400,6 +400,10 @@ radio, and the change is refused while the radio transmits.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
+The receiver boxes **AF GAIN / SQL**, **MANUAL NOTCH**, **FRONT END**, **NOISE / DNR / DNF** and **WIDTH / IF SHIFT**
+open and close like the DSP settings panel: tap or click their title bar (▼ open, ▶ closed). Each box keeps its
+state in this browser (open by default); **Reset UI settings** opens them all again.
+
 Below the notch, each receiver has a **FRONT END** row read from the radio every 5 s and after each change:
 
 - **AMP** (MAIN only): IPO / AMP1 / AMP2. On the FTX-1 the CAT pre-amp command is per band and follows MAIN's frequency: IPO / AMP1 / AMP2 on HF and 50 MHz, OFF / ON on VHF and on UHF. The FTX-1 keeps a separate IPO for SUB, but CAT reaches only MAIN's, so set SUB's on the radio.
