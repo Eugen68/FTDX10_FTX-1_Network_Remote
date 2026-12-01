@@ -1179,7 +1179,8 @@ or DATA-USB with USB modulation confirmed by CAT. On FTDX10 set **DATA MOD SOURC
 Set a TX time limit of at least 15 seconds.
 Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** queues up to
 three frames. Adjust **Level** while FT8 is armed or transmitting and use the **ALC** meter
-to monitor the radio. **Halt**, leaving the page or losing its heartbeat disarms TX. A decoded CQ can fill
+to monitor the radio. **Halt**, closing the page or losing its heartbeat disarms TX (FT8 goes on while
+another window has the focus). A decoded CQ can fill
 a reply with your callsign and locator. It does not key the radio until you arm it.
 
 The board prioritizes SNTP. The authenticated browser supplies a short-lived UTC estimate when
@@ -1204,12 +1205,12 @@ playback lead by the repeatable RF lateness relative to `rf_target_utc`, in mill
 `CONFIG_FT8_FTX1_AUDIO_LEAD_MS` and `CONFIG_FT8_FTDX10_AUDIO_LEAD_MS` are independent and
 default to 20 ms. `CONFIG_FT8_NTP_SERVER` configures the SNTP server.
 
-### Assisted FT8 QSO sequence
+### Automatic FT8 QSO (Auto seq)
 
-With **Auto seq** on (the default), the page fills in the next message of the QSO from each decode
-addressed to your call, as WSJT-X does, and sets **Slot** opposite to the other station:
+With **Auto seq** on (the default) the QSO runs by itself, as in WSJT-X. Press **Enable TX** once on your
+CQ, or click a decoded CQ (that answers at once), and the page then arms each next message itself:
 
-| They send | Next message filled in |
+| They send | Next message |
 | --- | --- |
 | their locator (answering your CQ) | `DX YOURCALL -07` (their SNR as you decoded it) |
 | a report `-07` | `DX YOURCALL R-12` |
@@ -1217,18 +1218,22 @@ addressed to your call, as WSJT-X does, and sets **Slot** opposite to the other 
 | `RR73` or `RRR` | `DX YOURCALL 73` |
 | `73` | nothing: the QSO is over |
 
-Clicking a decoded CQ also picks the opposite slot. **The page never transmits by itself**: the
-next message shows in green with **Enable TX** highlighted and focused, so Enter or Space arms it.
-When the other station moves on, a still armed message for that station (or your CQ) is halted
-after the frame already on the air (the reply is decoded about a second into your slot), so it is not
-repeated. When FT8 is halted the info line says why (Halt pressed, page lost focus, Auto seq, ...). A final RR73 or 73 is sent once. Another station calling during the QSO is
-not answered. A message you armed for something else is left alone. Untick **Auto seq** to type
-every message yourself.
+- **Slot** is set opposite to the other station.
+- A frame already on the air is never cut: the new message goes out in your next slot. (The reply is
+  decoded about a second into your own slot, so the next message usually goes out 30 s later.)
+- **No answer:** a QSO message is sent at most **5 times**; then FT8 stops ("no answer from …").
+  A CQ repeats until someone answers or you press **Halt**.
+- RR73 and 73 are sent once. After RR73 the page waits for the other station's 73, or sends RR73 again
+  if it repeats its report. After 73, or 90 s with nothing to send, the automatic QSO ends.
+- The finished QSO is **logged by itself** (see "FT8 QSO log").
+- Another station calling during the QSO is not answered.
+- **Halt** stops everything. **Clear QSO** forgets the current QSO: it stops a message armed for that
+  station (not a CQ), empties the QSO and log fields and puts your CQ back in the message.
+- Without Enable TX (nothing transmitting) a caller only fills the message field; untick **Auto seq**
+  to type and arm every message yourself, and log with **Log QSO**.
 
-The decoder runs 14 s into each slot, so a reply usually appears just as your next slot begins.
-A transmission armed after the slot has started goes out in the following slot of the same
-parity, 30 s later. The other station normally repeats its message meanwhile, so the QSO still
-completes, more slowly than in WSJT-X.
+FT8 does not need the page in front: it keeps going while another window (a logger) has the focus or the
+page is hidden. Closing the page, losing the connection (heartbeat) or a TX safety stop still halts it.
 
 ### FT8 QSO log (ADIF)
 

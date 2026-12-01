@@ -39,6 +39,7 @@ async function main() {
   // Answering YO3ABC's CQ on 20 m, audio 1200 Hz.
   const state = await page.evaluate(() => {
     txAuthenticated = true; updateTxControls();
+    ft8Tx.Auto.checked = false;   // the manual flow: Log QSO by hand (Auto seq logs by itself)
     ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35';
     catTxVfo = 'main'; curFreqMain = 14074000;
     ft8Qso = null; ft8QsoWith('YO3ABC').grid = 'KN34'; showFt8Qso();

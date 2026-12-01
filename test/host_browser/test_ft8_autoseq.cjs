@@ -11,8 +11,13 @@ async function main() {
   const errors = [];
   const page = await browser.newPage();
   page.on('pageerror', e => errors.push(e.message));
+  const logs = [];
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
+    if (url.pathname === '/log' && route.request().method() === 'POST') {
+      logs.push(JSON.parse(route.request().postData()));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ready":true,"count":1}' });
+    }
     if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
     if (url.pathname === '/stream.pcm' || url.pathname === '/stream.wav') return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
@@ -25,6 +30,8 @@ async function main() {
       __sent.length = 0;
       txAuthenticated = true; ft8Armed = ft8Pending = false; ft8ArmedMessage = ''; ft8WasOnAir = false;
       ft8FrameActive = false; ft8HaltAfterFrame = ''; ft8HaltWhy = '';
+      ft8Auto = false; ft8AutoNext = ''; ft8NoReply = 0; ft8AutoQuietSince = 0; ft8AutoRetries = 0;
+      ft8Clock = 'sntp'; txKeyed = txStopping = txHeld = false;
       ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35'; ft8Tx.Auto.checked = true;
       ft8Tx.Message.value = ''; ft8Qso = null; showFt8Next(''); showFt8Qso();
       catTxVfo = 'main'; curFreqMain = 14074000;
@@ -67,9 +74,12 @@ async function main() {
     return [__sent.filter(m => m.t === 'ft8_halt').length - before, ft8Armed];
   });
   assert.deepEqual(s, [1, false]);
-  s = await page.evaluate(() => { __decode('12:01:15', -5, 'YO9VA DL1ABC 73'); return [__state(), ft8Log.Save.classList.contains('ft8-log-ready')]; });
+  s = await page.evaluate(() => { __decode('12:01:15', -5, 'YO9VA DL1ABC 73'); return [__state(), ft8Qso.logged]; });
   assert.equal(s[0].next, '', 'nothing after 73');
-  assert.equal(s[1], true, 'the QSO is ready to log');
+  assert.equal(s[1], true, 'Auto seq logged the QSO by itself');
+  await page.waitForFunction(() => /Logged DL1ABC/.test(ft8Log.Info.textContent));
+  assert.equal(logs.length, 1);
+  assert.deepEqual([logs[0].call, logs[0].sent, logs[0].rcvd], ['DL1ABC', '-03', '-10']);
 
   // 2. Answering a CQ: their report gives R+our report, then 73 after their RR73
   s = await page.evaluate(() => {
@@ -182,6 +192,102 @@ async function main() {
     return [held, __sent.filter(m => m.t === 'ptt').length];
   });
   assert.deepEqual(s, [false, 0]);
+
+  // 8. Fully automatic, as WSJT-X: one Enable TX for our CQ, then every message is armed by the page
+  s = await page.evaluate(async () => {
+    __reset();
+    const arms = () => __sent.filter(m => m.t === 'ft8_arm').map(m => m.msg);
+    const settle = () => new Promise(r => setTimeout(r, 400));   // ft8ArmMessage waits for the poll (<= 300 ms)
+    ft8Tx.Message.value = 'CQ YO9VA KN35';
+    updateTxControls();
+    ft8Tx.Arm.click();
+    await settle();
+    ft8Armed = true; ft8Pending = false;                         // the board took it
+    const out = {cq: arms(), auto: ft8Auto};
+    // answer decoded while our CQ is on the air: CQ stops after its frame, then the report is armed
+    ft8FrameActive = true;
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    out.during = [arms().length, ft8AutoNext];
+    ft8FrameActive = false; haltFt8(ft8HaltAfterFrame, true);    // frame over (as the TX socket handler)
+    ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
+    out.report = arms().slice(-1)[0];
+    __decode('12:00:45', -5, 'YO9VA DL1ABC R-10');
+    ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
+    out.rr73 = arms().slice(-1)[0];
+    __decode('12:01:15', -5, 'YO9VA DL1ABC 73');
+    out.end = [ft8Auto, ft8Tx.Next.textContent];
+    return out;
+  });
+  assert.deepEqual(s.cq, ['CQ YO9VA KN35']);
+  assert.equal(s.auto, true);
+  assert.deepEqual(s.during, [1, 'DL1ABC YO9VA -03'], 'nothing armed while our CQ frame is on the air');
+  assert.equal(s.report, 'DL1ABC YO9VA -03');
+  assert.equal(s.rr73, 'DL1ABC YO9VA RR73');
+  assert.deepEqual(s.end, [false, 'Auto seq: QSO complete']);
+
+  // 9. No answer: the current message is sent at most 5 times, then FT8 stops
+  s = await page.evaluate(() => {
+    __reset();
+    ft8Auto = true;
+    ft8Tx.Message.value = 'DL1ABC YO9VA -03'; __arm();
+    for (let i = 0; i < 4; ++i) ft8AutoFrameSent();
+    const after4 = [ft8Armed, ft8Auto];
+    ft8AutoFrameSent();
+    return [after4, ft8Armed, ft8Auto, ft8HaltWhy];
+  });
+  assert.deepEqual(s, [[true, true], false, false, 'no answer from DL1ABC after 5 tries']);
+
+  // 10. A CQ is not limited: it repeats until answered or halted
+  s = await page.evaluate(() => {
+    __reset();
+    ft8Auto = true;
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    for (let i = 0; i < 12; ++i) ft8AutoFrameSent();
+    return [ft8Armed, ft8Auto];
+  });
+  assert.deepEqual(s, [true, true]);
+
+  // 11. Without Enable TX (no automatic QSO running) a caller only fills the message: nothing is armed
+  s = await page.evaluate(async () => {
+    __reset();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    ft8AutoTick();
+    await new Promise(r => setTimeout(r, 400));
+    return [ft8Tx.Message.value, __sent.filter(m => m.t === 'ft8_arm').length];
+  });
+  assert.deepEqual(s, ['DL1ABC YO9VA -03', 0]);
+
+  // 12. Halt ends the automatic QSO
+  s = await page.evaluate(() => {
+    __reset(); ft8Auto = true; ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    updateTxControls(); ft8Tx.Halt.click();
+    return [ft8Auto, ft8HaltWhy];
+  });
+  assert.deepEqual(s, [false, 'Halt pressed']);
+
+  // 13. Clear QSO: stops the automatic QSO and the message for that station, empties the QSO, puts CQ back
+  s = await page.evaluate(() => {
+    __reset(); ft8Auto = true;
+    ft8Tx.Message.value = 'DL1ABC YO9VA -03'; __arm();
+    ft8Tx.Clear.click();
+    return [ft8Auto, ft8Armed, ft8HaltWhy, ft8Qso, ft8Log.Call.value, ft8Tx.Message.value];
+  });
+  assert.deepEqual(s, [false, false, 'QSO cleared', null, '', 'CQ YO9VA KN35']);
+  // ... but leaves an armed CQ going
+  s = await page.evaluate(() => {
+    __reset(); ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    ft8Tx.Clear.click();
+    return [ft8Armed, __sent.filter(m => m.t === 'ft8_halt').length];
+  });
+  assert.deepEqual(s, [true, 0]);
+
+  // 14. FT8 does not need the page in front: losing the focus or hiding the page does not halt it
+  s = await page.evaluate(() => {
+    __reset(); ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    window.dispatchEvent(new Event('blur'));
+    return [ft8Armed, __sent.filter(m => m.t === 'ft8_halt').length];
+  });
+  assert.deepEqual(s, [true, 0]);
 
   assert.deepEqual(errors, []);
   await browser.close();

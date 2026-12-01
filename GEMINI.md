@@ -67,5 +67,7 @@ tests on the radio. Merge only after the owner confirms.
   CW Skimmer), ACC scope in split with the TX marker, FT8 median DT beside DT corr.
 - Phase 5, next, one small PR each: (a) ADIF log of completed FT8 QSOs, stored on the board and
   downloadable from the page; (b) logged QSO sent to Log4OM over UDP, as WSJT-X does;
-  (c) assisted FT8 QSO sequence, every transmission still armed by the operator.
+  (c) automatic FT8 QSO (Auto seq, as WSJT-X): the operator starts it with Enable TX or a click on a CQ,
+  the page arms each next message (owner's decision, 2026-12-01), a QSO message at most 5 times without
+  an answer; FT8 runs without the page focused, behind the TX password, heartbeat and TX safety stops.
 - The owner (YO9VA) writes in Romanian: answer in Romanian.

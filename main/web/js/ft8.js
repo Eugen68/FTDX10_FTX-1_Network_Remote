@@ -221,7 +221,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
         return;
       }
       ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
-      if (ft8Tx.Auto.checked) ft8Tx.Arm.focus(); else ft8Tx.Message.focus();
+      if (!ft8Tx.Auto.checked) ft8Tx.Message.focus();
       const cqGrid = msg.split(' ').pop();
       ft8Qso = null;
       const q = ft8QsoWith(cq[1]);
@@ -229,7 +229,16 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
       q.dxOdd = ft8SlotIsOdd(utc);
       ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
       showFt8Qso();
-      showFt8Next(ft8Tx.Message.value);
+      if (ft8Tx.Auto.checked) {
+        // As a double click in WSJT-X: answer at once and run the QSO automatically
+        ft8Auto = true;
+        ft8AutoNext = '';
+        ft8NoReply = 0;
+        showFt8Next(ft8Tx.Message.value);
+        ft8ArmMessage(ft8Tx.Message.value.trim().toUpperCase());
+      } else {
+        showFt8Next(ft8Tx.Message.value);
+      }
     });
     tr.lastElementChild.replaceChildren(answer);
   }

@@ -240,7 +240,9 @@ Goal: know whether the radio exposes a UAC **output** (speaker) interface and it
   deadline, wait for the next eligible slot so the whole frame is transmitted. Unkey after the last
   symbol has played.
 - Require the owning page to be active (visible and focused) with a fresh control heartbeat to arm
-  and keep transmitting. Disarm and stop on page blur, hide, disconnect, heartbeat loss or a Phase 1
+  and keep transmitting. (FT8: changed at the owner's request on 2026-12-01: FT8 needs only the heartbeat,
+  not focus or visibility; Auto seq arms each next message of a QSO the operator started, a QSO message
+  at most 5 times without an answer.) Disarm and stop on page blur, hide, disconnect, heartbeat loss or a Phase 1
   safety trip. Cap a single arming at **three consecutive FT8 transmissions** initially, then require
   explicit re-arming.
 - Page: in the FT8 panel, a TX row for message text (validated by the packer on the device), audio
