@@ -179,8 +179,21 @@ static int64_t s_last_set_sub_vol_us;
 static atomic_uint s_rigctl_results[2];  // one completion slot per TCP client
 static QueueHandle_t s_cmd_queue;      // queued commands to send over CAT
 
+/* The writes that are allowed only from one authenticated web action. A command needing one is queued with
+ * that authorization by its own function (cat_set_tx_power, cat_tune_start, cat_set_hf_ant, cat_tuner_set),
+ * carries it in its queue item, and is checked with it on the allow-list when queued and again when sent.
+ * Nothing else (console, rigctld, Yaesu CAT, polls) can give it. */
+typedef enum {
+    CAT_AUTH_NONE = 0,
+    CAT_AUTH_POWER,     // PC write, from the TX panel
+    CAT_AUTH_TUNE,      // AC tuner start (TUNE), with TX enabled
+    CAT_AUTH_ANT,       // FTX-1 OPTIMA HF ANT SELECT (EX030704 0/1)
+    CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
+} cat_auth_t;
+
 typedef struct {
     char cmd[32];
+    cat_auth_t auth;
     unsigned ticket;
     unsigned session;
     int64_t expires_us;
@@ -558,14 +571,7 @@ static bool cat_usb_ready(void)
 
 #define CAT_TWO(a, b)       ((unsigned)(((unsigned char)(a) << 8) | (unsigned char)(b)))
 
-/* Set only by cat_tune_start(): AC tuning writes never pass through network CAT or the console. */
-static bool s_tune_write;
-static atomic_bool s_tune_pending;
-static bool s_ant_write;
 #define FTX1_TUNER_MAX_HZ 54000000U   // the FTX-1 tuner works on HF and 50 MHz (V/UHF has its own antenna port)
-static bool s_tuner_write;
-static atomic_bool s_ant_pending;
-static atomic_bool s_tuner_pending;
 static bool s_tune_saw_tx;
 static bool s_tune_hiswr;          // Hi-SWR: the last reading while tuning, or any reading after the end
 static int64_t s_tune_start_us;
@@ -664,7 +670,7 @@ static bool scope_level_valid(const char *s)
 }
 
 /** One complete command: two upper-case letters, its parameters and the closing ';' (len includes it) */
-static bool cat_cmd_allowed(const char *c, size_t len)
+static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
 {
     if (len < 3 || len > CAT_CMD_MAX_BYTES || c[len - 1] != ';') {
         return false;
@@ -688,10 +694,10 @@ static bool cat_cmd_allowed(const char *c, size_t len)
         return rig->can_tx && pl == 1 && p[0] == '0';
     case CAT_TWO('A', 'C'):         // reads are safe; TUNE and FTX-1 TUNER ON/OFF are web-only writes
         if (pl == 0) return rig->can_tx;
-        return (s_tune_write && app_config_tx_enabled() && rig->can_tx &&
+        return (auth == CAT_AUTH_TUNE && app_config_tx_enabled() && rig->can_tx &&
                 ((rig->rig == CAT_RIG_FTDX10 && pl == 3 && memcmp(p, "002", 3) == 0) ||
                  (rig->rig == CAT_RIG_FTX1 && pl == 3 && memcmp(p, "103", 3) == 0))) ||
-               (s_tuner_write && rig->rig == CAT_RIG_FTX1 && pl == 3 &&
+               (auth == CAT_AUTH_TUNER && rig->rig == CAT_RIG_FTX1 && pl == 3 &&
                 (memcmp(p, "100", 3) == 0 || memcmp(p, "101", 3) == 0));
     case CAT_TWO('B', 'Y'):         // busy (read), FTDX10
         return rig->has_by_tx && pl == 0;
@@ -723,7 +729,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
         if (pl == 0) {
             return true;
         }
-        if (!app_config_tx_enabled()) {
+        if (auth != CAT_AUTH_POWER || !app_config_tx_enabled()) {
             return false;
         }
         if (!rig->dual_rx) {        // FTDX10: 5 - 100 W
@@ -770,7 +776,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
             }
             return false;
         } {       // menu: DATA audio output level, plus scoped FTX-1 OPTIMA HF antenna selection
-        if (s_ant_write && rig->rig == CAT_RIG_FTX1 && s_state.tx_power_head == 2 &&
+        if (auth == CAT_AUTH_ANT && rig->rig == CAT_RIG_FTX1 && s_state.tx_power_head == 2 &&
             pl == 7 && memcmp(p, "030704", 6) == 0 && (p[6] == '0' || p[6] == '1')) return true;
         if (rig->ex_data_out == NULL) return false;
         return pl == 9 && memcmp(p, rig->ex_data_out, 6) == 0 && all_digits(p + 6, 3) &&
@@ -844,7 +850,7 @@ static bool cat_cmd_allowed(const char *c, size_t len)
 }
 
 /** A string made of 1..max_cmds complete commands, each on the allow-list, and nothing else */
-static bool cat_cmds_allowed(const char *s, size_t max_cmds)
+static bool cat_cmds_allowed(const char *s, size_t max_cmds, cat_auth_t auth)
 {
     if (s == NULL) {
         return false;
@@ -857,7 +863,7 @@ static bool cat_cmds_allowed(const char *s, size_t max_cmds)
     size_t start = 0;
     for (size_t i = 0; i < total; i++) {
         if (s[i] == ';') {
-            if (!cat_cmd_allowed(s + start, i - start + 1)) {
+            if (!cat_cmd_allowed(s + start, i - start + 1, auth)) {
                 return false;
             }
             count++;
@@ -996,15 +1002,11 @@ static bool tuner_band_ok(const cat_state_t *st)
     return hz >= 30000U && hz < FTX1_TUNER_MAX_HZ;
 }
 
-static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_kind_t kind, bool keyed_poll)
+static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_kind_t kind, bool keyed_poll,
+                             cat_auth_t auth)
 {
-    const bool tune_cmd = atomic_load(&s_tune_pending) &&
-                          (strcmp(cmds, "AC002;") == 0 || strcmp(cmds, "AC103;") == 0);
-    const bool ant_cmd = atomic_load(&s_ant_pending) && strlen(cmds) == 10 &&
-                        strncmp(cmds, "EX030704", 8) == 0 && (cmds[8] == '0' || cmds[8] == '1') && cmds[9] == ';';
-    const bool tuner_cmd = atomic_load(&s_tuner_pending) &&
-                           (strcmp(cmds, "AC100;") == 0 || strcmp(cmds, "AC101;") == 0);
-    if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS) && !tune_cmd && !ant_cmd && !tuner_cmd) {
+    // The allow-list again at send time, with the command's own authorization (CAT_AUTH_NONE for polls)
+    if (!cat_cmds_allowed(cmds, CAT_TX_MAX_CMDS, auth)) {
         ESP_LOGE(TAG, "Blocked a CAT command that is not on the allow-list");
         if (cmds != NULL) {
             log_cmds('T', CAT_LOG_BLOCKED, cmds);
@@ -1014,11 +1016,12 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
     if (s_wire_lock) xSemaphoreTake(s_wire_lock, portMAX_DELAY);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const bool keyed = s_state.tx_cat;
-    const bool protected_write = ant_cmd || tuner_cmd;
+    // Antenna and tuner switches never while the radio may transmit, and the tuner only on HF / 50 MHz
+    const bool protected_write = auth == CAT_AUTH_ANT || auth == CAT_AUTH_TUNER;
     const int64_t now = esp_timer_get_time();
     const bool protected_blocked = protected_write &&
         (!s_state.connected || !s_last_tx_status_us || now - s_last_tx_status_us > RADIO_STATUS_MAX_AGE_US ||
-         s_state.tx_cat || s_state.tx || s_state.tune_active || (tuner_cmd && !tuner_band_ok(&s_state)));
+         s_state.tx_cat || s_state.tx || s_state.tune_active || (auth == CAT_AUTH_TUNER && !tuner_band_ok(&s_state)));
     const bool blocked = protected_blocked || (keyed_poll && (!keyed || s_unkey_requested)) ||
                          (keyed && !keyed_poll && strcmp(cmds, "TX0;") != 0);
     xSemaphoreGive(s_lock);
@@ -1053,7 +1056,13 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
 
 static esp_err_t cat_tx(cdc_acm_dev_hdl_t dev, const char *cmds)
 {
-    return cat_tx_kind(dev, cmds, CAT_LOG_CMD, false);
+    return cat_tx_kind(dev, cmds, CAT_LOG_CMD, false, CAT_AUTH_NONE);
+}
+
+/** A queued write, sent with the authorization it was queued with */
+static esp_err_t cat_tx_auth(cdc_acm_dev_hdl_t dev, const char *cmds, cat_auth_t auth)
+{
+    return cat_tx_kind(dev, cmds, CAT_LOG_CMD, false, auth);
 }
 
 static bool essential_poll(const char *cmd)
@@ -1115,7 +1124,7 @@ static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, s
     s_query.waiting = true;
     taskEXIT_CRITICAL(&s_query_mux);
     ulTaskNotifyTake(pdTRUE, 0);
-    const bool sent = cat_tx_kind(dev, cmd, CAT_LOG_POLL, keyed) == ESP_OK;
+    const bool sent = cat_tx_kind(dev, cmd, CAT_LOG_POLL, keyed, CAT_AUTH_NONE) == ESP_OK;
     if (sent) {
         const int64_t deadline = esp_timer_get_time() + wait_ms * 1000LL;
         for (;;) {
@@ -1204,9 +1213,6 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_last_ptt_status_us = 0;
         s_ptt_mode = 0;
         s_state.tx_cat = false;
-        atomic_store(&s_tune_pending, false);
-        atomic_store(&s_ant_pending, false);
-        atomic_store(&s_tuner_pending, false);
         s_state.tune_active = false;
         s_state.tune_result = 0;
         s_state.antenna_select = -1;
@@ -1990,7 +1996,7 @@ static void poll_keyed(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_po
         // Individual reads already awaited their replies.
         poll->sent_at = 0;
     } else {
-        cat_tx_kind(dev, cmds, CAT_LOG_POLL, true);
+        cat_tx_kind(dev, cmds, CAT_LOG_POLL, true, CAT_AUTH_NONE);
     }
 }
 
@@ -2110,10 +2116,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                 break;
             }
             ESP_LOGI(TAG, "Sending CAT command: %s", item.cmd);
-            const esp_err_t err = cat_tx(dev, item.cmd);
-            if (strcmp(item.cmd, "AC002;") == 0 || strcmp(item.cmd, "AC103;") == 0) atomic_store(&s_tune_pending, false);
-            if (strncmp(item.cmd, "EX030704", 8) == 0) atomic_store(&s_ant_pending, false);
-            if (strcmp(item.cmd, "AC100;") == 0 || strcmp(item.cmd, "AC101;") == 0) atomic_store(&s_tuner_pending, false);
+            const esp_err_t err = cat_tx_auth(dev, item.cmd, item.auth);
             if (err != ESP_OK) {
                 ESP_LOGW(TAG, "CAT write failed (%s): %s", item.cmd, esp_err_to_name(err));
                 report_queued_write_failure(item.cmd, err);
@@ -2627,8 +2630,6 @@ esp_err_t cat_init(void)
     s_state.antenna_select = -1;
     s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
     s_state.ant2_op = s_state.tuner_select = s_state.tuner_on = -1;
-    atomic_store(&s_ant_pending, false);
-    atomic_store(&s_tuner_pending, false);
     s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
     frontend_unread();
     s_state.tx_power_w = -1;
@@ -2893,26 +2894,27 @@ const char *cat_ptt_mode_error(int64_t keyed_at)
     return reason;
 }
 
-/** Queue a typed, allow-listed write. NET rigctl can add a second command for bandwidth. */
-// Set only inside cat_set_tx_power(): a TX power write is queued from the TX panel alone. All callers of
-// cat_enqueue_item() run in the HTTP server task or the network CAT tasks, none of which writes PC.
-static bool s_power_write;
-
-static esp_err_t cat_enqueue_item(const char *cmd, unsigned ticket, bool sub, bool require_active)
+/** The authorization a write needs: CAT_AUTH_NONE for ordinary commands (they still pass the allow-list) */
+static cat_auth_t cat_write_auth(const char *cmd)
 {
-    if (strncmp(cmd, "AC", 2) == 0 && cmd[2] != ';' && !s_tune_write && !s_tuner_write) {
-        ESP_LOGE(TAG, "Refused a tuner write outside the authenticated web action");
+    if (strncmp(cmd, "PC", 2) == 0 && cmd[2] != ';') return CAT_AUTH_POWER;
+    if (strncmp(cmd, "EX030704", 8) == 0 && cmd[8] != ';') return CAT_AUTH_ANT;
+    if (strncmp(cmd, "AC", 2) == 0 && cmd[2] != ';') {
+        return (strcmp(cmd, "AC100;") == 0 || strcmp(cmd, "AC101;") == 0) ? CAT_AUTH_TUNER : CAT_AUTH_TUNE;
+    }
+    return CAT_AUTH_NONE;
+}
+
+/** Queue a typed, allow-listed write. NET rigctl can add a second command for bandwidth. The PC, AC and
+ *  EX030704 writes pass only with the matching authorization, which only their own setter below gives. */
+static esp_err_t cat_enqueue_item_auth(const char *cmd, unsigned ticket, bool sub, bool require_active,
+                                       cat_auth_t auth)
+{
+    if (cat_write_auth(cmd) != auth) {
+        ESP_LOGE(TAG, "Refused %s: allowed only from its authenticated web action", cmd);
         return ESP_ERR_NOT_SUPPORTED;
     }
-    if (strncmp(cmd, "EX030704", 8) == 0 && cmd[8] != ';' && !s_ant_write) {
-        ESP_LOGE(TAG, "Refused an antenna write outside the authenticated web action");
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (strncmp(cmd, "PC", 2) == 0 && cmd[2] != ';' && !s_power_write) {
-        ESP_LOGE(TAG, "Refused a TX power write outside the TX panel");
-        return ESP_ERR_NOT_SUPPORTED;
-    }
-    if (!cat_cmds_allowed(cmd, ticket ? 2 : 1)) {
+    if (!cat_cmds_allowed(cmd, ticket ? 2 : 1, auth)) {
         ESP_LOGE(TAG, "Refused a CAT command that is not on the allow-list");
         return ESP_ERR_INVALID_ARG;
     }
@@ -2922,7 +2924,7 @@ static esp_err_t cat_enqueue_item(const char *cmd, unsigned ticket, bool sub, bo
     }
 
     if (ticket && !cat_radio_rx_confirmed()) return ESP_ERR_INVALID_STATE;
-    cat_cmd_item_t item = {.ticket = ticket, .session = session,
+    cat_cmd_item_t item = {.auth = auth, .ticket = ticket, .session = session,
                            .expires_us = esp_timer_get_time() + 1200000, .sub = sub,
                            .require_active = require_active, .rig = s_rig->rig};
     strlcpy(item.cmd, cmd, sizeof(item.cmd));
@@ -2934,6 +2936,11 @@ static esp_err_t cat_enqueue_item(const char *cmd, unsigned ticket, bool sub, bo
         xTaskNotifyGive(s_task);
     }
     return ESP_OK;
+}
+
+static esp_err_t cat_enqueue_item(const char *cmd, unsigned ticket, bool sub, bool require_active)
+{
+    return cat_enqueue_item_auth(cmd, ticket, sub, require_active, CAT_AUTH_NONE);
 }
 
 static esp_err_t cat_enqueue(const char *cmd)
@@ -3017,7 +3024,7 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
             refused = "antenna only from the web page";
         } else if (strncmp(cmd, "AC", 2) == 0 && n > 3) {
             refused = "tuner only from the web page";
-        } else if (!cat_cmds_allowed(cmd, 1)) {
+        } else if (!cat_cmds_allowed(cmd, 1, CAT_AUTH_NONE)) {
             refused = "not on the allow-list";
         }
         if (refused) {
@@ -3090,11 +3097,7 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         return ESP_ERR_NOT_SUPPORTED;
     }
 
-    s_tune_write = true;
-    atomic_store(&s_tune_pending, true);
-    const esp_err_t err = cat_enqueue(cmd);
-    s_tune_write = false;
-    if (err != ESP_OK) atomic_store(&s_tune_pending, false);
+    const esp_err_t err = cat_enqueue_item_auth(cmd, 0, false, false, CAT_AUTH_TUNE);
     if (err == ESP_OK) {
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_state.tune_active = true;
@@ -3122,12 +3125,7 @@ esp_err_t cat_set_hf_ant(int ant)
     if (state.tune_active) return ESP_ERR_INVALID_STATE;
     char cmd[16];
     snprintf(cmd, sizeof(cmd), "EX030704%d;", ant);
-    s_ant_write = true;
-    atomic_store(&s_ant_pending, true);
-    const esp_err_t err = cat_enqueue(cmd);
-    s_ant_write = false;
-    if (err != ESP_OK) atomic_store(&s_ant_pending, false);
-    return err;
+    return cat_enqueue_item_auth(cmd, 0, false, false, CAT_AUTH_ANT);
 }
 
 esp_err_t cat_tuner_set(bool on)
@@ -3146,12 +3144,7 @@ esp_err_t cat_tuner_set(bool on)
     // The band is checked here and again when the command is sent, not only in the page
     if (!tuner_band_ok(&state)) return ESP_ERR_INVALID_SIZE;
     const char *cmd = on ? "AC101;" : "AC100;";
-    s_tuner_write = true;
-    atomic_store(&s_tuner_pending, true);
-    const esp_err_t err = cat_enqueue(cmd);
-    s_tuner_write = false;
-    if (err != ESP_OK) atomic_store(&s_tuner_pending, false);
-    return err;
+    return cat_enqueue_item_auth(cmd, 0, false, false, CAT_AUTH_TUNER);
 }
 
 esp_err_t cat_set_tx_power(unsigned watts)
@@ -3170,10 +3163,7 @@ esp_err_t cat_set_tx_power(unsigned watts)
         if (watts < 5 || watts > (head == 1 ? 10u : 100u)) return ESP_ERR_INVALID_ARG;
         snprintf(cmd, sizeof(cmd), "PC%u%03u;", head, watts);
     }
-    s_power_write = true;
-    const esp_err_t err = cat_enqueue(cmd);
-    s_power_write = false;
-    return err;
+    return cat_enqueue_item_auth(cmd, 0, false, false, CAT_AUTH_POWER);
 }
 
 esp_err_t cat_swap_vfo(void)
