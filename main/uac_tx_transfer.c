@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #undef usb_host_transfer_submit
 #include <stdatomic.h>
 #include "usb/usb_host.h"

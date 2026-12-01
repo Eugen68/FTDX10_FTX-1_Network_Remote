@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the TX speech backlog: speech captured between the PTT press and
 // the confirmed key is sent once keyed (leading silence dropped), and the added delay is paid
 // back by skipping silent frames. Run with: sh test/host_browser/run.sh

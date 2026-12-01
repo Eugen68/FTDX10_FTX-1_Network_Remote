@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // AI noise reduction: HamNoise by e04 (https://github.com/e04/HamNoise, MIT License, see NOTICE) on the
 // audio this page plays. Each receiver channel can pass an AudioWorklet (see <script id="hn-worklet-src">)

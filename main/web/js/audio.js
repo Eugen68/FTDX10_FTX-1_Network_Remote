@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 let rebooting = false;
 let devicePoll = Promise.resolve();
 let txNetworkQuiet = false;

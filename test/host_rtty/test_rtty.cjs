@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // RTTY decoder (DeepRTTY): the parts that need no model - the worker source the page builds, the front end
 // that moves the pair to 800 Hz, ITA2, the window step, the overlap merger, the mirror pad and A-TUNE.
 const assert = require('node:assert/strict');

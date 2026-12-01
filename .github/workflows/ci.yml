@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # Host tests and the firmware build on every pull request and push to main. No secrets, read-only token.
 name: CI
 

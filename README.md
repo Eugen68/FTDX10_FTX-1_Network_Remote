@@ -176,9 +176,13 @@ This project implements only the features that I, a lazy ham, found necessary to
 
 ## License
 
-The code is released under the [MIT License](LICENSE) (the source files carry `SPDX-License-Identifier: MIT`).
-The parts written by pizzamax are distributed under the MIT License with his permission, keeping his copyright notice in `LICENSE` (see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)).
-When you redistribute it or publish a modified version, keep the `LICENSE` file with its copyright lines.
+The code is released under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only; the source files
+carry `SPDX-License-Identifier: GPL-3.0-only`). Releases up to 1 December 2026 were MIT and remain so.
+The move to the GPL lets the page use GPL decoders derived from WSJT-X, such as [ft8-rs](https://github.com/Eugen68/ft8-rs).
+The parts written by pizzamax were received under the MIT License, which allows this; his MIT notice and copyright line are
+kept in `LICENSE` (see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)).
+When you redistribute it or publish a modified version, keep the `LICENSE` file with its copyright lines and give
+the source code under the same license.
 
 Part of this project follows the structure of the example code of Espressif's `usb_host_uac` component (Apache License 2.0, the USB Host task in [`main/usb_audio.c`](main/usb_audio.c)), and that part remains under the Apache License 2.0. Details are in [`NOTICE`](NOTICE).
 Third-party components fetched at build time (the ESP-IDF and the components under `managed_components`) keep their own licenses. For the projects the FT8 decoder refers to, see "About the FT8 decoder". The CW decoder is a port of DeepCW (MIT License), see "CW decoder"; the AI noise reduction uses HamNoise (MIT License), see "AI noise reduction".
