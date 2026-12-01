@@ -1056,13 +1056,28 @@ On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at
 **Compressed uplink** (off by default, remembered per browser) sends the microphone as IMA ADPCM: 8 kB/s
 instead of 32 kB/s, for a slow upload (mobile data, VPN), with slightly more noise in the transmitted audio.
 
+Options under the meters (remembered per browser, except Monitor):
+- **SSB processing** (off by default): 150 Hz high-pass, 2.8 kHz low-pass, a speech compressor
+  (−30 dB, 4:1) and a limiter (−3 dB), before Mic gain. It raises the average level by about 10 dB:
+  after turning it on, lower Mic gain and check Mic level and ALC. Takes effect at once, also during TX.
+- **Echo cancel** (on by default): the browser's echo canceller. Turn it off with headphones for a
+  cleaner voice; keep it on with speakers.
+- **Noise suppr.** (off by default): the browser's noise suppression (fan, keyboard, room noise).
+- **Monitor**: plays the processed microphone in this browser (before Mic gain), to hear the processing.
+  Use headphones. Off on every page load.
+
+Echo cancel and Noise suppr. reopen the microphone; during TX the change waits until TX ends.
+
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
 spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The button turns
 **green** while the radio is being keyed (wait), **red** once the radio is confirmed on the air (speak), and **orange**
 for a short tail after you let go: TX stays on for the delay measured at the start (0.15–0.5 s), so the last words
-still reach the radio. Pressing again during the tail just goes on transmitting. Next to TUNE, a
+still reach the radio. Pressing again during the tail just goes on transmitting. Words spoken while the button is still
+green are not lost: the page keeps up to 0.4 s of speech captured from the press and sends it once the radio
+is keyed (leading silence is dropped, so waiting for red adds nothing). The short delay this adds is caught up
+in the next pause between words. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends
@@ -1204,6 +1219,10 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 
 ### Audio and connection
 
+- **LATENCY → Auto** (the default): the page measures how irregularly the audio arrived over the last 20 s and
+  sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
+  once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
+  instead of a click.
 - **AUDIO → Compressed (¼ data):** the board sends the receive audio as IMA ADPCM (4 bits a sample instead of 16),
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the

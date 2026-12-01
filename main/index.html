@@ -713,6 +713,7 @@
   #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
+  #txMicOptions { display: inline-flex; flex-wrap: wrap; gap: .2rem .7rem; font-size: .8rem; color: #cbd5e1; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
   body.single-rx .scope-pair, body.single-rx .screen-meters { grid-template-columns: 1fr; }
   .ft8-panel {
@@ -1582,10 +1583,11 @@
           <button type="button" id="audioPermission" class="audio-device-permission" hidden>Allow microphone to see names</button>
           <output id="audioOutInfo" role="status"></output>
         </span>
-        <label title="Delay between the radio and your speakers. Low: less delay, short gaps if the link stutters. Normal: the default. Safe: for a shaky link (mobile data, VPN)">LATENCY
+        <label title="Delay between the radio and your speakers. Low: less delay, short gaps if the link stutters. Normal and Safe: fixed cushions for a steady or a shaky link. Auto (the default): follows the jitter measured over the last 20 s, 0.15 to 2 s">LATENCY
           <select id="latencySel">
+            <option value="auto" selected>Auto</option>
             <option value="low">Low</option>
-            <option value="normal" selected>Normal</option>
+            <option value="normal">Normal</option>
             <option value="safe">Safe</option>
           </select>
         </label>
@@ -2035,6 +2037,13 @@
       <label title="Send the microphone as ADPCM: 8 kB/s instead of 32 kB/s, for a slow upload (mobile data, VPN). Slightly more noise in the transmitted audio"><input id="txMicAdpcm" type="checkbox"> Compressed uplink</label>
       <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter>
         <output id="txMicLevelValue">— dBFS</output></label>
+      <span id="txMicOptions">
+        <label title="Speech processing for SSB: 150 Hz high-pass, 2.8 kHz low-pass, compressor and limiter. Raises the average level, so check Mic level and ALC after turning it on">
+          <input id="txMicProc" type="checkbox"> SSB processing</label>
+        <label title="Browser echo cancellation. Turn it off with headphones for a cleaner voice; keep it on with speakers"><input id="txMicAec" type="checkbox" checked> Echo cancel</label>
+        <label title="Browser noise suppression of the microphone (fan, keyboard, room noise)"><input id="txMicNs" type="checkbox"> Noise suppr.</label>
+        <label title="Hear your processed microphone in this browser. Use headphones, or it will feed back"><input id="txMicMon" type="checkbox"> Monitor</label>
+      </span>
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
@@ -2127,7 +2136,24 @@ const LATENCY_PROFILES = {
   low:    { min: 0.25, max: 0.6, step: 0.10, drop: 0.25, enter: 0.12 },
   normal: { min: 0.50, max: 1.2, step: 0.15, drop: 0.35, enter: 0.20 },
   safe:   { min: 1.00, max: 2.0, step: 0.25, drop: 0.60, enter: 0.30 },
+  // Auto: the delay follows the measured jitter of the last AUTO_WINDOW_MS (see autoLatency), 0.15 - 2 s
+  auto:   { min: 0.15, max: 2.0, step: 0.15, drop: 0.35, enter: 0.15, auto: true },
 };
+const AUTO_WINDOW_MS = 20000, AUTO_MARGIN = 0.06, AUTO_FALL_PER_S = 0.02;
+// Arrival jitter: how far behind the audio's own clock the chunks came, over the window (seconds)
+function autoLatency(history) {
+  let lo = Infinity, hi = -Infinity;
+  for (const [, late] of history) { if (late < lo) lo = late; if (late > hi) hi = late; }
+  return hi > lo ? hi - lo : 0;
+}
+// After a gap the audio restarts from silence: a 5 ms rise instead of a click
+function fadeIn(buf, rate) {
+  const n = Math.min(buf.length, Math.round(rate * 0.005));
+  for (let c = 0; c < buf.numberOfChannels; c++) {
+    const x = buf.getChannelData(c);
+    for (let i = 0; i < n; i++) x[i] *= i / n;
+  }
+}
 let LAT = LATENCY_PROFILES.normal;
 const TARGET_DECAY_MS = 30000, TARGET_DECAY = 0.05;
 let playLead = null;       // seconds of audio scheduled ahead of now (for the delay readout), null = idle
@@ -3220,9 +3246,9 @@ setInterval(() => { if ((abort || bgMode) && BG_AUDIO) mediaSessionUpdate(true);
 // Latency profile (see LATENCY_PROFILES), remembered in this browser
 const latencySel = document.getElementById('latencySel');
 try { const v = localStorage.getItem('ftx1.latency'); if (v && LATENCY_PROFILES[v]) latencySel.value = v; } catch (e) {}
-LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.normal;
+LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
 latencySel.addEventListener('change', () => {
-  LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.normal;
+  LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
   try { localStorage.setItem('ftx1.latency', latencySel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // start over with the new delay right away (a short gap)
 });
@@ -3528,6 +3554,8 @@ async function start() {
     let lastUnderrun = performance.now();
     let catchingUp = false;
     let diagLog = performance.now();
+    const jitter = [];             // [arrival ms, how late against the audio clock (s)] for Auto
+    let rxAudio = 0, rxStart = 0, lastAutoMs = 0, fadeNext = true;
 
     for (;;) {
       const tRead = performance.now();
@@ -3571,6 +3599,18 @@ async function start() {
       rttyFeedAudio(d.channels, rate);
 
       const now = ctx.currentTime;
+      if (LAT.auto) {
+        // Late = wall time since the start minus the audio received before this chunk: its spread over the
+        // window is the jitter the cushion must cover. Up at once, down slowly.
+        if (!rxStart) rxStart = tGot;
+        jitter.push([tGot, (tGot - rxStart) / 1000 - rxAudio]);
+        while (jitter.length && tGot - jitter[0][0] > AUTO_WINDOW_MS) jitter.shift();
+        rxAudio += d.frames / rate;
+        const want = Math.min(LAT.max, Math.max(LAT.min, autoLatency(jitter) + AUTO_MARGIN));
+        const dt = lastAutoMs ? (tGot - lastAutoMs) / 1000 : 0;
+        lastAutoMs = tGot;
+        target = want >= target ? want : Math.max(want, target - AUTO_FALL_PER_S * dt);
+      }
       target = Math.min(LAT.max, Math.max(LAT.min, target));   // the LATENCY selector may have changed
       if (nextTime < now) {
         // Underrun: the network stalled longer than the cushion. Grow the cushion and restart from it.
@@ -3578,7 +3618,8 @@ async function start() {
         target = Math.min(LAT.max, target + LAT.step);
         lastUnderrun = tGot;
         nextTime = now + target;
-      } else if (tGot - lastUnderrun > TARGET_DECAY_MS && target > LAT.min) {
+        fadeNext = true;
+      } else if (!LAT.auto && tGot - lastUnderrun > TARGET_DECAY_MS && target > LAT.min) {
         target = Math.max(LAT.min, target - TARGET_DECAY);   // steady network: shorten the delay again
         lastUnderrun = tGot;
       }
@@ -3597,6 +3638,7 @@ async function start() {
 
       const buf = ctx.createBuffer(ch, d.frames, rate);
       for (let c = 0; c < ch; c++) buf.copyToChannel(d.channels[c], c);
+      if (fadeNext) { fadeIn(buf, rate); fadeNext = false; }   // the playback copy only; decoders have the original
       const src = ctx.createBufferSource();
       src.buffer = buf;
       src.playbackRate.value = playRate;
@@ -5299,6 +5341,21 @@ try { micAdpcm.checked = localStorage.getItem(MIC_ADPCM_KEY) === '1'; } catch (e
 micAdpcm.addEventListener('change', () => {
   try { localStorage.setItem(MIC_ADPCM_KEY, micAdpcm.checked ? '1' : '0'); } catch (e) {}
 });
+const micProc = document.getElementById('txMicProc');
+const micAec = document.getElementById('txMicAec');
+const micNs = document.getElementById('txMicNs');
+const micMon = document.getElementById('txMicMon');
+// Mic options are per browser: {proc, aec, ns, mon}. Monitor starts off on every load (feedback).
+const MIC_OPTS_KEY = 'ftx1.micOptions';
+try {
+  const o = JSON.parse(localStorage.getItem(MIC_OPTS_KEY) || '{}');
+  if (typeof o.proc === 'boolean') micProc.checked = o.proc;
+  if (typeof o.aec === 'boolean') micAec.checked = o.aec;
+  if (typeof o.ns === 'boolean') micNs.checked = o.ns;
+} catch (e) {}
+function saveMicOptions() {
+  try { localStorage.setItem(MIC_OPTS_KEY, JSON.stringify({proc: micProc.checked, aec: micAec.checked, ns: micNs.checked})); } catch (e) {}
+}
 const micSource = document.getElementById('txMicSource');
 let txSocket = null;
 let txAuthenticated = false;
@@ -5316,6 +5373,15 @@ let mic = null;
 let micOpening = false;
 let micGeneration = 0;
 let pendingMicFrame = null;
+// Speech captured between the press and the confirmed key (green button) is kept, up to 400 ms,
+// and sent once keyed, so early first syllables still reach the radio. Leading silence is dropped,
+// and the delay this adds is caught up by skipping silent frames (pauses between words).
+const MIC_BACKLOG_MAX = 20;
+const MIC_GATE_MIN = 10 ** (-55 / 20);
+const MIC_GATE_MAX = 10 ** (-45 / 20);
+let micBacklog = [];
+let micDebt = 0;
+let micGate = MIC_GATE_MIN;
 
 const ft8Tx = Object.fromEntries(['Controls', 'Message', 'Hz', 'Slot', 'Level', 'LevelValue', 'Alc', 'AlcValue', 'Arm', 'Halt', 'Call', 'Grid', 'Info']
   .map(k => [k, document.getElementById('ft8Tx' + k)]));
@@ -5433,6 +5499,8 @@ function updateTxControls() {
 function stopMic() {
   ++micGeneration;
   pendingMicFrame = null;
+  micBacklog = [];
+  micDebt = 0;
   if (mic) {
     mic.node.port.onmessage = null;
     mic.stream.getTracks().forEach(track => track.stop());
@@ -5477,7 +5545,32 @@ function sendMicFrame(pcm, peak) {
   micLevel.value = micLevelShown;
   micLevelValue.value = micLevelShown <= -69.5 ? '— dBFS' : Math.round(micLevelShown) + ' dBFS';
   if (!txHeld || !txOwnsKey || !txKeyed || txStopping || document.hidden || !document.hasFocus() ||
-      txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) return;
+      txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) {
+    if (txHeld && !txKeyed && !txStopping && txTone.value === 'voice' && !document.hidden) {
+      micBacklog.push({pcm, peak});
+      if (micBacklog.length > MIC_BACKLOG_MAX) micBacklog.shift();
+    }
+    return;
+  }
+  if (micBacklog.length) flushMicBacklog();
+  if (micDebt > 0 && peak < micGate) { --micDebt; return; }
+  queueMicFrame(pcm, false);
+}
+
+function flushMicBacklog() {
+  const frames = micBacklog;
+  micBacklog = [];
+  // The gate follows the room: twice the quietest captured frame, between −55 and −45 dBFS
+  // (speech that started at the press leaves no quiet frame).
+  micGate = Math.min(MIC_GATE_MAX, Math.max(MIC_GATE_MIN, 2 * Math.min(...frames.map(f => f.peak))));
+  const onset = frames.findIndex(f => f.peak >= micGate);
+  if (onset < 0) return;
+  const start = Math.max(0, onset - 1);
+  for (let i = start; i < frames.length; ++i) queueMicFrame(frames[i].pcm, true);
+  micDebt = frames.length - start;
+}
+
+function queueMicFrame(pcm, burst) {
   // Send two consecutive 20 ms captures in one TLS/WebSocket message.
   // Keep at most one capture locally and discard a pair under backpressure.
   if (!pendingMicFrame) {
@@ -5487,7 +5580,11 @@ function sendMicFrame(pcm, peak) {
   const first = pendingMicFrame;
   pendingMicFrame = null;
   const data = micPacket(first, pcm);
-  if (txSocket.bufferedAmount >= data.byteLength) return;
+  // The backlog burst may queue several messages; a dropped pair also pays back the delay.
+  if (!burst && txSocket.bufferedAmount >= data.byteLength * (1 + Math.ceil(micDebt / 2))) {
+    micDebt = Math.max(0, micDebt - 2);
+    return;
+  }
   txSocket.send(data);
 }
 
@@ -5506,9 +5603,7 @@ async function enableMic() {
     // Mobile Chrome expects resume() to originate in the button gesture.
     const ready = captureContext.resume();
     ready.catch(() => {});
-    const audioConstraints = {
-      channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    };
+    const audioConstraints = micConstraints();
     const requestedMicId = micInSel.value;
     if (requestedMicId) audioConstraints.deviceId = { exact: requestedMicId };
     let micFallback = false;
@@ -5516,9 +5611,7 @@ async function enableMic() {
       stream = await navigator.mediaDevices.getUserMedia({audio: audioConstraints});
     } catch (error) {
       if (!requestedMicId || !['OverconstrainedError', 'NotFoundError'].includes(error.name)) throw error;
-      stream = await navigator.mediaDevices.getUserMedia({audio: {
-        channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-      }});
+      stream = await navigator.mediaDevices.getUserMedia({audio: micConstraints()});
       micFallback = true;
     }
     await ready;
@@ -5532,9 +5625,11 @@ async function enableMic() {
       if (generation === micGeneration) sendMicFrame(data.pcm, data.peak);
     };
     // Keep the capture graph rendering. The worklet writes silence to its output.
-    source.connect(node).connect(captureContext.destination);
-    mic = {ctx: captureContext, stream, node,
+    node.connect(captureContext.destination);
+    mic = {ctx: captureContext, stream, node, source, chain: null, monitor: null,
+      aec: audioConstraints.echoCancellation, ns: audioConstraints.noiseSuppression,
       deviceId: stream.getAudioTracks()[0]?.getSettings?.().deviceId || ''};
+    connectMicChain();
     stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
       releasePtt();
       stopMic();
@@ -5571,6 +5666,49 @@ micToggle.addEventListener('click', () => {
     enableMic();
   }
 });
+function micConstraints() {
+  return {channelCount: 1, echoCancellation: micAec.checked, noiseSuppression: micNs.checked, autoGainControl: false};
+}
+// source -> [HPF 150 Hz -> LPF 2.8 kHz -> compressor -> limiter] -> worklet (mic gain, 16 kHz)
+// The optional monitor taps the same point. Mic gain stays after the chain, so the
+// compressor sees the raw microphone and Mic level shows what is sent.
+function connectMicChain() {
+  if (!mic) return;
+  const c = mic.ctx;
+  mic.source.disconnect();
+  if (mic.chain) mic.chain.forEach(n => n.disconnect());
+  if (mic.monitor) mic.monitor.disconnect();
+  mic.chain = mic.monitor = null;
+  let tail = mic.source;
+  if (micProc.checked) {
+    const hpf = new BiquadFilterNode(c, {type: 'highpass', frequency: 150, Q: 0.707});
+    const hpf2 = new BiquadFilterNode(c, {type: 'highpass', frequency: 150, Q: 0.707});
+    const lpf = new BiquadFilterNode(c, {type: 'lowpass', frequency: 2800, Q: 0.707});
+    const lpf2 = new BiquadFilterNode(c, {type: 'lowpass', frequency: 2800, Q: 0.707});
+    // Speech compressor; the node adds its own make-up gain.
+    const comp = new DynamicsCompressorNode(c, {threshold: -30, knee: 6, ratio: 4, attack: 0.003, release: 0.15});
+    const limiter = new DynamicsCompressorNode(c, {threshold: -3, knee: 0, ratio: 20, attack: 0.001, release: 0.05});
+    mic.chain = [hpf, hpf2, lpf, lpf2, comp, limiter];
+    tail.connect(hpf).connect(hpf2).connect(lpf).connect(lpf2).connect(comp).connect(limiter);
+    tail = limiter;
+  }
+  tail.connect(mic.node);
+  if (micMon.checked) {
+    mic.monitor = new GainNode(c, {gain: 1});
+    tail.connect(mic.monitor).connect(c.destination);
+  }
+}
+// AEC/NS need a new getUserMedia stream: reopen now, or after the transmission ends.
+function micConstraintsChanged() {
+  saveMicOptions();
+  if (!mic || (mic.aec === micAec.checked && mic.ns === micNs.checked)) return;
+  pendingMicDeviceChange = true;
+  maybeReopenMic();
+}
+micProc.addEventListener('change', () => { saveMicOptions(); connectMicChain(); });
+micMon.addEventListener('change', connectMicChain);
+micAec.addEventListener('change', micConstraintsChanged);
+micNs.addEventListener('change', micConstraintsChanged);
 micGain.addEventListener('input', () => {
   micGainValue.value = micGain.value + ' dB';
   mic?.node.port.postMessage({gain: 10 ** (micGain.valueAsNumber / 20)});
@@ -5627,6 +5765,8 @@ function releasePtt() {
   if (!txHeld) return;
   txHeld = false;
   pendingMicFrame = null;
+  micBacklog = [];
+  micDebt = 0;
   ++txPress;
   ptt.setAttribute('aria-pressed', 'false');
   if (txKeyRequested) {
