@@ -713,6 +713,7 @@
   #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
+  #txMicOptions { display: inline-flex; flex-wrap: wrap; gap: .2rem .7rem; font-size: .8rem; color: #cbd5e1; }
   .tx-card #txInfo, .tx-card #txMeters { color: #94a3b8; }
   body.single-rx .scope-pair, body.single-rx .screen-meters { grid-template-columns: 1fr; }
   .ft8-panel {
@@ -2030,6 +2031,13 @@
       </label>
       <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter>
         <output id="txMicLevelValue">— dBFS</output></label>
+      <span id="txMicOptions">
+        <label title="Speech processing for SSB: 150 Hz high-pass, 2.8 kHz low-pass, compressor and limiter. Raises the average level, so check Mic level and ALC after turning it on">
+          <input id="txMicProc" type="checkbox"> SSB processing</label>
+        <label title="Browser echo cancellation. Turn it off with headphones for a cleaner voice; keep it on with speakers"><input id="txMicAec" type="checkbox" checked> Echo cancel</label>
+        <label title="Browser noise suppression of the microphone (fan, keyboard, room noise)"><input id="txMicNs" type="checkbox"> Noise suppr.</label>
+        <label title="Hear your processed microphone in this browser. Use headphones, or it will feed back"><input id="txMicMon" type="checkbox"> Monitor</label>
+      </span>
       <output id="txMicInfo" role="status"></output>
       <output id="txMicSource" role="status"></output>
     </span>
@@ -5197,6 +5205,21 @@ const micLevel = document.getElementById('txMicLevel');
 const micLevelValue = document.getElementById('txMicLevelValue');
 let micLevelShown = -70, micLevelAt = 0;
 const micInfo = document.getElementById('txMicInfo');
+const micProc = document.getElementById('txMicProc');
+const micAec = document.getElementById('txMicAec');
+const micNs = document.getElementById('txMicNs');
+const micMon = document.getElementById('txMicMon');
+// Mic options are per browser: {proc, aec, ns, mon}. Monitor starts off on every load (feedback).
+const MIC_OPTS_KEY = 'ftx1.micOptions';
+try {
+  const o = JSON.parse(localStorage.getItem(MIC_OPTS_KEY) || '{}');
+  if (typeof o.proc === 'boolean') micProc.checked = o.proc;
+  if (typeof o.aec === 'boolean') micAec.checked = o.aec;
+  if (typeof o.ns === 'boolean') micNs.checked = o.ns;
+} catch (e) {}
+function saveMicOptions() {
+  try { localStorage.setItem(MIC_OPTS_KEY, JSON.stringify({proc: micProc.checked, aec: micAec.checked, ns: micNs.checked})); } catch (e) {}
+}
 const micSource = document.getElementById('txMicSource');
 let txSocket = null;
 let txAuthenticated = false;
@@ -5389,9 +5412,7 @@ async function enableMic() {
     // Mobile Chrome expects resume() to originate in the button gesture.
     const ready = captureContext.resume();
     ready.catch(() => {});
-    const audioConstraints = {
-      channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-    };
+    const audioConstraints = micConstraints();
     const requestedMicId = micInSel.value;
     if (requestedMicId) audioConstraints.deviceId = { exact: requestedMicId };
     let micFallback = false;
@@ -5399,9 +5420,7 @@ async function enableMic() {
       stream = await navigator.mediaDevices.getUserMedia({audio: audioConstraints});
     } catch (error) {
       if (!requestedMicId || !['OverconstrainedError', 'NotFoundError'].includes(error.name)) throw error;
-      stream = await navigator.mediaDevices.getUserMedia({audio: {
-        channelCount: 1, echoCancellation: true, noiseSuppression: false, autoGainControl: false,
-      }});
+      stream = await navigator.mediaDevices.getUserMedia({audio: micConstraints()});
       micFallback = true;
     }
     await ready;
@@ -5415,9 +5434,11 @@ async function enableMic() {
       if (generation === micGeneration) sendMicFrame(data.pcm, data.peak);
     };
     // Keep the capture graph rendering. The worklet writes silence to its output.
-    source.connect(node).connect(captureContext.destination);
-    mic = {ctx: captureContext, stream, node,
+    node.connect(captureContext.destination);
+    mic = {ctx: captureContext, stream, node, source, chain: null, monitor: null,
+      aec: audioConstraints.echoCancellation, ns: audioConstraints.noiseSuppression,
       deviceId: stream.getAudioTracks()[0]?.getSettings?.().deviceId || ''};
+    connectMicChain();
     stream.getAudioTracks().forEach(track => track.addEventListener('ended', () => {
       releasePtt();
       stopMic();
@@ -5454,6 +5475,49 @@ micToggle.addEventListener('click', () => {
     enableMic();
   }
 });
+function micConstraints() {
+  return {channelCount: 1, echoCancellation: micAec.checked, noiseSuppression: micNs.checked, autoGainControl: false};
+}
+// source -> [HPF 150 Hz -> LPF 2.8 kHz -> compressor -> limiter] -> worklet (mic gain, 16 kHz)
+// The optional monitor taps the same point. Mic gain stays after the chain, so the
+// compressor sees the raw microphone and Mic level shows what is sent.
+function connectMicChain() {
+  if (!mic) return;
+  const c = mic.ctx;
+  mic.source.disconnect();
+  if (mic.chain) mic.chain.forEach(n => n.disconnect());
+  if (mic.monitor) mic.monitor.disconnect();
+  mic.chain = mic.monitor = null;
+  let tail = mic.source;
+  if (micProc.checked) {
+    const hpf = new BiquadFilterNode(c, {type: 'highpass', frequency: 150, Q: 0.707});
+    const hpf2 = new BiquadFilterNode(c, {type: 'highpass', frequency: 150, Q: 0.707});
+    const lpf = new BiquadFilterNode(c, {type: 'lowpass', frequency: 2800, Q: 0.707});
+    const lpf2 = new BiquadFilterNode(c, {type: 'lowpass', frequency: 2800, Q: 0.707});
+    // Speech compressor; the node adds its own make-up gain.
+    const comp = new DynamicsCompressorNode(c, {threshold: -30, knee: 6, ratio: 4, attack: 0.003, release: 0.15});
+    const limiter = new DynamicsCompressorNode(c, {threshold: -3, knee: 0, ratio: 20, attack: 0.001, release: 0.05});
+    mic.chain = [hpf, hpf2, lpf, lpf2, comp, limiter];
+    tail.connect(hpf).connect(hpf2).connect(lpf).connect(lpf2).connect(comp).connect(limiter);
+    tail = limiter;
+  }
+  tail.connect(mic.node);
+  if (micMon.checked) {
+    mic.monitor = new GainNode(c, {gain: 1});
+    tail.connect(mic.monitor).connect(c.destination);
+  }
+}
+// AEC/NS need a new getUserMedia stream: reopen now, or after the transmission ends.
+function micConstraintsChanged() {
+  saveMicOptions();
+  if (!mic || (mic.aec === micAec.checked && mic.ns === micNs.checked)) return;
+  pendingMicDeviceChange = true;
+  maybeReopenMic();
+}
+micProc.addEventListener('change', () => { saveMicOptions(); connectMicChain(); });
+micMon.addEventListener('change', connectMicChain);
+micAec.addEventListener('change', micConstraintsChanged);
+micNs.addEventListener('change', micConstraintsChanged);
 micGain.addEventListener('input', () => {
   micGainValue.value = micGain.value + ' dB';
   mic?.node.port.postMessage({gain: 10 ** (micGain.valueAsNumber / 20)});
