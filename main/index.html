@@ -5417,6 +5417,7 @@ function releasePtt() {
   maybeReopenMic();
 }
 
+const PTT_POLL_WAIT_MS = 300;
 async function pressPtt() {
   if (!txAuthenticated || ptt.disabled || txHeld || !document.hasFocus() || document.hidden) return;
   const tone = txTone.value;
@@ -5433,9 +5434,15 @@ async function pressPtt() {
   ptt.setAttribute('aria-pressed', 'true');
 
   // New HTTPS sessions can block the ESP32's WebSocket handler during TLS handshake.
-  // Let the current poll finish, then keep PTT and status on the open WebSocket.
-  await devicePoll;
-  if (press !== txPress) return;
+  // Let the current poll finish, then keep PTT and status on the open WebSocket. Wait at most
+  // PTT_POLL_WAIT_MS: on a slow link (VPN, 48 kHz audio) a poll can take seconds, and PTT was then
+  // never sent while the button was held. The WebSocket is already open, so no handshake is pending.
+  txInfo.textContent = 'Keying…';
+  await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
+  if (press !== txPress) {
+    if (txInfo.textContent === 'Keying…') txInfo.textContent = 'Ready';
+    return;
+  }
   if (socket !== txSocket || socket?.readyState !== WebSocket.OPEN || ptt.disabled ||
       tone !== txTone.value || !document.hasFocus() || document.hidden) {
     releasePtt();
