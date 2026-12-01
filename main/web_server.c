@@ -21,6 +21,7 @@
 #include "esp_check.h"
 #include "esp_https_server.h"
 #include "https_identity.h"
+#include "adpcm.h"
 #include "ft8_tx.h"
 #include "esp_system.h"
 #include "esp_random.h"
@@ -91,13 +92,19 @@ typedef struct {
     usb_audio_format_t fmt;     // what the radio sends
     uint32_t out_rate;          // what is streamed: fmt.sample_rate / decim
     uint8_t decim;              // 1 = as the radio sends it
+    uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise fmt.channels
+    bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
 static atomic_bool s_stream_active;
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 static stream_ctx_t s_ctx;
-static uint8_t s_chunk[STREAM_CHUNK_BYTES];
+static uint8_t s_chunk[STREAM_CHUNK_BYTES] __attribute__((aligned(4)));
+static adpcm_state_t s_adpcm_state[ADPCM_MAX_CHANNELS];
+static uint8_t *s_adpcm_out;           // PSRAM, one encoded chunk; allocated at the first ADPCM stream
+// A chunk of 16-bit samples (any channel count) as one block: 4 bits a sample plus the largest header
+#define ADPCM_OUT_BYTES (ADPCM_HEADER_BYTES(ADPCM_MAX_CHANNELS) + STREAM_CHUNK_BYTES / 4 + 1)
 
 // Stream diagnostics: written only by stream_task, read (racy but harmless) by status_handler
 #define SLOW_SEND_US 100000   // a chunk send that blocks this long means TCP/Wi-Fi back-pressure
@@ -381,6 +388,27 @@ static void build_wav_header(uint8_t *h, const usb_audio_format_t *fmt)
     put_le32(h + 40, 0xFFFFFFFF);
 }
 
+/** Send one chunk of 16-bit (or wider) PCM frames as the client asked: all channels or the left one only,
+ *  plain or as one ADPCM block. `buf` may be rewritten in place. */
+static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *buf, size_t n)
+{
+    const unsigned in_ch = ctx->fmt.channels, width = ctx->fmt.subframe_size;
+    const size_t frames = n / (in_ch * width);
+    if (ctx->out_channels < in_ch) {
+        // Mono: keep the left channel (MAIN), in place; the FTDX10 has one receiver
+        for (size_t i = 0; i < frames; ++i) memmove(buf + i * width, buf + i * in_ch * width, width);
+        n = frames * width;
+    }
+    if (!ctx->adpcm) {
+        return httpd_resp_send_chunk(req, (const char *)buf, n);
+    }
+    // buf is s_chunk, aligned for 16-bit samples
+    const size_t block = adpcm_encode_block(s_adpcm_state, ctx->out_channels, (const int16_t *)(void *)buf,
+                                            n / (ctx->out_channels * 2), s_adpcm_out, ADPCM_OUT_BYTES);
+    if (block == 0) return ESP_FAIL;
+    return httpd_resp_send_chunk(req, (const char *)s_adpcm_out, block);
+}
+
 static void stream_task(void *arg)
 {
     stream_ctx_t *ctx = (stream_ctx_t *)arg;
@@ -394,11 +422,12 @@ static void stream_task(void *arg)
     web_auth_set_common_headers(req);
     if (!ctx->wav) {
         snprintf(rate_s, sizeof(rate_s), "%lu", (unsigned long)ctx->out_rate);
-        snprintf(ch_s, sizeof(ch_s), "%u", ctx->fmt.channels);
+        snprintf(ch_s, sizeof(ch_s), "%u", ctx->out_channels);
         snprintf(width_s, sizeof(width_s), "%u", ctx->fmt.subframe_size);
         httpd_resp_set_hdr(req, "X-Sample-Rate", rate_s);
         httpd_resp_set_hdr(req, "X-Channels", ch_s);
-        httpd_resp_set_hdr(req, "X-Bytes-Per-Sample", width_s);
+        httpd_resp_set_hdr(req, "X-Bytes-Per-Sample", width_s);   // after decoding, for ADPCM
+        if (ctx->adpcm) httpd_resp_set_hdr(req, "X-Codec", "adpcm");
     }
 
     esp_err_t err = ESP_OK;
@@ -425,6 +454,7 @@ static void stream_task(void *arg)
     s_usb_rate.last_us = 0;
     s_usb_rate.frame_bytes = frame_bytes;
     portEXIT_CRITICAL(&s_usb_rate_lock);
+    memset(s_adpcm_state, 0, sizeof(s_adpcm_state));
     s_dec.factor = 1;
     if (ctx->decim > 1) {
         decimator_init(&s_dec, ctx->decim, ctx->fmt.channels, ctx->fmt.sample_rate, ctx->out_rate);
@@ -485,14 +515,14 @@ static void stream_task(void *arg)
                     const uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
                                                                                              : chunk_bytes;
                     memset(s_chunk, 0, silence);
-                    err = httpd_resp_send_chunk(req, (const char *)s_chunk, silence);
+                    err = send_audio(req, ctx, s_chunk, silence);
                 }
             }
             continue;
         }
         idle_waits = 0;
         const int64_t t0 = esp_timer_get_time();
-        err = httpd_resp_send_chunk(req, (const char *)s_chunk, n);
+        err = send_audio(req, ctx, s_chunk, n);
         const int64_t dt = esp_timer_get_time() - t0;
         s_st_chunks++;
         if (dt > SLOW_SEND_US) {
@@ -545,7 +575,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     // Optional ?rate=N: a lower stream rate, an exact divisor of the radio's rate (16-bit audio only)
     uint32_t out_rate = fmt.sample_rate;
     uint8_t decim = 1;
-    char query[48], value[12];
+    char query[64], value[12];
     if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
         httpd_query_key_value(query, "rate", value, sizeof(value)) == ESP_OK) {
         const unsigned long want = strtoul(value, NULL, 10);
@@ -554,6 +584,22 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
             fmt.channels <= DECIM_MAX_CHANNELS) {
             out_rate = (uint32_t)want;
             decim = (uint8_t)(fmt.sample_rate / want);
+        }
+    }
+
+    // Optional ?ch=1 (left channel only) and ?codec=adpcm, for 16-bit audio on /stream.pcm; an older page sends
+    // neither and gets the plain stream
+    uint8_t out_channels = fmt.channels;
+    bool adpcm = false;
+    if (!wav && fmt.subframe_size == 2 && httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
+        if (httpd_query_key_value(query, "ch", value, sizeof(value)) == ESP_OK && strcmp(value, "1") == 0) {
+            out_channels = 1;
+        }
+        if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK && strcmp(value, "adpcm") == 0 &&
+            out_channels <= ADPCM_MAX_CHANNELS) {
+            // Allocated once and kept; without it the stream is plain PCM (and says so: no X-Codec)
+            if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(ADPCM_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            adpcm = s_adpcm_out != NULL;
         }
     }
 
@@ -569,7 +615,8 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         return httpd_resp_send_500(req);
     }
 
-    s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim};
+    s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
+                            .out_channels = out_channels, .adpcm = adpcm};
     // TLS record encryption runs in this task, so it needs more stack than plain HTTP
     // Core 1: keep TLS encryption and sending away from Wi-Fi / USB, which run on core 0
     if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE) != pdPASS) {
