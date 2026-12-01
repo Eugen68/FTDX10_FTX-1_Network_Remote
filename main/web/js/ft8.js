@@ -174,6 +174,33 @@ function runFt8Decode(f, utcDate, periodSec) {
   ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio }, [audio.buffer]);
 }
 
+// The station that sent a decoded message: the caller of a CQ ("CQ [DX|NA|123] CALL [GRID]"), otherwise the
+// second word ("TO FROM ..."). Hashed calls ("<...>") and free text give none.
+function ft8SenderCall(msg) {
+  const w = msg.split(' ');
+  const isCall = (t) => /^[A-Z0-9/]{3,}$/.test(t || '') && /[0-9]/.test(t) && /[A-Z]/.test(t);
+  if (w[0] === 'CQ') return isCall(w[1]) ? w[1] : isCall(w[2]) ? w[2] : '';
+  return w.length >= 2 ? w[1] : '';
+}
+
+// Country column: the DXCC entity from cty.dat (the same verified file CW and RTTY use, fetched once and
+// cached). Rows decoded before it has loaded are filled in when it arrives.
+function ft8CountryOf(call) {
+  if (!call || !/^[A-Z0-9/]{3,}$/.test(call) || !/[0-9]/.test(call)) return null;
+  return hamCallData && hamCallData.cty ? hamCallData.cty.lookup(call) : null;
+}
+function ft8ShowCountry(td, call) {
+  td.dataset.call = call || '';
+  const e = ft8CountryOf(call);
+  td.textContent = e ? e.name : '';
+  td.title = e ? `${e.name} · ${e.continent} · CQ ${e.cqZone} · ITU ${e.ituZone}` : '';
+  if (!e && call && !hamCallData && hamCallLoadState === 'idle') {
+    hamCallEnsureData()?.then(() => document.querySelectorAll('.ft8-country').forEach((c) => {
+      if (!c.textContent) ft8ShowCountry(c, c.dataset.call);
+    }));
+  }
+}
+
 // FT8 messages come off the air, so they are untrusted: escape everything that is put into markup
 function escapeHtml(v) {
   return String(v).replace(/[&<>"'`]/g, (c) => '&#' + c.charCodeAt(0) + ';');
@@ -203,7 +230,9 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
     <td style="color:#38bdf8; font-weight:600;" title="${escapeHtml(rfTitle)}">${escapeHtml(dialStr)}</td>
     <td title="${escapeHtml(rfTitle)}">${escapeHtml(freq)}</td>
     <td class="${msgClass}">${escapeHtml(msg)}</td>
+    <td class="ft8-country"></td>
   `;
+  ft8ShowCountry(tr.lastElementChild, ft8SenderCall(msg));
 
   const cq = /^CQ(?: [A-Z]{1,4}| [0-9]{3})? ([A-Z0-9/]+)(?: [A-R]{2}[0-9]{2})?$/.exec(msg);
   if (cq && /[0-9]/.test(cq[1])) {
@@ -223,7 +252,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
       ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
       ft8Tx.Message.focus();
     });
-    tr.lastElementChild.replaceChildren(answer);
+    tr.children[5].replaceChildren(answer);   // the Message cell (Country follows it)
   }
   f.msgBody.insertBefore(tr, f.msgBody.firstChild);
 

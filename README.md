@@ -711,6 +711,14 @@ are the specification values published by WSJT-X / ft8_lib, used as they are.
 
 This project would not exist without the contributions of those who came before. We are deeply grateful to all the developers.
 
+### Country column
+
+The decode list shows the **Country** (DXCC entity) of the station that sent each message: the caller of a
+CQ, otherwise the second call. It comes from `cty.dat` (AD1C / country-files.com), the same verified file CW
+and RTTY use: fetched from jsDelivr the first time it is needed, checked against its SHA-256 and cached by
+the browser. Rows decoded before it has loaded are filled in when it arrives; the tooltip adds the
+continent and the CQ / ITU zones. Without access to jsDelivr the column stays empty.
+
 ### Decoding performance settings
 
 - Up to the top 200 sync candidates are tried, over an audio range of about 125 to 3000 Hz (assuming a crowded 40 m slot).

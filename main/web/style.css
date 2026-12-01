@@ -825,6 +825,7 @@
     white-space: nowrap;
   }
   .ft8-table tr:hover { background: #1e293b; }
+  .ft8-table td.ft8-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 110px; }
   .ft8-msg-cq {
     color: #34d399;
     font-weight: bold;
