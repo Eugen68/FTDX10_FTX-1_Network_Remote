@@ -5,8 +5,6 @@
 
 *Built for hams by a lazy ham*
 
-**English** | [日本語](README.ja.md)
-
 ![FTDX10 / FTX-1 Network Remote web interface with VFO controls, S-meter, ACC spectrum and waterfall, and FT8 decoder](docs/network-remote-screenshot.png)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
@@ -17,30 +15,64 @@ Do it from the sofa, or next to your after-dinner coffee. For the gloriously laz
 
 The firmware starts in receive-only mode. Remote push-to-talk is available on the FTX-1 and FTDX10 after it is enabled in the serial menu. See [Transmit](#transmit).
 
+## Contents
+
+- [Based on FTX-1 Network Companion by pizzamax](#based-on-ftx-1-network-companion-by-pizzamax)
+- [Overview](#overview)
+- [Supported radios (this fork)](#supported-radios-this-fork)
+- [Hardware requirements](#hardware-requirements)
+- [How to approach this project](#how-to-approach-this-project)
+- [Disclaimer](#disclaimer)
+- [License](#license)
+- [Development environment setup](#development-environment-setup)
+- [Changing the flash size](#changing-the-flash-size)
+- [First-time setup and flashing](#first-time-setup-and-flashing)
+- [Host name (mDNS)](#host-name-mdns)
+- [Usage](#usage)
+- [The FTDX10's own scope from the ACC socket](#the-ftdx10s-own-scope-from-the-acc-socket)
+- [Pseudo squelch (in the browser)](#pseudo-squelch-in-the-browser)
+- [Decoder selector](#decoder-selector)
+- [About the FT8 decoder](#about-the-ft8-decoder)
+- [CW decoder](#cw-decoder)
+- [RTTY decoder](#rtty-decoder)
+- [AI noise reduction](#ai-noise-reduction)
+- [OTA update](#ota-update)
+- [Self-signed certificate](#self-signed-certificate)
+- [Security notes](#security-notes)
+- [Transmit](#transmit)
+- [Input validation and build settings](#input-validation-and-build-settings)
+- [Limitations](#limitations)
+- [Troubleshooting](#troubleshooting)
+- [Source layout](#source-layout)
+- [Glossary](#glossary)
+
 ## Based on FTX-1 Network Companion by pizzamax
 
 This project is based on [FTX-1 Network Companion by pizzamax](https://github.com/pizzamax/FTX-1_Network_Companion). It continues as an independent project with the author's permission (see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)). See `LICENSE` and `NOTICE` for licensing and attribution.
 
 ## Overview
 
-Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You connect it to the Yaesu FTX-1 over USB, and it relays the rig's receive audio and status over Wi-Fi to the PC / Mac at hand.
+Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You connect it to a Yaesu FTX-1 or FTDX10 over USB, and it relays the rig's receive audio and status over Wi-Fi to the PC, Mac or phone at hand, and, once enabled, carries your voice and FT8 back for transmit.
 
-- **Audio**: the ESP32-S3 takes the receive audio from the FTX-1's USB audio and streams it to your browser over Wi-Fi. The FTX-1 appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
-- **Control and status**: through the FTX-1's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
+- **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, or ADPCM at a quarter of the data for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
+- **Control and status**: through the radio's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
 - **FT8**: the received audio is decoded inside the browser.
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
 - **RTTY**: 45.45 baud / 170 Hz RTTY is decoded inside the browser by the DeepRTTY neural decoder (see "RTTY decoder").
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
+- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE, behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit)).
+- **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only.
 
-All the PC / Mac needs is a browser on the same LAN. No dedicated software is required.
+All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). No dedicated software is required.
 
 ```
-FTX-1
- ├─ USB Audio (UAC 1.0) ──────────> ESP32-S3 ──Wi-Fi / HTTPS──> browser / ffplay / VLC
- └─ USB Serial (CP210x / CAT) ────>            ├─ Audio streaming (PCM / WAV)
-                                               ├─ Real-time FT8 decoder in the browser
-                                               ├─ CW decoder (DeepCW) in the browser
-                                               ├─ CAT control (frequency, mode, squelch, ...)
+FTX-1 / FTDX10
+ ├─ USB Audio (UAC 1.0) <─────────> ESP32-S3 ──Wi-Fi / HTTPS──> browser / ffplay / VLC
+ └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / WAV)
+                                               ├─ FT8, CW (DeepCW), RTTY (DeepRTTY) decoders in the browser
+                                               ├─ CAT control (frequency, mode, filters, tuner, ...)
+                                               ├─ Transmit: browser microphone, FT8, TUNE (when enabled)
+                                               ├─ Hamlib rigctl / Yaesu CAT over TCP (when enabled)
                                                └─ OTA firmware update
 ```
 
@@ -340,7 +372,7 @@ Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effe
 
 > **The web password is required.** Without it, the browser shows `Access is disabled (no password configured)` (HTTP 403) and nothing opens. It never opens without authentication.
 >
-> The SSID and passwords accept only half-width alphanumerics and symbols (ASCII). Non-ASCII characters, such as Japanese, cannot be entered.
+> The SSID and passwords accept only half-width alphanumerics and symbols (ASCII). Other characters, such as letters with diacritics (ă, î, ș, ț), cannot be entered.
 
 > **Benefit when publishing on Git**: all passwords are stored in the microcontroller's NVS (non-volatile memory). No private settings remain in the Git repository or in build artifacts, so you can publish the source or share binaries safely.
 
@@ -643,30 +675,16 @@ Below the meter, the level, swing, and open/closed state of each channel are sho
 - Lower the variation threshold: when it does not open while receiving (about 6 dB)
 - Choosing something like "judge on R, open and close both" makes one gate open and close both channels together.
 
-#### Safe CAT startup
-
-CAT waits at least three seconds after USB enumeration or USB bus recovery. It probes each
-supported baud rate once per scan, starting with the last rate saved in NVS. Only an
-`ID` reply with four digits and a semicolon selects a CAT port. Initial reads go out one at a time.
-Startup writes, including TX0 and the DATA USB output level, wait until those reads finish.
-Automatic information is enabled when `AI;` reports it off or the radio gives no reply after
-a successful write. The serial log reports the duration of the initial reads and the first
-`sync_all` refresh on each CAT connection.
-
-The authenticated `/status` counter `cat_rejected_commands` counts radio `?;` replies. An explicitly
-rejected periodic read is skipped for that USB connection. The CAT log records the command and
-its rejection.
-
-## Limitations
+### Squelch limitations
 
 - A continuous voice that stays at almost the same level for 300 ms or more can cause it to close (eased by the 0.4 s hold).
 - It does not judge by the content of the audio, so noise with large swings (such as lightning) opens it.
-- Reading the radio's BUSY or S-meter over CAT would be more accurate, but it needs USB serial (CDC) host support and is not implemented.
+- With **"Suspend the DSP squelch while CAT reports BUSY"** ticked, the radio's own squelch (BUSY over CAT) opens it too. Leave it off with the radio's SQL at 0: the radio is then always BUSY.
 
 ## Decoder selector
 
 Under the scopes there is one decoder panel per receiver: MAIN, and SUB on the FTX-1. The **DECODER** list in
-its header chooses what runs on that receiver: `OFF` (the default), `FT8` or `CW`. Choosing a decoder starts it,
+its header chooses what runs on that receiver: `OFF` (the default), `FT8`, `CW` or `RTTY`. Choosing a decoder starts it,
 `OFF` stops it. MAIN and SUB are independent (for example CW on MAIN and FT8 on SUB), and only one decoder runs
 per receiver. The panel shows only the parts of the chosen decoder.
 
@@ -958,6 +976,20 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
 - The allow list and the answer parsers are covered by a host test that runs without the board: `test/host_cat/run.sh`.
 - Set `RPTT SELECT` / `PC KEYING` on the radio so that RTS / DTR cannot key it (see "Radio settings: no PTT on RTS / DTR" under Transmit). As a further safeguard, consider `TX INHIBIT` on the radio itself.
 - Transmission that does not go through the ESP32 (microphone PTT, front-panel operation) cannot be prevented.
+
+#### Safe CAT startup
+
+CAT waits at least three seconds after USB enumeration or USB bus recovery. It probes each
+supported baud rate once per scan, starting with the last rate saved in NVS. Only an
+`ID` reply with four digits and a semicolon selects a CAT port. Initial reads go out one at a time.
+Startup writes, including TX0 and the DATA USB output level, wait until those reads finish.
+Automatic information is enabled when `AI;` reports it off or the radio gives no reply after
+a successful write. The serial log reports the duration of the initial reads and the first
+`sync_all` refresh on each CAT connection.
+
+The authenticated `/status` counter `cat_rejected_commands` counts radio `?;` replies. An explicitly
+rejected periodic read is skipped for that USB connection. The CAT log records the command and
+its rejection.
 
 ## Transmit
 
