@@ -464,7 +464,8 @@
             <span id="ft8TxAlcValue">—</span></label>
           <button type="button" class="ft8-btn" id="ft8TxArm">Enable TX</button>
           <button type="button" class="ft8-btn" id="ft8TxHalt" disabled>Halt</button>
-          <label title="Fill the next message of the QSO from each decode addressed to you, as WSJT-X does. Every transmission is still started with Enable TX">
+          <button type="button" class="ft8-btn" id="ft8TxClear" title="Clear the current QSO: stops the automatic QSO and a message armed for that station (not a CQ), empties the QSO and log fields and puts your CQ back in the message">Clear QSO</button>
+          <label title="Automatic QSO, as WSJT-X: after Enable TX (or a click on a CQ) the page sends each next message by itself, stops after 5 tries without an answer, and logs the QSO. Halt stops it">
             <input type="checkbox" id="ft8TxAuto" checked> Auto seq</label>
           <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7"></label>
           <label>Grid <input id="ft8TxGrid" maxlength="4" autocomplete="off" size="4"></label>
