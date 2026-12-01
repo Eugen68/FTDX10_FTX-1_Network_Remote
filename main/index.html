@@ -599,6 +599,15 @@
     height: 90px;
     background: #020617;
   }
+  /* Step arrows over the scope edges (audio and ACC): small and see-through, so they hide little */
+  .scope-canvas-wrap { position: relative; }
+  .wf-step { position: absolute; top: 50%; transform: translateY(-50%); z-index: 2; width: 1.4rem; height: 3rem;
+      padding: 0; border: 0; background: rgba(15, 23, 42, .55); color: #e2e8f0; font-size: .75rem; line-height: 3rem;
+      opacity: .2; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; transition: opacity .15s; }
+  .wf-step-down { left: 0; border-radius: 0 6px 6px 0; }
+  .wf-step-up { right: 0; border-radius: 6px 0 0 6px; }
+  .wf-step:hover, .wf-step:focus-visible, .wf-step.is-held { opacity: .75; }
+  @media (pointer: coarse) { .wf-step { opacity: .35; } }
   .scope-rate-row {
     font-size: .58rem;
     color: #64748b;
@@ -1467,7 +1476,11 @@
                 <output id="accLevelVal" class="acc-level-val">--</output></label>
             </div>
           </div>
-          <canvas id="scopeCanvasMain" class="scope-canvas" width="400" height="90"></canvas>
+          <div class="scope-canvas-wrap">
+            <canvas id="scopeCanvasMain" class="scope-canvas" width="400" height="90"></canvas>
+            <button type="button" class="wf-step wf-step-down" data-side="Main" data-dir="-1" aria-label="MAIN frequency down one step">◀</button>
+            <button type="button" class="wf-step wf-step-up" data-side="Main" data-dir="1" aria-label="MAIN frequency up one step">▶</button>
+          </div>
           <div class="scope-base-row">
             <span title="Waterfall baseline: values at or below this are drawn black">WF BASE</span>
             <input type="range" id="wfBaseMain" min="0" max="200" step="1" value="0" aria-label="MAIN waterfall baseline">
@@ -1488,7 +1501,11 @@
               <button type="button" class="scope-span-btn" data-span="6000">6k</button>
             </div>
           </div>
-          <canvas id="scopeCanvasSub" class="scope-canvas" width="400" height="90"></canvas>
+          <div class="scope-canvas-wrap">
+            <canvas id="scopeCanvasSub" class="scope-canvas" width="400" height="90"></canvas>
+            <button type="button" class="wf-step wf-step-down" data-side="Sub" data-dir="-1" aria-label="SUB frequency down one step">◀</button>
+            <button type="button" class="wf-step wf-step-up" data-side="Sub" data-dir="1" aria-label="SUB frequency up one step">▶</button>
+          </div>
           <div class="scope-base-row">
             <span title="Waterfall baseline: values at or below this are drawn black">WF BASE</span>
             <input type="range" id="wfBaseSub" min="0" max="200" step="1" value="0" aria-label="SUB waterfall baseline">
@@ -4063,6 +4080,36 @@ async function stepFreq(sub, delta) {
     setFreq(sub, next);
   }
 }
+
+// Step arrows on the scope edges: one tuning step (the receiver's STEP) per press, repeating while held,
+// as the ◀ ▶ buttons by the frequency. MAIN follows the panel's VFO (A or B on the FTDX10).
+(function scopeStepArrows() {
+  const fmtStep = (hz) => hz >= 1000 ? (hz / 1000) + ' kHz' : hz + ' Hz';
+  document.querySelectorAll('.wf-step').forEach((btn) => {
+    const sub = () => btn.dataset.side === 'Sub' ? true : panelB();
+    const dir = Number(btn.dataset.dir);
+    let delay = null, repeat = null;
+    const once = () => stepFreq(sub(), dir * getStep(sub()));
+    const stop = () => {
+      clearTimeout(delay); clearInterval(repeat); delay = repeat = null;
+      btn.classList.remove('is-held');
+    };
+    btn.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      btn.setPointerCapture?.(e.pointerId);
+      btn.classList.add('is-held');
+      once();
+      delay = setTimeout(() => { repeat = setInterval(once, 150); }, 400);
+    });
+    ['pointerup', 'pointercancel', 'lostpointercapture'].forEach((t) => btn.addEventListener(t, stop));
+    btn.addEventListener('contextmenu', (e) => e.preventDefault());
+    btn.addEventListener('keydown', (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); once(); } });
+    btn.addEventListener('pointerenter', () => {
+      btn.title = (dir < 0 ? 'Down ' : 'Up ') + fmtStep(getStep(sub())) + ' (the STEP of this receiver). Hold to repeat';
+    });
+  });
+})();
 
 // ZIN (CW AUTO ZERO IN): the radio tunes the receiver onto the CW signal. The FTDX10 has one receiver,
 // so its MAIN panel (VFO-A or VFO-B) always sends ZI0; the SUB button exists on the FTX-1 only.
