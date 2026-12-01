@@ -289,6 +289,20 @@ async function main() {
   });
   assert.deepEqual(s, [true, 0]);
 
+  // 15. Our own transmissions show in red at the top of the decode list
+  s = await page.evaluate(() => {
+    __reset(); catTxVfo = 'main'; curFreqMain = 14074000;
+    ft8ShowOwnTx('DL1ABC YO9VA -03', 1700);
+    const tr = ft8Chans[0].msgBody.firstElementChild;
+    return [tr.className, [...tr.children].slice(1, 6).map((td) => td.textContent),
+            tr.children.length === ft8Chans[0].msgBody.closest('table').tHead.rows[0].cells.length,
+            getComputedStyle(tr.children[5]).color];
+  });
+  assert.equal(s[0], 'ft8-own-tx');
+  assert.deepEqual(s[1], ['TX', '', '14.074', '1700', 'DL1ABC YO9VA -03']);
+  assert.equal(s[2], true);
+  assert.equal(s[3], 'rgb(252, 165, 165)');
+
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('FT8 assisted sequence browser test passed');

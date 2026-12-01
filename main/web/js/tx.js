@@ -873,6 +873,8 @@ txConnect.addEventListener('click', () => {
     if (txAuthenticated && txHeartbeat === null) ft8LastProbe = -5000;
     ft8Armed = state.ft8_owned === true;
     const onAir = state.on_air === true;
+    // Our FT8 frame has gone on the air: show it in the decode list, in red (as WSJT-X shows its Tx)
+    if (!ft8WasOnAir && onAir && ft8Armed) ft8ShowOwnTx(ft8ArmedMessage, ft8Tx.Hz.valueAsNumber);
     if (ft8WasOnAir && !onAir && ft8Armed) {
       // One of our frames has left the air. A final RR73 / 73 goes out once; after RR73 an automatic QSO
       // waits for the partner's 73 (or a repeat of its report), after our 73 it is over.

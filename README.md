@@ -1226,6 +1226,8 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 - RR73 and 73 are sent once. After RR73 the page waits for the other station's 73, or sends RR73 again
   if it repeats its report. After 73, or 90 s with nothing to send, the automatic QSO ends.
 - The finished QSO is **logged by itself** (see "FT8 QSO log").
+- Each of your transmissions appears **in red** at the top of the decode list (slot UTC, `TX`, audio Hz,
+  message), on the receiver you transmit on.
 - Another station calling during the QSO is not answered.
 - **Halt** stops everything. **Clear QSO** forgets the current QSO: it stops a message armed for that
   station (not a CQ), empties the QSO and log fields and puts your CQ back in the message.
