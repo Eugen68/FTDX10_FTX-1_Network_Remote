@@ -288,7 +288,7 @@ void console_menu_run(void)
             "  7: Exit and continue boot without saving\r\n"
             "  8: Erase NVS configuration (Reset to defaults)\r\n"
             "  9: Set Web User ID (web UI, audio stream, /cat)\r\n"
-            "  0: Set Web Password (12+ chars)\r\n"
+            "  0: Set Web Password (6+ chars)\r\n"
             "  t: Toggle remote TX\r\n"
             "  p: Set TX password (6+ chars)\r\n"
             "  m: Set TX time limit (10–600 seconds)\r\n"
@@ -384,8 +384,8 @@ void console_menu_run(void)
                 break;
             }
             case '0': {
-                prompt_secret("Enter Web Password, 12+ chars (CLEAR to fall back to the OTA password, Enter to keep): ",
-                              cfg.web_pass, sizeof(cfg.web_pass), APP_CONFIG_MIN_SECRET_LEN,
+                prompt_secret("Enter Web Password, 6+ chars (CLEAR to fall back to the OTA password, Enter to keep): ",
+                              cfg.web_pass, sizeof(cfg.web_pass), APP_CONFIG_MIN_WEB_SECRET_LEN,
                               "-> Web Password cleared (the OTA password is used, or the web UI is locked)\r\n",
                               "-> Web Password updated\r\n");
                 break;

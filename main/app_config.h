@@ -29,8 +29,10 @@ extern "C" {
 /** Host name used while none is stored in NVS (reachable as https://trx-remote.local/) */
 #define APP_CONFIG_DEFAULT_HOSTNAME "trx-remote"
 
-/** Shortest accepted OTA / web password when it is entered on the console */
+/** Shortest accepted OTA password when it is entered on the console (it can replace the firmware) */
 #define APP_CONFIG_MIN_SECRET_LEN   12
+/** Shortest accepted web password (owner's choice: LAN / VPN only, 5 failures lock the client out for 60 s) */
+#define APP_CONFIG_MIN_WEB_SECRET_LEN 6
 #define APP_CONFIG_MIN_TX_SECRET_LEN 6
 #define RIGCTL_DEFAULT_PORT 4532
 #define YAESU_CAT_DEFAULT_PORT 4533

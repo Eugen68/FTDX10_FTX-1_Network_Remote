@@ -360,7 +360,7 @@ Set at least these three.
 
 1. Enter `1`, then the Wi-Fi SSID.
 2. Enter `2`, then the Wi-Fi password (shown masked).
-3. Enter `0`, then the **web password** (at least 12 characters; this is the password you use to log in from the browser).
+3. Enter `0`, then the **web password** (at least 6 characters; this is the password you use to log in from the browser).
 
 Then set the following as needed.
 
@@ -949,7 +949,7 @@ After regenerating, remove the old trusted certificate, export the new one and i
 All endpoints (`/`, `/map`, `/status`, `/cat`, `POST /reboot`, `/stream.*`, `POST /ota`) are protected by HTTP Basic authentication. Use them over HTTPS only.
 
 - Set the web ID and password with `9` (Web User ID, default `admin`) and `0` (Web Password) in the serial menu. They are stored in NVS.
-- Passwords must be at least 12 characters. IDs cannot contain `:` or spaces.
+- The web password must be at least 6 characters, the OTA password at least 12 (it can replace the firmware). IDs cannot contain `:` or spaces.
 - If no web password is set, the OTA ID / password is used instead. If neither is set, access is refused with 403 (it never opens without authentication).
 - Five failures from the same client IP lock it out for 60 seconds and return 429.
 - Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`) require the `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection.
