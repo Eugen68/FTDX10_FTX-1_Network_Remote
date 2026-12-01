@@ -182,6 +182,10 @@
     gap: .55rem;
     align-items: start;
   }
+  /* FTDX10: the VFO-A card and TX & RX SETTINGS under it, in the left column */
+  .left-stack { display: flex; flex-direction: column; gap: .55rem; min-width: 0; }
+  /* FTDX10 has no SUB card: the screen takes the right column's width too */
+  @media (min-width: 1021px) { body.single-rx .rig-body-grid { grid-template-columns: 270px minmax(420px, 1fr); } }
 
   /* Central TFT Screen */
   .tft-screen {
@@ -1160,6 +1164,7 @@
     .tft-screen {
       order: -1;
     }
+    .left-stack { display: contents; }
   }
   @media (max-width: 680px) {
     .screen-meters, .vfo-display-grid, .sq-grid, .scope-pair {

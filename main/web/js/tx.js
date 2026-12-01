@@ -1059,16 +1059,23 @@ document.querySelectorAll('details.rx-sec').forEach((d) => {
   });
 });
 
-// FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
-// receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
-// moved, so their handlers keep working; on another radio they go back to where they were.
-const rightColumn = { card: null, moved: [] };
+// FTDX10 (one receiver): a "TX & RX SETTINGS" card holds the TX panel and the receiver settings rows
+// (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. It sits in the left column under
+// the VFO-A card (owner's layout; the right column, the FTX-1's SUB card, stays empty). The elements themselves
+// are moved, so their handlers keep working; on another radio they go back to where they were.
+const rightColumn = { card: null, moved: [], stack: null };
 function layoutRightColumn(single) {
   if (single && !rightColumn.card) {
     const card = document.createElement('div');
     card.className = 'control-card tx-card';
     card.innerHTML = '<div class="card-title"><span>TX &amp; RX SETTINGS</span></div>';
-    document.querySelector('.sub-card').after(card);
+    // Left column: VFO-A and this card stacked in one grid cell (a phone shows them one after the other)
+    const main = document.querySelector('.main-card');
+    const stack = document.createElement('div');
+    stack.className = 'left-stack';
+    main.before(stack);
+    stack.append(main, card);
+    rightColumn.stack = stack;
     // AF GAIN / SQL and MANUAL NOTCH go in too, above FRONT END (owner's layout)
     const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
                    document.querySelector('.main-card details[data-sec="afsqlMain"]'),
@@ -1087,6 +1094,8 @@ function layoutRightColumn(single) {
     rightColumn.moved = [];
     rightColumn.card.remove();
     rightColumn.card = null;
+    rightColumn.stack.replaceWith(document.querySelector('.main-card'));
+    rightColumn.stack = null;
   }
 }
 
