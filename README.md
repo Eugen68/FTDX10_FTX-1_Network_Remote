@@ -1036,7 +1036,10 @@ confirmed. Set the radio's modulation gain locally and use the microphone slider
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
-spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The browser sends
+spans the panel and is taller. The keys and the button are the same PTT, with the same protections. Next to TUNE, a
+phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
+open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
+choice is saved in this browser. The browser sends
 microphone audio only while it holds PTT and the firmware confirms it is the keyed owner. RX playback
 is muted during remote TX and resumes after confirmed RX or after USB input restarts if it was paused. A release, focus loss, or ended microphone track releases PTT. Audio
 packets never refresh the control heartbeat. The other automatic stops described above apply to voice.
