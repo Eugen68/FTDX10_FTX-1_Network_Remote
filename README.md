@@ -1053,6 +1053,8 @@ confirmed. Set the radio's modulation gain locally and use the microphone slider
 sent to the radio) shows the peak in dBFS, with its value, rising at once and falling slowly: green below
 −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain, e.g. FTDX10 RPORT GAIN 50).
 On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at 0 in TX, check that PRESET is off.
+**Compressed uplink** (off by default, remembered per browser) sends the microphone as IMA ADPCM: 8 kB/s
+instead of 32 kB/s, for a slow upload (mobile data, VPN), with slightly more noise in the transmitted audio.
 
 Options under the meters (remembered per browser, except Monitor):
 - **SSB processing** (off by default): 150 Hz high-pass, 2.8 kHz low-pass, a speech compressor

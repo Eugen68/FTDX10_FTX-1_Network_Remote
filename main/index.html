@@ -2034,6 +2034,7 @@
       <label>Mic gain <input id="txMicGain" type="range" min="-60" max="0" value="-20" step="5">
         <output id="txMicGainValue">−20 dB</output>
       </label>
+      <label title="Send the microphone as ADPCM: 8 kB/s instead of 32 kB/s, for a slow upload (mobile data, VPN). Slightly more noise in the transmitted audio"><input id="txMicAdpcm" type="checkbox"> Compressed uplink</label>
       <label title="Peak level sent to the radio, in dBFS: green below −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain)">Mic level <meter id="txMicLevel" min="-70" max="0" low="-45" high="-35" optimum="-60" value="-70"></meter>
         <output id="txMicLevelValue">— dBFS</output></label>
       <span id="txMicOptions">
@@ -2378,6 +2379,27 @@ const ADPCM_STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31
   4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500,
   20350, 22385, 24623, 27086, 29794, 32767];
 const ADPCM_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+// The board's encoder (main/adpcm.c) in JS, for the microphone uplink: sample i of the block goes to
+// nibble i (low nibble first) after `offset`. The output must start zeroed.
+function adpcmEncodeMono(state, pcm, out, offset, first) {
+  let pred = state.predictor, idx = state.index;
+  for (let i = 0; i < pcm.length; ++i) {
+    const step = ADPCM_STEPS[idx];
+    let diff = pcm[i] - pred, code = 0;
+    if (diff < 0) { code = 8; diff = -diff; }
+    let delta = step >> 3;
+    if (diff >= step) { code |= 4; diff -= step; delta += step; }
+    if (diff >= step >> 1) { code |= 2; diff -= step >> 1; delta += step >> 1; }
+    if (diff >= step >> 2) { code |= 1; delta += step >> 2; }
+    pred += (code & 8) ? -delta : delta;
+    pred = pred > 32767 ? 32767 : pred < -32768 ? -32768 : pred;
+    idx = Math.min(88, Math.max(0, idx + ADPCM_INDEX[code]));
+    const k = first + i;
+    out[offset + (k >> 1)] |= (k & 1) ? code << 4 : code;
+  }
+  state.predictor = pred;
+  state.index = idx;
+}
 function makeAdpcmDecoder() {
   let buf = new Uint8Array(0);
   return {
@@ -5327,6 +5349,13 @@ try {
 function saveMicOptions() {
   try { localStorage.setItem(MIC_OPTS_KEY, JSON.stringify({proc: micProc.checked, aec: micAec.checked, ns: micNs.checked})); } catch (e) {}
 }
+const micAdpcm = document.getElementById('txMicAdpcm');
+const MIC_ADPCM_KEY = 'ftx1.micAdpcm';
+let micAdpcmState = {predictor: 0, index: 0};
+try { micAdpcm.checked = localStorage.getItem(MIC_ADPCM_KEY) === '1'; } catch (e) {}
+micAdpcm.addEventListener('change', () => {
+  try { localStorage.setItem(MIC_ADPCM_KEY, micAdpcm.checked ? '1' : '0'); } catch (e) {}
+});
 const micSource = document.getElementById('txMicSource');
 let txSocket = null;
 let txAuthenticated = false;
@@ -5485,6 +5514,27 @@ function stopMic() {
   updateTxControls();
 }
 
+// Voice packet: 3 = two 16-bit PCM frames; 4 = the same as one mono ADPCM block (main/adpcm.h).
+// Each block carries its start state, so a pair dropped under backpressure does not disturb the next.
+function micPacket(first, pcm) {
+  const n = first.length + pcm.length;
+  if (micAdpcm.checked) {
+    const data = new Uint8Array(2 + 8 + (n >> 1));
+    data.set([4, 2, 0x41, 1, n & 255, n >> 8, micAdpcmState.predictor & 255, (micAdpcmState.predictor >> 8) & 255,
+      micAdpcmState.index, 0]);
+    adpcmEncodeMono(micAdpcmState, first, data, 10, 0);
+    adpcmEncodeMono(micAdpcmState, pcm, data, 10, first.length);
+    return data.buffer;
+  }
+  const data = new ArrayBuffer(2 + 2 * n);
+  const view = new DataView(data);
+  view.setUint8(0, 3);
+  view.setUint8(1, 2);
+  for (let i = 0; i < first.length; ++i) view.setInt16(2 + i * 2, first[i], true);
+  for (let i = 0; i < pcm.length; ++i) view.setInt16(2 + (first.length + i) * 2, pcm[i], true);
+  return data;
+}
+
 function sendMicFrame(pcm, peak) {
   // dBFS: the useful peaks are far below full scale (the radio's USB gain is high), so a linear bar stayed empty
   // Rise at once, fall about 20 dB/s (like a VU meter), so the bar and the number can be read
@@ -5529,18 +5579,12 @@ function queueMicFrame(pcm, burst) {
   }
   const first = pendingMicFrame;
   pendingMicFrame = null;
-  const bytes = 2 + 2 * (first.length + pcm.length);
+  const data = micPacket(first, pcm);
   // The backlog burst may queue several messages; a dropped pair also pays back the delay.
-  if (!burst && txSocket.bufferedAmount >= bytes * (1 + Math.ceil(micDebt / 2))) {
+  if (!burst && txSocket.bufferedAmount >= data.byteLength * (1 + Math.ceil(micDebt / 2))) {
     micDebt = Math.max(0, micDebt - 2);
     return;
   }
-  const data = new ArrayBuffer(bytes);
-  const view = new DataView(data);
-  view.setUint8(0, 3);
-  view.setUint8(1, 2);
-  for (let i = 0; i < first.length; ++i) view.setInt16(2 + i * 2, first[i], true);
-  for (let i = 0; i < pcm.length; ++i) view.setInt16(2 + (first.length + i) * 2, pcm[i], true);
   txSocket.send(data);
 }
 
