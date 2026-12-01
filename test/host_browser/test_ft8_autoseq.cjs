@@ -303,6 +303,18 @@ async function main() {
   assert.equal(s[2], true);
   assert.equal(s[3], 'rgb(252, 165, 165)');
 
+  // 16. Stations calling us get their own colour; other messages do not
+  s = await page.evaluate(() => {
+    __reset(); ft8Auto = false;
+    const f = ft8Chans[0];
+    addFt8Message(f, '12:00:15', -3, 0.1, 1200, 'YO9VA DL1ABC JO62', 14074000);
+    const me = f.msgBody.firstElementChild;
+    addFt8Message(f, '12:00:15', -3, 0.1, 1300, 'SP5QQ DL1ABC JO62', 14074000);
+    const other = f.msgBody.firstElementChild;
+    return [me.className, other.className, getComputedStyle(me.children[5]).color];
+  });
+  assert.deepEqual(s, ['ft8-to-me', '', 'rgb(253, 224, 71)']);
+
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('FT8 assisted sequence browser test passed');

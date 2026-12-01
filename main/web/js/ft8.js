@@ -213,6 +213,10 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   if (msg.startsWith('CQ')) msgClass = 'ft8-msg-cq';
   else if (msg.includes(' 73') || msg.includes(' RR73')) msgClass = 'ft8-msg-73';
   else if (msg.includes(' +') || msg.includes(' -') || msg.includes(' R+')) msgClass = 'ft8-msg-report';
+  // A station calling us (the message starts with our call): its own colour, as WSJT-X marks them
+  const myCall = ft8Tx.Call.value.trim().toUpperCase();
+  const toMe = !!myCall && msg.split(' ')[0] === myCall;
+  if (toMe) tr.className = 'ft8-to-me';
 
   const dial = dialHz > 0 ? dialHz : 0;
   const dialStr = dial > 0 ? (dial / 1e6).toFixed(3) : '--';
