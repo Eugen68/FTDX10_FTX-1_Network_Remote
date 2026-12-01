@@ -1054,6 +1054,18 @@ sent to the radio) shows the peak in dBFS, with its value, rising at once and fa
 −45, yellow up to −35, red above −35 (too strong for the radio's USB input at its default gain, e.g. FTDX10 RPORT GAIN 50).
 On the FTDX10, a PRESET mode overrides the modulation source: with Po and ALC at 0 in TX, check that PRESET is off.
 
+Options under the meters (remembered per browser, except Monitor):
+- **SSB processing** (off by default): 150 Hz high-pass, 2.8 kHz low-pass, a speech compressor
+  (−30 dB, 4:1) and a limiter (−3 dB), before Mic gain. It raises the average level by about 10 dB:
+  after turning it on, lower Mic gain and check Mic level and ALC. Takes effect at once, also during TX.
+- **Echo cancel** (on by default): the browser's echo canceller. Turn it off with headphones for a
+  cleaner voice; keep it on with speakers.
+- **Noise suppr.** (off by default): the browser's noise suppression (fan, keyboard, room noise).
+- **Monitor**: plays the processed microphone in this browser (before Mic gain), to hear the processing.
+  Use headphones. Off on every page load.
+
+Echo cancel and Noise suppr. reopen the microphone; during TX the change waits until TX ends.
+
 Hold PTT or Space on the focused page. Touch-and-hold PTT is supported on mobile. **PTT key** adds one more key that keys PTT
 while held (PageDown, PageUp, an arrow or Enter): a Bluetooth / USB clicker or foot switch reaches the page as
 that key, on a phone too (phone volume keys never reach a web page). On a phone the **Hold to talk** button
