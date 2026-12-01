@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 /*
  * Encodes test audio with main/adpcm.c and writes, for test_adpcm.cjs:
  *   <dir>/<name>.pcm   the original 16-bit PCM (interleaved)

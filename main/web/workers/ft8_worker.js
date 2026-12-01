@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- FT8 decoder: runs in a Web Worker so that the 1-2 s of heavy computation per slot does not
 // stall audio playback and the UI. This block is plain text for the page (type=text/plain) and is
 // loaded into a Worker through a Blob URL (CSP: worker-src blob:).

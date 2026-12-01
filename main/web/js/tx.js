@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- Radio profile (from GET /cat): FTX-1 (two receivers) or FTDX10 (one receiver, VFO-A / VFO-B) ----
 // Applied once per change of the reported radio. Nothing here is a safety check: the firmware enforces
 // the frequency range, the squelch range and which receiver exists on its own.

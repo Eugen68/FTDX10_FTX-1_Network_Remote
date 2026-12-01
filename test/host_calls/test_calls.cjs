@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // HamCallsign JavaScript port parity tests. Database files are fetched by run.sh when online.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

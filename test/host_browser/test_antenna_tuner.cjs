@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the FTX-1 antenna / tuner controls.
 // Run with: sh test/host_browser/run.sh (Playwright + Chromium required).
 const assert = require('node:assert/strict');

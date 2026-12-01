@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // Decoder selector: one decoder per receiver (OFF, FT8, CW, RTTY). Choosing one starts it.
 // FT8 keeps its ON/OFF in the board's UI prefs (decoderMain / decoderSub), CW in this browser; the

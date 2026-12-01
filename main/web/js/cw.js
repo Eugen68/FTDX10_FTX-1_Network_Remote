@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // CW decoder: the DeepCW neural decoder (see <script id="cw-worker-src"> at the end of the page).
 // The page feeds it the receiver audio at 9600 Hz and shows the text it returns. Receive only.

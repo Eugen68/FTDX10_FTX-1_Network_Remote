@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
 #include <sys/time.h>
 #include "esp_err.h"

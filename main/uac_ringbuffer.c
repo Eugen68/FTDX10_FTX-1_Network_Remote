@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // This file is compiled into the UAC library, but calls the original ring APIs.
 #undef xRingbufferCreate
 #undef vRingbufferDelete

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // FT8 Full-Stack Real-Time Browser-Side Decoder Module
 // JavaScript implementation written for this project, with the specifications and

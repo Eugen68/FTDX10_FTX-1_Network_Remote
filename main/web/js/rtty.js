@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // RTTY decoder: DeepRTTY (e04, MIT) in a Web Worker built from the CW worker's runtime plus
 // <script id="rtty-worker-src">. 45.45 baud, 170 Hz shift. The worker moves the pair to where the model

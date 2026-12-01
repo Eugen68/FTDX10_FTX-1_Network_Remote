@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- Background playback on phones (screen off, other app in front) ----
 // Phones stop page audio (and the media elements fed from it) when the page goes to the background. What
 // they keep playing is an ordinary audio stream from a server, like internet radio. So on a phone, when the

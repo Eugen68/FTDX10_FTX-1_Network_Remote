@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 const voiceRate = 16000;
 const frameSamples = voiceRate / 50;
 const taps = 48;

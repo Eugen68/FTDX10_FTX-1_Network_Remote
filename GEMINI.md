@@ -21,8 +21,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
-6. License: MIT. Keep the `SPDX-License-Identifier: MIT` line in new files and keep the copyright
-   lines in `LICENSE` (pizzamax's line is a condition of his permission).
+6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
+   `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see
+   `NOTICE`) and keep the copyright lines and pizzamax's MIT notice in `LICENSE` (a condition of his permission).
 
 ## How to work
 

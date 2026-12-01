@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- ACC scope (FTDX10): the radio's own spectrum from its ACC socket, through GET /scope.bin ----
 const ACC_POINTS = 850, ACC_CANVAS_H = 220;
 const ACC_STREAM_IDLE_MS = 5000, ACC_STREAM_RETRY_MS = 1000;
