@@ -1206,6 +1206,10 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
   once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
   instead of a click.
+- **AUDIO → Compressed (¼ data):** the board sends the receive audio as IMA ADPCM (4 bits a sample instead of 16),
+  a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
+  an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
+  quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
 
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
