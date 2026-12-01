@@ -1199,6 +1199,10 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 
 ### Audio and connection
 
+- The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
+  keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
+  Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).
+
 - `No USB audio device streaming` (HTTP 503): no USB audio input device is connected or recognized. Check `usb_audio` in the serial log.
 - Audio drops out: open `/status` and check the following.
   - `heap_min` has fallen to a few KB: internal RAM is short. The setting that allocates TLS buffers only when needed (`CONFIG_MBEDTLS_DYNAMIC_BUFFER`) is enabled by default.
