@@ -1568,6 +1568,10 @@
             <option value="24000">24 kHz</option>
             <option value="48000">48 kHz (full)</option>
           </select>
+          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. The FTDX10 (one receiver) also gets one channel instead of two">
+            <option value="pcm">PCM</option>
+            <option value="adpcm">Compressed (¼ data)</option>
+          </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">
           <label for="audioOutSel" class="audio-device-title" title="Where receive audio (MAIN, SUB and AI NR) is played">Audio out</label>
@@ -2336,6 +2340,62 @@ function concat(a, b) {
   r.set(a, 0);
   r.set(b, a.length);
   return r;
+}
+
+// IMA ADPCM stream (?codec=adpcm, main/adpcm.h): self-contained blocks
+//   'A', channels, frames (LE16), per channel predictor (int16 LE) + step index + 0, then 4-bit codes,
+//   frame by frame, channel by channel, low nibble first.
+// push() takes the bytes as they arrive and returns 16-bit little-endian PCM, interleaved, for decode().
+const ADPCM_STEPS = [7, 8, 9, 10, 11, 12, 13, 14, 16, 17, 19, 21, 23, 25, 28, 31, 34, 37, 41, 45, 50, 55, 60, 66,
+  73, 80, 88, 97, 107, 118, 130, 143, 157, 173, 190, 209, 230, 253, 279, 307, 337, 371, 408, 449, 494, 544, 598,
+  658, 724, 796, 876, 963, 1060, 1166, 1282, 1411, 1552, 1707, 1878, 2066, 2272, 2499, 2749, 3024, 3327, 3660,
+  4026, 4428, 4871, 5358, 5894, 6484, 7132, 7845, 8630, 9493, 10442, 11487, 12635, 13899, 15289, 16818, 18500,
+  20350, 22385, 24623, 27086, 29794, 32767];
+const ADPCM_INDEX = [-1, -1, -1, -1, 2, 4, 6, 8, -1, -1, -1, -1, 2, 4, 6, 8];
+function makeAdpcmDecoder() {
+  let buf = new Uint8Array(0);
+  return {
+    push(bytes) {
+      buf = concat(buf, bytes);
+      const outs = [];
+      let total = 0;
+      for (;;) {
+        if (buf.length < 4) break;
+        if (buf[0] !== 0x41 || buf[1] < 1 || buf[1] > 2) { buf = buf.slice(1); continue; }   // resync on 'A'
+        const ch = buf[1], frames = buf[2] | (buf[3] << 8), hdr = 4 + 4 * ch, n = frames * ch;
+        const size = hdr + ((n + 1) >> 1);
+        if (buf.length < size) break;
+        const pred = [], idx = [];
+        for (let c = 0; c < ch; c++) {
+          const o = 4 + 4 * c;
+          pred.push(((buf[o] | (buf[o + 1] << 8)) << 16) >> 16);
+          idx.push(Math.min(88, buf[o + 2]));
+        }
+        const out = new Int16Array(n);
+        for (let i = 0; i < n; i++) {
+          const c = i % ch, b = buf[hdr + (i >> 1)], code = (i & 1) ? b >> 4 : b & 15;
+          const step = ADPCM_STEPS[idx[c]];
+          let delta = step >> 3;
+          if (code & 4) delta += step;
+          if (code & 2) delta += step >> 1;
+          if (code & 1) delta += step >> 2;
+          let p = pred[c] + ((code & 8) ? -delta : delta);
+          p = p > 32767 ? 32767 : p < -32768 ? -32768 : p;
+          pred[c] = p;
+          idx[c] = Math.min(88, Math.max(0, idx[c] + ADPCM_INDEX[code]));
+          out[i] = p;
+        }
+        outs.push(out);
+        total += n;
+        buf = buf.slice(size);
+      }
+      const pcm = new Uint8Array(total * 2);
+      const view = new DataView(pcm.buffer);
+      let o = 0;
+      for (const out of outs) for (let i = 0; i < out.length; i++, o += 2) view.setInt16(o, out[i], true);
+      return pcm;
+    }
+  };
 }
 
 function decode(bytes, ch, width) {
@@ -3343,6 +3403,13 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => refreshAudioDev
 refreshAudioDevices();
 try { const r = localStorage.getItem(STREAM_RATE_KEY); if (r) streamRateSel.value = r; } catch (e) {}
 if (!streamRateSel.value) streamRateSel.value = '16000';
+const STREAM_CODEC_KEY = 'ftx1.streamCodec';
+const streamCodecSel = document.getElementById('streamCodecSel');
+try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
+streamCodecSel.addEventListener('change', () => {
+  try { localStorage.setItem(STREAM_CODEC_KEY, streamCodecSel.value); } catch (e) {}
+  if (abort) { stop(); start(); }   // the format is chosen when the stream starts
+});
 streamRateSel.addEventListener('change', () => {
   try { localStorage.setItem(STREAM_RATE_KEY, streamRateSel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // a new rate needs a new stream and a new AudioContext
@@ -3359,7 +3426,11 @@ async function start() {
   btnPlay.textContent = 'PWR OFF / STOP';
   btnPlay.classList.add('running');
   try {
-    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(streamRateSel.value), { signal: abort.signal, cache: 'no-store' });
+    // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
+    const compressed = streamCodecSel.value === 'adpcm';
+    const mono = compressed && lastCatState?.dual_rx === false;
+    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(streamRateSel.value) +
+      (compressed ? '&codec=adpcm' : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
       if (abort !== myAbort) return;
       if (!isUserStopped) scheduleReconnect();
@@ -3369,7 +3440,9 @@ async function start() {
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
     const width = +res.headers.get('X-Bytes-Per-Sample');
-    document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' + (width * 8) + 'bit';
+    const adpcm = res.headers.get('X-Codec') === 'adpcm' ? makeAdpcmDecoder() : null;
+    document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' +
+      (adpcm ? 'ADPCM' : (width * 8) + 'bit');
 
     if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
       ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
@@ -3443,7 +3516,7 @@ async function start() {
       diag.chunks++;
       if (readMs > diag.maxReadMs) diag.maxReadMs = readMs;
       if (readMs > 150) diag.slowReads++;
-      pending = concat(pending, value);
+      pending = concat(pending, adpcm ? adpcm.push(value) : value);
 
       // Pre-buffer initial audio before playing
       if (isPrebuffering) {
@@ -6553,7 +6626,7 @@ resetUiPrefs.addEventListener('click', async () => {
     if (txNetworkQuiet || rebooting) throw new Error('TX active');
     await postUiPrefs({reset: true});
     const keys = [...SPEAKER_VOL_KEYS, STREAM_RATE_KEY, 'ftx1.latency', 'ftx1.catLogPolls',
-      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr',
+      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr', STREAM_CODEC_KEY,
       ...[...document.querySelectorAll('details.rx-sec')].map((d) => RX_SEC_KEY + d.dataset.sec)];
     try { keys.forEach(key => localStorage.removeItem(key)); } catch (e) {}
     location.reload();
