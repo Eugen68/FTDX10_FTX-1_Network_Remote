@@ -74,6 +74,11 @@ extern const char index_html_start[] asm("_binary_index_html_start");
 extern const char index_html_end[] asm("_binary_index_html_end");
 extern const char map_html_start[] asm("_binary_map_html_start");
 extern const char map_html_end[] asm("_binary_map_html_end");
+// Gzipped copies (main/CMakeLists.txt, tools/gzip_file.py)
+extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
+extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
+extern const uint8_t map_html_gz_start[] asm("_binary_map_html_gz_start");
+extern const uint8_t map_html_gz_end[] asm("_binary_map_html_gz_end");
 // Self-signed certificate and key (embedded as NUL-terminated PEM, the terminator is part of the length)
 extern const uint8_t servercert_pem_start[] asm("_binary_servercert_pem_start");
 extern const uint8_t servercert_pem_end[] asm("_binary_servercert_pem_end");
@@ -575,15 +580,58 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     return ESP_OK;
 }
 
+/** The pages change only with the firmware: the version and build time identify them. The browser keeps a copy
+ *  and asks again each time (no-cache); while the firmware is the same it gets "304 Not Modified" instead of
+ *  the page, and after an update it gets the new page without Ctrl+F5. */
+static const char *page_etag(void)
+{
+    static char etag[64];
+    if (!etag[0]) {
+        char raw[48];
+        snprintf(raw, sizeof(raw), "%s %s", FTX1_VERSION, build_info_get());
+        size_t n = 0;
+        etag[n++] = '"';
+        for (const char *p = raw; *p && n < sizeof(etag) - 2; ++p) etag[n++] = (*p == ' ' || *p == ':') ? '-' : *p;
+        etag[n++] = '"';
+        etag[n] = '\0';
+    }
+    return etag;
+}
+
+static bool request_header_has(httpd_req_t *req, const char *name, const char *needle)
+{
+    char value[160];
+    return httpd_req_get_hdr_value_str(req, name, value, sizeof(value)) == ESP_OK && strstr(value, needle) != NULL;
+}
+
+/** Send an embedded page: 304 when the browser has this build's copy, gzip when the browser takes it */
+static esp_err_t send_page(httpd_req_t *req, const char *plain, size_t plain_len, const uint8_t *gz, size_t gz_len)
+{
+    web_auth_set_common_headers(req);
+    web_auth_set_html_headers(req);
+    const char *etag = page_etag();
+    httpd_resp_set_hdr(req, "ETag", etag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    httpd_resp_set_hdr(req, "Vary", "Accept-Encoding");
+    httpd_resp_set_type(req, "text/html; charset=utf-8");
+    if (request_header_has(req, "If-None-Match", etag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    if (gz_len > 0 && request_header_has(req, "Accept-Encoding", "gzip")) {
+        httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+        return httpd_resp_send(req, (const char *)gz, gz_len);
+    }
+    return httpd_resp_send(req, plain, plain_len);
+}
+
 static esp_err_t index_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
         return ESP_OK;
     }
-    web_auth_set_common_headers(req);
-    web_auth_set_html_headers(req);
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, index_html_start, index_html_end - index_html_start - 1);
+    return send_page(req, index_html_start, index_html_end - index_html_start - 1,
+                     index_html_gz_start, index_html_gz_end - index_html_gz_start);
 }
 
 static esp_err_t tx_mic_handler(httpd_req_t *req)
@@ -599,10 +647,8 @@ static esp_err_t map_handler(httpd_req_t *req)
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
         return ESP_OK;
     }
-    web_auth_set_common_headers(req);
-    web_auth_set_html_headers(req);
-    httpd_resp_set_type(req, "text/html; charset=utf-8");
-    return httpd_resp_send(req, map_html_start, map_html_end - map_html_start - 1);
+    return send_page(req, map_html_start, map_html_end - map_html_start - 1,
+                     map_html_gz_start, map_html_gz_end - map_html_gz_start);
 }
 
 /** Send a JSON document that was formatted with snprintf; a truncated one is an error, never sent */
@@ -2184,6 +2230,9 @@ esp_err_t web_server_start(void)
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
     config.httpd.max_uri_handlers = 20;
+    // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
+    // Content-Encoding): the default limit is exactly 8, so leave room
+    config.httpd.max_resp_headers = 12;
 
     httpd_handle_t server = NULL;
     ESP_RETURN_ON_ERROR(https_identity_start(&server, &config), TAG, "HTTPS server start");

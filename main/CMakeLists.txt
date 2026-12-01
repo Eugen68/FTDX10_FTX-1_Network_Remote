@@ -35,6 +35,21 @@ idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_pre
                     EMBED_TXTFILES "tx_mic.js" "index.html" "map.html" "${CERT_FILE}" "${KEY_FILE}"
                     )
 
+# Gzipped copies of the pages, sent to browsers that accept gzip (all current ones): the page is about
+# 3.6 times smaller over Wi-Fi or a VPN. Python ships with ESP-IDF, so this works on every build host.
+if(NOT CMAKE_BUILD_EARLY_EXPANSION)
+    idf_build_get_property(python PYTHON)
+    foreach(page index.html map.html)
+        set(gz "${CMAKE_CURRENT_BINARY_DIR}/${page}.gz")
+        add_custom_command(OUTPUT "${gz}"
+            COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py" "${CMAKE_CURRENT_LIST_DIR}/${page}" "${gz}"
+            DEPENDS "${CMAKE_CURRENT_LIST_DIR}/${page}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py"
+            VERBATIM)
+        set_property(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${gz}")
+        target_add_binary_data(${COMPONENT_LIB} "${gz}" BINARY)
+    endforeach()
+endif()
+
 # build_info.c carries __DATE__ / __TIME__; force it to be recompiled whenever any other source
 # or embedded page changes, so the build time shown in the GUI is always current.
 # (set_source_files_properties is not scriptable, so skip it during IDF's requirements scan.)
