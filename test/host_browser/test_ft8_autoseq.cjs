@@ -116,6 +116,42 @@ async function main() {
   assert.equal(s[1].halts, 0, 'a message for another station is not halted');
   assert.equal(s[1].msg, 'SP5QQ YO9VA KN35');
 
+  // 5. An old QSO must not block a new caller (the bug seen on the radio: someone answered our CQ, no next message)
+  s = await page.evaluate(() => {
+    const out = {};
+    // a) an unfinished QSO is dropped when we call CQ again
+    __reset();
+    ft8Tx.Message.value = 'SP5QQ YO9VA -05'; __arm(); ft8Armed = false;
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    out.afterCq = ft8Tx.Message.value;
+    // b) an unfinished QSO with no news for more than 3 minutes no longer blocks
+    __reset();
+    ft8Tx.Message.value = 'SP5QQ YO9VA -05'; __arm(); ft8Armed = false;
+    ft8Qso.last -= 181000;
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    out.stale = ft8Tx.Message.value;
+    // c) a recent unfinished one still blocks
+    __reset();
+    ft8Tx.Message.value = 'SP5QQ YO9VA -05'; __arm(); ft8Armed = false;
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    out.recent = ft8Tx.Message.value;
+    // d) a finished, unlogged QSO holds the log row for a minute, then a caller takes over with a note
+    __reset();
+    const q = ft8QsoWith('SP5QQ'); q.sent = '-05'; q.rcvd = '-07'; q.done = true; q.off = Date.now(); showFt8Qso();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    out.held = ft8Log.Call.value;
+    q.off -= 61000;
+    __decode('12:00:45', -3, 'YO9VA DL1ABC JO62');
+    out.after = [ft8Log.Call.value, ft8Tx.Message.value, ft8Log.Info.textContent];
+    return out;
+  });
+  assert.equal(s.afterCq, 'DL1ABC YO9VA -03');
+  assert.equal(s.stale, 'DL1ABC YO9VA -03');
+  assert.equal(s.recent, 'SP5QQ YO9VA -05');
+  assert.equal(s.held, 'SP5QQ');
+  assert.deepEqual(s.after, ['DL1ABC', 'DL1ABC YO9VA -03', 'QSO with SP5QQ was not logged']);
+
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('FT8 assisted sequence browser test passed');

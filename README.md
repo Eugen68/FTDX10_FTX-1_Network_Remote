@@ -1233,7 +1233,10 @@ completes, more slowly than in WSJT-X.
 
 The page follows the QSO in progress, as WSJT-X does: the station you answer or that answers your
 CQ, its locator, the report you send (from the message you arm) and the report you receive (from
-the decodes addressed to your call). Another station calling you does not replace a QSO under way.
+the decodes addressed to your call). Another station calling you does not replace a QSO under way
+(one with reports, with news in the last 3 minutes) or a finished one for a minute, the time to press
+**Log QSO**; after that a new caller takes over ("QSO with … was not logged"). Arming a new CQ gives up
+an unfinished QSO.
 When the reports have been exchanged and an RR73, RRR or 73 has gone either way, **Log QSO** turns
 green. Check or edit the call, locator and reports, then press **Log QSO**: the board stores the QSO
 as an ADIF record (FT8, band, the frequency you transmitted on, UTC start and end, your call and
