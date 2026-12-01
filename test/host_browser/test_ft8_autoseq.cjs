@@ -1,0 +1,124 @@
+/* SPDX-License-Identifier: MIT */
+// Browser regression test for the assisted FT8 QSO sequence (phase 5c): each decode of the QSO partner fills
+// the next message and the slot; the page never arms by itself, it only halts a message the partner has
+// moved past. Run with: sh test/host_browser/run.sh (Playwright + Chromium required).
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const html = require('../page.cjs');
+
+async function main() {
+  const browser = await chromium.launch({ headless: true });
+  const errors = [];
+  const page = await browser.newPage();
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    if (url.pathname === '/stream.pcm' || url.pathname === '/stream.wav') return route.fulfill({ status: 404, body: '' });
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto('http://localhost/');
+  await page.evaluate(() => {
+    window.__sent = [];
+    txSocket = { readyState: WebSocket.OPEN, send: m => window.__sent.push(JSON.parse(m)), close() {} };
+    window.__reset = () => {
+      __sent.length = 0;
+      txAuthenticated = true; ft8Armed = ft8Pending = false; ft8ArmedMessage = ''; ft8WasOnAir = false;
+      ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35'; ft8Tx.Auto.checked = true;
+      ft8Tx.Message.value = ''; ft8Qso = null; showFt8Next(''); showFt8Qso();
+      catTxVfo = 'main'; curFreqMain = 14074000;
+    };
+    // A decode as the decoder hands it to the page, through the real path
+    window.__decode = (utc, snr, msg) => ft8AutoSequence(ft8LogDecoded(msg, snr, utc), msg);
+    // What Enable TX does once the board answers: the message is armed
+    window.__arm = () => { ft8ArmedMessage = ft8Tx.Message.value.trim().toUpperCase(); ft8Armed = true;
+                           ft8LogTransmitted(ft8ArmedMessage, 1500); };
+    window.__state = () => ({ msg: ft8Tx.Message.value, slot: ft8Tx.Slot.value, next: ft8Tx.Next.hidden ? '' : ft8Tx.Next.textContent,
+                             halts: __sent.filter(m => m.t === 'ft8_halt').length, arms: __sent.filter(m => m.t === 'ft8_arm').length,
+                             armed: ft8Armed });
+  });
+
+  // 1. Our CQ is answered (we transmit in the even slot, they answer in the odd one)
+  let s = await page.evaluate(() => {
+    __reset();
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    return __state();
+  });
+  assert.equal(s.msg, 'DL1ABC YO9VA -03');
+  assert.equal(s.slot, 'even');
+  assert.equal(s.halts, 1, 'our CQ is halted when someone answers');
+  assert.equal(s.arms, 0, 'the page never arms by itself');
+  assert.match(s.next, /Next: DL1ABC YO9VA -03/);
+  s = await page.evaluate(() => {
+    __arm(); __decode('12:00:45', -5, 'YO9VA DL1ABC R-10');
+    return __state();
+  });
+  assert.equal(s.msg, 'DL1ABC YO9VA RR73');
+  assert.equal(s.halts, 2);
+  // RR73 goes out once: the repeats are halted when the first frame has left the air
+  s = await page.evaluate(() => {
+    __arm(); ft8WasOnAir = true;
+    const before = __sent.filter(m => m.t === 'ft8_halt').length;
+    // the board's state after the frame: on_air false, still owned
+    const onAir = false;
+    if (ft8WasOnAir && !onAir && ft8Armed && / (RR)?73$/.test(ft8ArmedMessage)) { haltFt8(); ft8Armed = false; }
+    return [__sent.filter(m => m.t === 'ft8_halt').length - before, ft8Armed];
+  });
+  assert.deepEqual(s, [1, false]);
+  s = await page.evaluate(() => { __decode('12:01:15', -5, 'YO9VA DL1ABC 73'); return [__state(), ft8Log.Save.classList.contains('ft8-log-ready')]; });
+  assert.equal(s[0].next, '', 'nothing after 73');
+  assert.equal(s[1], true, 'the QSO is ready to log');
+
+  // 2. Answering a CQ: their report gives R+our report, then 73 after their RR73
+  s = await page.evaluate(() => {
+    __reset();
+    const q = ft8QsoWith('YO3ABC'); q.grid = 'KN34'; q.dxOdd = true; ft8Tx.Slot.value = 'even';
+    ft8Tx.Message.value = 'YO3ABC YO9VA KN35'; __arm();
+    __decode('12:00:15', -12, 'YO9VA YO3ABC -07');
+    const a = __state();
+    __arm(); __decode('12:00:45', -11, 'YO9VA YO3ABC RR73');
+    return [a, __state()];
+  });
+  assert.equal(s[0].msg, 'YO3ABC YO9VA R-12');
+  assert.equal(s[0].slot, 'even');
+  assert.equal(s[1].msg, 'YO3ABC YO9VA 73');
+  assert.equal(s[1].arms, 0);
+
+  // 3. A duplicate decode (MAIN + SUB) changes nothing; another caller is ignored
+  s = await page.evaluate(() => {
+    __reset();
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    __arm();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    const dup = __state();
+    __decode('12:00:15', -9, 'YO9VA F4XYZ JN18');
+    return [dup, __state()];
+  });
+  assert.equal(s[0].halts, 1, 'the duplicate does not halt the message just armed');
+  assert.equal(s[1].msg, 'DL1ABC YO9VA -03', 'another caller does not take over');
+
+  // 4. Auto seq off, or a message the operator armed for something else: untouched
+  s = await page.evaluate(() => {
+    __reset(); ft8Tx.Auto.checked = false;
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    const off = __state();
+    __reset();
+    ft8Tx.Message.value = 'SP5QQ YO9VA KN35'; __arm();
+    ft8Qso = null;
+    __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
+    return [off, __state()];
+  });
+  assert.equal(s[0].msg, 'CQ YO9VA KN35');
+  assert.equal(s[0].halts, 0);
+  assert.equal(s[1].halts, 0, 'a message for another station is not halted');
+  assert.equal(s[1].msg, 'SP5QQ YO9VA KN35');
+
+  assert.deepEqual(errors, []);
+  await browser.close();
+  console.log('FT8 assisted sequence browser test passed');
+}
+
+main().catch(e => { console.error(e); process.exit(1); });

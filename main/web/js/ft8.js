@@ -221,11 +221,15 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
         return;
       }
       ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
-      ft8Tx.Message.focus();
+      if (ft8Tx.Auto.checked) ft8Tx.Arm.focus(); else ft8Tx.Message.focus();
       const cqGrid = msg.split(' ').pop();
       ft8Qso = null;
-      ft8QsoWith(cq[1]).grid = FT8_GRID_RE.test(cqGrid) ? cqGrid : '';
+      const q = ft8QsoWith(cq[1]);
+      q.grid = FT8_GRID_RE.test(cqGrid) ? cqGrid : '';
+      q.dxOdd = ft8SlotIsOdd(utc);
+      ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
       showFt8Qso();
+      showFt8Next(ft8Tx.Message.value);
     });
     tr.lastElementChild.replaceChildren(answer);
   }
@@ -237,7 +241,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   }
 
   ft8PublishSpot(f, msg, db, dial);
-  ft8LogDecoded(msg);
+  ft8AutoSequence(ft8LogDecoded(msg, db, utc), msg);
 }
 
 // Serve shared choices from the board. Send only edited fields so two clients

@@ -464,9 +464,12 @@
             <span id="ft8TxAlcValue">—</span></label>
           <button type="button" class="ft8-btn" id="ft8TxArm">Enable TX</button>
           <button type="button" class="ft8-btn" id="ft8TxHalt" disabled>Halt</button>
+          <label title="Fill the next message of the QSO from each decode addressed to you, as WSJT-X does. Every transmission is still started with Enable TX">
+            <input type="checkbox" id="ft8TxAuto" checked> Auto seq</label>
           <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7"></label>
           <label>Grid <input id="ft8TxGrid" maxlength="4" autocomplete="off" size="4"></label>
           <span id="ft8TxInfo" role="status"></span>
+          <span id="ft8TxNext" role="status" hidden></span>
         </div>
         <div class="ft8-ctrls dec-any-ft8" id="ft8LogControls">
           <span id="ft8LogEntry" hidden>
