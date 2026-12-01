@@ -1230,8 +1230,12 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 | `73` | nothing: the QSO is over |
 
 - **Slot** is set opposite to the other station.
-- A frame already on the air is never cut: the new message goes out in your next slot. (The reply is
-  decoded about a second into your own slot, so the next message usually goes out 30 s later.)
+- A frame already on the air is never cut.
+- **Quick decode, as WSJT-X:** in the other station's slots the page decodes its frequency (± 80 Hz; while
+  your CQ waits, the whole band with fewer candidates) as soon as its last data symbol has arrived, about
+  12.2 s + the audio delay (its DT), instead of waiting for the full decode at 14 s. The reply is then known
+  around 13 s and your next message goes out in your very next slot, not 30 s later. If the quick pass misses
+  it (a very late DT), the full decode still finds it, and the message goes out one slot later as before.
 - **No answer:** a QSO message is sent at most **5 times**; then FT8 stops ("no answer from …").
   A CQ repeats until someone answers or you press **Halt**.
 - RR73 and 73 are sent once. After RR73 the page waits for the other station's 73, or sends RR73 again

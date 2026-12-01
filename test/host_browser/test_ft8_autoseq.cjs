@@ -315,6 +315,43 @@ async function main() {
   });
   assert.deepEqual(s, ['ft8-to-me', '', 'rgb(253, 224, 71)']);
 
+  // 17. Quick pass: only during an automatic QSO, in the other station's slots, after its last data symbol
+  s = await page.evaluate(() => {
+    __reset();
+    const odd = new Date(Date.UTC(2026, 11, 1, 12, 0, 15, 0));    // a slot starting at :15 (odd)
+    const even = new Date(Date.UTC(2026, 11, 1, 12, 0, 30, 0));
+    ft8Tx.Slot.value = 'even';                                      // we transmit in even slots
+    const out = {};
+    out.off = ft8QuickPass(odd, 13.5);                              // no automatic QSO running
+    ft8Auto = true;
+    out.ownSlot = ft8QuickPass(even, 13.5);
+    ft8DtMedianValue = 0.8;
+    out.early = ft8QuickPass(odd, 12.9);                            // 12.02 + 0.8 + 0.15 = 12.97
+    out.cq = ft8QuickPass(odd, 13.0);                               // waiting for a caller: whole band
+    const q = ft8QsoWith('DL1ABC'); q.dxHz = 1500; q.dxDt = 0.3;
+    out.partner = ft8QuickPass(odd, 12.5);                          // its own DT: 12.02 + 0.3 + 0.15
+    out.late = ft8QuickPass(odd, 14.1);                             // the full decode runs then
+    return out;
+  });
+  assert.deepEqual(s, { off: null, ownSlot: null, early: null, cq: { maxCand: 40 },
+                        partner: { fMin: 1420, fMax: 1580, maxCand: 6 }, late: null });
+
+  // 18. A reply found by the quick pass arms our next message at once (not after the next TX status)
+  s = await page.evaluate(async () => {
+    __reset(); ft8Auto = true;
+    ft8Tx.Message.value = 'CQ YO9VA KN35'; __arm();               // our CQ waits for its slot
+    ft8Worker = null;
+    const w = ft8GetWorker();
+    w.onmessage({ data: { idx: 0, utc: '12:00:15', dialHz: 14074000, quick: true,
+                          results: [{ snr: -3, dt: 0.8, freq: 1500, msg: 'YO9VA DL1ABC JO62' },
+                                    { snr: -9, dt: 0.7, freq: 900, msg: 'CQ R3DQB KO94' }] } });
+    const rows = ft8Chans[0].msgBody.querySelectorAll('tr').length;
+    await new Promise(r => setTimeout(r, 400));
+    return [__sent.filter(m => m.t === 'ft8_halt').length, __sent.filter(m => m.t === 'ft8_arm').map(m => m.msg),
+            ft8Qso.dxHz, rows === ft8Chans[0].msgBody.querySelectorAll('tr').length];
+  });
+  assert.deepEqual(s, [1, ['DL1ABC YO9VA -03'], 1500, true]);
+
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('FT8 assisted sequence browser test passed');

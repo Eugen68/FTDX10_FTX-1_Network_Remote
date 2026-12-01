@@ -536,7 +536,13 @@ function ft8FineSync(bb, coarseStart) {
 
 // Decode one slot: audio = FT8_SLOT_SAMPLES samples at 6400 Hz, aligned to the slot boundary.
 // Returns [{ snr, dt, freq, msg }].
-function ft8DecodeSlot(audio) {
+// opts (the quick pass of an automatic QSO): { fMin, fMax } limits the candidate search to that audio band
+// (Hz), maxCand the candidates tried. A frame can already be decoded once its last data symbol (72) has
+// arrived: the missing third Costas block only weakens the sync a little.
+function ft8DecodeSlot(audio, opts = {}) {
+  const bMin = Math.max(20, Math.floor((opts.fMin ?? 125) / FT8_TONE_SPACING));
+  const bMax = Math.min(480, Math.ceil((opts.fMax ?? 3000) / FT8_TONE_SPACING));
+  const maxCand = opts.maxCand ?? 200;
   // 1. High-Resolution STFT Spectrogram Generation (371 slices of 1024-pt FFT, step = 256 samples / 0.040s)
   const step = 256;
   const numSlices = Math.floor((FT8_SLOT_SAMPLES - 1024) / step);
@@ -563,7 +569,7 @@ function ft8DecodeSlot(audio) {
   //    A frame starts 0.5s + DT after the boundary and the audio arrives late (radio -> USB -> ESP32 -> network -> browser),
   //    so the window has to reach well past the nominal 0.5s. 2.24s is the latest start whose 12.64s still fits in 15s.
   const candidates = [];
-  for (let b0 = 20; b0 <= 480; b0++) {
+  for (let b0 = bMin; b0 <= bMax; b0++) {
     let bestScore = 0;
     let bestSlice = 0;
     // local noise floor for this frequency: mean power over all slices in the 8 tone bins
@@ -610,7 +616,7 @@ function ft8DecodeSlot(audio) {
     const isNearby = filtered.some(f => Math.abs(f.b0 - c.b0) < 3 && Math.abs(f.slice - c.slice) < 6);
     if (!isNearby) {
       filtered.push(c);
-      if (filtered.length >= 200) break; // Evaluate top 200 candidate signals (a busy 40 m slot needs more than 120)
+      if (filtered.length >= maxCand) break; // Evaluate top 200 candidate signals (a busy 40 m slot needs more than 120)
     }
   }
 
@@ -711,7 +717,7 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
     const job = e.data;
     const t0 = Date.now();
     let results = [];
-    try { results = ft8DecodeSlot(job.audio); } catch (err) { /* a bad slot must not kill the worker */ }
-    self.postMessage({ idx: job.idx, utc: job.utc, dialHz: job.dialHz, ms: Date.now() - t0, results });
+    try { results = ft8DecodeSlot(job.audio, job.opts || {}); } catch (err) { /* a bad slot must not kill the worker */ }
+    self.postMessage({ idx: job.idx, utc: job.utc, dialHz: job.dialHz, ms: Date.now() - t0, results, quick: !!job.quick });
   };
 }

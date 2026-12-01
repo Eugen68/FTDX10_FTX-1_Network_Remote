@@ -421,6 +421,7 @@ function ft8AutoSequence(q, msg) {
     ft8AutoNext = next;
     if (armed) haltFt8AfterFrame('Auto seq: next message');
     showFt8Next(next);
+    ft8AutoTick();   // at once: after a quick-pass reply the board has about a second to prepare the frame
     return;
   }
   if (armed) haltFt8AfterFrame('Auto seq: next message ready');
