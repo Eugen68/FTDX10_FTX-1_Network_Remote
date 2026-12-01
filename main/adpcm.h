@@ -34,3 +34,11 @@ static inline size_t adpcm_block_bytes(size_t frames, unsigned channels)
  *  Returns the block size, or 0 when the arguments are out of range. */
 size_t adpcm_encode_block(adpcm_state_t state[ADPCM_MAX_CHANNELS], unsigned channels, const int16_t *pcm,
                           size_t frames, uint8_t *out, size_t out_size);
+
+/** Check one block of exactly `len` bytes and read its header: returns its frames (0 when invalid)
+ *  and sets `channels` and the start `state` of each channel. */
+size_t adpcm_block_parse(const uint8_t *in, size_t len, unsigned *channels, adpcm_state_t state[ADPCM_MAX_CHANNELS]);
+
+/** Decode samples [first, first + count) of a mono block's data (the bytes after the header) into `out`,
+ *  carrying `state`; call in order from sample 0. */
+void adpcm_decode_mono(adpcm_state_t *state, const uint8_t *data, size_t first, size_t count, int16_t *out);

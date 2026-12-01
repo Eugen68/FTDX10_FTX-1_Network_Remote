@@ -64,3 +64,40 @@ size_t adpcm_encode_block(adpcm_state_t state[ADPCM_MAX_CHANNELS], unsigned chan
     }
     return adpcm_block_bytes(frames, channels);
 }
+
+size_t adpcm_block_parse(const uint8_t *in, size_t len, unsigned *channels, adpcm_state_t state[ADPCM_MAX_CHANNELS])
+{
+    if (len < ADPCM_HEADER_BYTES(1) || in[0] != 'A' || in[1] < 1 || in[1] > ADPCM_MAX_CHANNELS) return 0;
+    const unsigned ch = in[1];
+    const size_t frames = in[2] | (size_t)in[3] << 8;
+    if (frames == 0 || adpcm_block_bytes(frames, ch) != len) return 0;
+    for (unsigned c = 0; c < ch; ++c) {
+        const uint8_t *h = in + 4 + 4 * c;
+        if (h[2] > 88) return 0;
+        state[c].predictor = (int16_t)(h[0] | (uint16_t)h[1] << 8);
+        state[c].index = h[2];
+    }
+    *channels = ch;
+    return frames;
+}
+
+void adpcm_decode_mono(adpcm_state_t *state, const uint8_t *data, size_t first, size_t count, int16_t *out)
+{
+    for (size_t i = first; i < first + count; ++i) {
+        const uint8_t code = (i & 1) ? data[i >> 1] >> 4 : data[i >> 1] & 15;
+        const int step = s_steps[state->index];
+        int delta = step >> 3;
+        if (code & 4) delta += step;
+        if (code & 2) delta += step >> 1;
+        if (code & 1) delta += step >> 2;
+        int pred = state->predictor + ((code & 8) ? -delta : delta);
+        if (pred > 32767) pred = 32767;
+        if (pred < -32768) pred = -32768;
+        state->predictor = (int16_t)pred;
+        int index = state->index + s_index_step[code];
+        if (index < 0) index = 0;
+        if (index > 88) index = 88;
+        state->index = (uint8_t)index;
+        *out++ = (int16_t)pred;
+    }
+}

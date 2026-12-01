@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: MIT */
 #include <assert.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
@@ -44,7 +45,12 @@ static unsigned on_writes, off_writes;
 static unsigned voice_frames;
 bool tx_voice_start(void) { return true; }
 void tx_voice_stop(void) {}
-void tx_voice_push(const uint8_t pcm[2 * TX_VOICE_SAMPLES]) { (void)pcm; ++voice_frames; }
+static int16_t voice_last[TX_VOICE_SAMPLES];
+void tx_voice_push(const uint8_t pcm[2 * TX_VOICE_SAMPLES])
+{
+    for (unsigned i = 0; i < TX_VOICE_SAMPLES; ++i) voice_last[i] = (int16_t)(pcm[2 * i] | pcm[2 * i + 1] << 8);
+    ++voice_frames;
+}
 static const char *fault;
 static const char *mode_error;
 
@@ -331,6 +337,34 @@ int main(void)
     uint8_t packet[TX_VOICE_PACKET_BYTES] = {3, 2};
     assert(!tx_submit_voice(1, packet, sizeof(packet) - 1));
     assert(tx_submit_voice(1, packet, sizeof(packet)) && voice_frames == 2);
+    // Type 4: one mono ADPCM block of one or two frames, decoded on the board.
+    {
+        int16_t pcm[2 * TX_VOICE_SAMPLES];
+        for (unsigned i = 0; i < 2 * TX_VOICE_SAMPLES; ++i) pcm[i] = (int16_t)(8000 * sin(2 * 3.14159265 * 500 * i / TX_VOICE_RATE));
+        adpcm_state_t st[ADPCM_MAX_CHANNELS] = {{0}};
+        uint8_t adp[TX_VOICE_ADPCM_PACKET_BYTES] = {4, 2};
+        assert(adpcm_encode_block(st, 1, pcm, 2 * TX_VOICE_SAMPLES, adp + 2, sizeof(adp) - 2) + 2 == sizeof(adp));
+        assert(!tx_submit_voice(1, adp, sizeof(adp) - 1) && voice_frames == 2);
+        adp[0] = 5;
+        assert(!tx_submit_voice(1, adp, sizeof(adp)) && voice_frames == 2);
+        adp[0] = 4;
+        adp[2 + 6] = 89;   // step index out of range
+        assert(!tx_submit_voice(1, adp, sizeof(adp)) && voice_frames == 2);
+        adp[2 + 6] = 0;
+        assert(tx_submit_voice(1, adp, sizeof(adp)) && voice_frames == 4);
+        // The last pushed frame is the second half, reconstructed close to the 500 Hz tone.
+        for (unsigned i = 100; i < TX_VOICE_SAMPLES; ++i) {
+            const int want = pcm[TX_VOICE_SAMPLES + i], got = voice_last[i];
+            assert(got > want - 1500 && got < want + 1500);
+        }
+        uint8_t one[TX_VOICE_ADPCM_FRAME_BYTES] = {4, 2};
+        assert(adpcm_encode_block(st, 1, pcm, TX_VOICE_SAMPLES, one + 2, sizeof(one) - 2) + 2 == sizeof(one));
+        assert(tx_submit_voice(1, one, sizeof(one)) && voice_frames == 5);
+        // A PCM type 3 header with an ADPCM size is refused.
+        one[0] = 3;
+        assert(!tx_submit_voice(1, one, sizeof(one)) && voice_frames == 5);
+        voice_frames = 2;
+    }
     g_now_us += HEARTBEAT_US - 1;
     assert(tx_submit_voice(1, frame, sizeof(frame)) && voice_frames == 3);
     ++g_now_us;
