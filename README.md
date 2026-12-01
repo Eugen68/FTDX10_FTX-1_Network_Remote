@@ -602,6 +602,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
   **Auto** (the ACC scope when its data arrives, otherwise the audio scope), **Audio**, **ACC**. Click or tap on the
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
+- Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
+  ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
+  frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
 - While the ACC scope is shown, a **SPAN** selector (1 kHz – 1 MHz) in the MAIN scope header sets the radio's scope
   span over CAT (`SS05…`); it shows the span the radio reports in its scope data, so it also follows the radio's own knob.
   Beside it, a **LEVEL** slider (−30 to +30 dB in 0.5 dB steps) sets the radio's scope LEVEL (`SS04…`) and shows
