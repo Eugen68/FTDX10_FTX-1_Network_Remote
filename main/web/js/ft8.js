@@ -136,7 +136,13 @@ setInterval(() => {
       f.decodedInPeriod = true;
       runFt8Decode(f, now, periodSec);
     } else if (periodSec < 2.0) {
-      f.decodedInPeriod = false;
+      f.decodedInPeriod = f.quickInPeriod = false;
+    }
+    // Quick pass of an automatic QSO, in the other station's slots: see ft8QuickPass()
+    const quick = f.enabled && !f.quickInPeriod && !f.decodedInPeriod ? ft8QuickPass(now, periodSec) : null;
+    if (quick) {
+      f.quickInPeriod = true;
+      runFt8Decode(f, now, periodSec, quick);
     }
   });
 }, 100);
@@ -150,13 +156,41 @@ function ft8GetWorker() {
   ft8Worker.onmessage = (e) => {
     const r = e.data;
     const f = ft8Chans[r.idx];
+    if (r.quick) {
+      // Quick pass: only the replies to us drive the automatic QSO; the full decode fills the list later
+      const me = ft8Tx.Call.value.trim().toUpperCase();
+      for (const m of r.results) {
+        if (!me || m.msg.split(' ')[0] !== me) continue;
+        const q = ft8LogDecoded(m.msg, m.snr, r.utc);
+        if (q) { q.dxHz = m.freq; q.dxDt = m.dt; }
+        ft8AutoSequence(q, m.msg);
+      }
+      return;
+    }
     for (const m of r.results) addFt8Message(f, r.utc, m.snr, m.dt, m.freq, m.msg, r.dialHz);
   };
   ft8Worker.onerror = (e) => { console.error('FT8 worker error:', e.message); };
   return ft8Worker;
 }
 
-function runFt8Decode(f, utcDate, periodSec) {
+// The quick pass of an automatic QSO (as WSJT-X decodes its QSO partner first). The full decode runs at
+// 14.0 s and takes 1-2 s, so a reply was only known about a second into our own slot and our next message
+// went out 30 s later. In the other station's slots, as soon as its last data symbol (72, ends 12.02 s +
+// its DT) has arrived, a short decode of its frequency (+/- 80 Hz; the whole band, fewer candidates, while
+// our CQ waits for a caller) finds the reply in time for the board to prepare our next frame.
+const FT8_QUICK_DATA_END = 0.5 + 72 * 0.16;
+function ft8QuickPass(now, periodSec) {
+  if (!ft8Auto || !txAuthenticated || !ft8Tx.Auto.checked) return null;
+  const odd = Math.floor(now.getTime() / (FT8_PERIOD_SEC * 1000)) % 2 === 1;
+  if (odd === (ft8Tx.Slot.value === 'odd')) return null;          // our own slot: nothing to hear
+  const q = ft8Qso && !ft8Qso.done ? ft8Qso : null;
+  const dt = q && Number.isFinite(q.dxDt) ? q.dxDt : (ft8DtMedianValue ?? 0.5);
+  const at = Math.min(13.9, Math.max(12.3, FT8_QUICK_DATA_END + Math.max(0, dt) + 0.15));
+  if (periodSec < at || periodSec >= 14.0) return null;
+  return q && q.dxHz ? { fMin: q.dxHz - 80, fMax: q.dxHz + 80, maxCand: 6 } : { maxCand: 40 };
+}
+
+function runFt8Decode(f, utcDate, periodSec, quick = null) {
   // Snapshot 15.0 seconds of contiguous audio aligned precisely to second 0.0 of this cycle
   const samplesSinceSlotStart = Math.round(periodSec * FT8_SAMPLE_RATE);
   const slotStartIdx = (f.ringIdx - samplesSinceSlotStart + FT8_SLOT_SAMPLES) % FT8_SLOT_SAMPLES;
@@ -171,7 +205,8 @@ function runFt8Decode(f, utcDate, periodSec) {
 
   const slotStartMs = Math.floor(utcDate.getTime() / (FT8_PERIOD_SEC * 1000)) * (FT8_PERIOD_SEC * 1000);
   const utc = new Date(slotStartMs).toISOString().substr(11, 8);
-  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio }, [audio.buffer]);
+  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio, quick: !!quick, opts: quick || {} },
+                             [audio.buffer]);
 }
 
 // One of our own transmissions, as a red row on top of the decode list of the receiver we transmit on
@@ -223,6 +258,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   const rfTitle = dial > 0 ? `RF: ${((dial + freq) / 1e6).toFixed(6)} MHz (${(dial / 1e6).toFixed(3)} MHz + ${freq} Hz)` : `Audio: ${freq} Hz`;
 
   ft8NoteRawDt(utc, dt);
+  const rawDt = dt;
   dt = dt - ft8DtCorrection();
   tr.innerHTML = `
     <td>${escapeHtml(utc)}</td>
@@ -278,7 +314,9 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   }
 
   ft8PublishSpot(f, msg, db, dial);
-  ft8AutoSequence(ft8LogDecoded(msg, db, utc), msg);
+  const q = ft8LogDecoded(msg, db, utc);
+  if (q) { q.dxHz = freq; q.dxDt = rawDt; }   // where and when to listen for its next frame (quick pass)
+  ft8AutoSequence(q, msg);
 }
 
 // Serve shared choices from the board. Send only edited fields so two clients
