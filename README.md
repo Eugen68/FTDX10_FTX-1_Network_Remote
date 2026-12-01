@@ -1202,6 +1202,11 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 
 ### Audio and connection
 
+- **LATENCY → Auto** (the default): the page measures how irregularly the audio arrived over the last 20 s and
+  sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
+  once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
+  instead of a click.
+
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).
