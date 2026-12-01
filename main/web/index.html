@@ -468,6 +468,18 @@
           <label>Grid <input id="ft8TxGrid" maxlength="4" autocomplete="off" size="4"></label>
           <span id="ft8TxInfo" role="status"></span>
         </div>
+        <div class="ft8-ctrls dec-any-ft8" id="ft8LogControls">
+          <span id="ft8LogEntry" hidden>
+            <label>Log call <input id="ft8LogCall" maxlength="11" autocomplete="off" size="7"></label>
+            <label>Grid <input id="ft8LogGrid" maxlength="4" autocomplete="off" size="4"></label>
+            <label>Sent <input id="ft8LogSent" maxlength="3" autocomplete="off" size="3" placeholder="-10"></label>
+            <label>Rcvd <input id="ft8LogRcvd" maxlength="3" autocomplete="off" size="3" placeholder="-10"></label>
+            <button type="button" class="ft8-btn" id="ft8LogSave" title="Store this QSO in the ADIF log on the board">Log QSO</button>
+            <button type="button" class="ft8-btn" id="ft8LogClear" title="Clear these fields">New</button>
+          </span>
+          <a class="ft8-btn" id="ft8LogDownload" href="/log.adi" download="network_remote_ft8.adi" title="Download the FT8 QSO log as an ADIF file" hidden>ADIF log</a>
+          <span id="ft8LogInfo" role="status"></span>
+        </div>
         <div class="ft8-progress-bar dec-ft8"><div class="ft8-progress-fill" id="ft8ProgressFillMain"></div></div>
         <div class="ft8-list-container dec-ft8">
           <table class="ft8-table">
