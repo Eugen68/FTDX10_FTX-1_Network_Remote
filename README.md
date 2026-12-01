@@ -1072,7 +1072,10 @@ that key, on a phone too (phone volume keys never reach a web page). On a phone 
 spans the panel and is taller. The keys and the button are the same PTT, with the same protections. The button turns
 **green** while the radio is being keyed (wait), **red** once the radio is confirmed on the air (speak), and **orange**
 for a short tail after you let go: TX stays on for the delay measured at the start (0.15–0.5 s), so the last words
-still reach the radio. Pressing again during the tail just goes on transmitting. Next to TUNE, a
+still reach the radio. Pressing again during the tail just goes on transmitting. Words spoken while the button is still
+green are not lost: the page keeps up to 0.4 s of speech captured from the press and sends it once the radio
+is keyed (leading silence is dropped, so waiting for red adds nothing). The short delay this adds is caught up
+in the next pause between words. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends

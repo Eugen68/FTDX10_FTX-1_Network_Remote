@@ -10,7 +10,7 @@
 enum {
     MIN_PREFILL = 4 * TX_VOICE_SAMPLES,
     MAX_PREFILL = 10 * TX_VOICE_SAMPLES,
-    CAPACITY = 30 * TX_VOICE_SAMPLES,
+    CAPACITY = 50 * TX_VOICE_SAMPLES,   // 1 s: room for the speech captured before the key
     TAPS = 16,
     PHASES = 32,
     ONE = 65536,

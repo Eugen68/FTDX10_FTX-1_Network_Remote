@@ -5344,6 +5344,15 @@ let mic = null;
 let micOpening = false;
 let micGeneration = 0;
 let pendingMicFrame = null;
+// Speech captured between the press and the confirmed key (green button) is kept, up to 400 ms,
+// and sent once keyed, so early first syllables still reach the radio. Leading silence is dropped,
+// and the delay this adds is caught up by skipping silent frames (pauses between words).
+const MIC_BACKLOG_MAX = 20;
+const MIC_GATE_MIN = 10 ** (-55 / 20);
+const MIC_GATE_MAX = 10 ** (-45 / 20);
+let micBacklog = [];
+let micDebt = 0;
+let micGate = MIC_GATE_MIN;
 
 const ft8Tx = Object.fromEntries(['Controls', 'Message', 'Hz', 'Slot', 'Level', 'LevelValue', 'Alc', 'AlcValue', 'Arm', 'Halt', 'Call', 'Grid', 'Info']
   .map(k => [k, document.getElementById('ft8Tx' + k)]));
@@ -5461,6 +5470,8 @@ function updateTxControls() {
 function stopMic() {
   ++micGeneration;
   pendingMicFrame = null;
+  micBacklog = [];
+  micDebt = 0;
   if (mic) {
     mic.node.port.onmessage = null;
     mic.stream.getTracks().forEach(track => track.stop());
@@ -5484,7 +5495,32 @@ function sendMicFrame(pcm, peak) {
   micLevel.value = micLevelShown;
   micLevelValue.value = micLevelShown <= -69.5 ? '— dBFS' : Math.round(micLevelShown) + ' dBFS';
   if (!txHeld || !txOwnsKey || !txKeyed || txStopping || document.hidden || !document.hasFocus() ||
-      txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) return;
+      txTone.value !== 'voice' || txSocket?.readyState !== WebSocket.OPEN) {
+    if (txHeld && !txKeyed && !txStopping && txTone.value === 'voice' && !document.hidden) {
+      micBacklog.push({pcm, peak});
+      if (micBacklog.length > MIC_BACKLOG_MAX) micBacklog.shift();
+    }
+    return;
+  }
+  if (micBacklog.length) flushMicBacklog();
+  if (micDebt > 0 && peak < micGate) { --micDebt; return; }
+  queueMicFrame(pcm, false);
+}
+
+function flushMicBacklog() {
+  const frames = micBacklog;
+  micBacklog = [];
+  // The gate follows the room: twice the quietest captured frame, between −55 and −45 dBFS
+  // (speech that started at the press leaves no quiet frame).
+  micGate = Math.min(MIC_GATE_MAX, Math.max(MIC_GATE_MIN, 2 * Math.min(...frames.map(f => f.peak))));
+  const onset = frames.findIndex(f => f.peak >= micGate);
+  if (onset < 0) return;
+  const start = Math.max(0, onset - 1);
+  for (let i = start; i < frames.length; ++i) queueMicFrame(frames[i].pcm, true);
+  micDebt = frames.length - start;
+}
+
+function queueMicFrame(pcm, burst) {
   // Send two consecutive 20 ms captures in one TLS/WebSocket message.
   // Keep at most one capture locally and discard a pair under backpressure.
   if (!pendingMicFrame) {
@@ -5494,7 +5530,11 @@ function sendMicFrame(pcm, peak) {
   const first = pendingMicFrame;
   pendingMicFrame = null;
   const bytes = 2 + 2 * (first.length + pcm.length);
-  if (txSocket.bufferedAmount >= bytes) return;
+  // The backlog burst may queue several messages; a dropped pair also pays back the delay.
+  if (!burst && txSocket.bufferedAmount >= bytes * (1 + Math.ceil(micDebt / 2))) {
+    micDebt = Math.max(0, micDebt - 2);
+    return;
+  }
   const data = new ArrayBuffer(bytes);
   const view = new DataView(data);
   view.setUint8(0, 3);
@@ -5681,6 +5721,8 @@ function releasePtt() {
   if (!txHeld) return;
   txHeld = false;
   pendingMicFrame = null;
+  micBacklog = [];
+  micDebt = 0;
   ++txPress;
   ptt.setAttribute('aria-pressed', 'false');
   if (txKeyRequested) {
