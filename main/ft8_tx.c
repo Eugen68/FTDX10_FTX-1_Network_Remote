@@ -27,7 +27,6 @@
 #define PREPARE_LEAD_US 300000LL
 #define FTX1_PREPARE_LEAD_US 500000LL
 #define PREPARE_LATE_US 50000LL
-#define SLOT_LIMIT 3
 
 typedef struct {
     int64_t offset_us, sampled_us;
@@ -38,7 +37,7 @@ typedef struct {
 typedef struct {
     uint32_t owner;
     bool odd, ready, started, finishing;
-    unsigned hz, remaining, prepare_ms;
+    unsigned hz, sent, prepare_ms;   // sent: frames keyed since this arming (no limit: Halt or Auto seq stops it)
     bool slot_uses_browser;
     int64_t heartbeat, slot, offset_us, end_us;
     uint8_t tones[FT8_TX_SYMBOLS];
@@ -156,7 +155,7 @@ const char *ft8_tx_arm(uint32_t owner, const char *message, unsigned hz, bool od
     else if (!tx_acquire(owner)) error = "TX busy or unavailable";
     else {
         s_job = (ft8_job_t){.owner = owner, .odd = odd, .hz = hz,
-                            .remaining = SLOT_LIMIT, .heartbeat = now, .reason = "Preparing FT8"};
+                            .heartbeat = now, .reason = "Preparing FT8"};
         atomic_store(&s_gain_q15, level_gain(dbfs));
         for (unsigned i = 0; i < FT8_TX_SYMBOLS; ++i) s_job.tones[i] = tones[i];
     }
@@ -178,7 +177,7 @@ ft8_tx_status_t ft8_tx_status(uint32_t owner)
     cat_get_state(&radio);
     const ft8_tx_status_t status = {
         .armed = s_job.owner != 0, .owned = owner && owner == s_job.owner,
-        .remaining = s_job.remaining, .reason = s_job.reason,
+        .sent = s_job.sent, .reason = s_job.reason,
         .preparing = s_job.owner && !s_job.ready, .prepare_ms = s_job.prepare_ms,
         .clock = clock.sampled_us ? (clock.owner ? "browser" : "sntp") : "none",
         .age_ms = clock.sampled_us ? (now - clock.sampled_us) / 1000 : -1,
@@ -252,8 +251,7 @@ static void ft8_tick(void)
         stop_locked("FT8 clock offset changed: re-arm for a new slot");
     } else if (s_job.finishing) {
         if (state.phase != TX_IDLE) return;
-        if (!s_job.remaining) stop_locked("FT8 transmission limit reached");
-        else if (!tx_acquire(s_job.owner)) stop_locked("TX busy or unavailable");
+        if (!tx_acquire(s_job.owner)) stop_locked("TX busy or unavailable");
         else {
             s_job.finishing = s_job.started = false;
             s_job.slot = 0;
@@ -294,7 +292,6 @@ static void ft8_tick(void)
         const int64_t audio_at = s_job.slot + FT8_TX_AUDIO_US;
         const int64_t feed_at = audio_at - audio_lead_ms(radio.rig) * 1000LL;
         log_tx_schedule(radio.rig, &clock, audio_at, feed_at);
-        --s_job.remaining;
         if (!tx_key_ft8(s_job.owner, feed_at, s_job.offset_us)) {
             const tx_state_t refused = tx_get_state();
             if (strcmp(refused.reason, TX_FT8_SLOT_MISSED) == 0) {
@@ -304,6 +301,7 @@ static void ft8_tick(void)
             }
         } else {
             s_job.started = true;
+            ++s_job.sent;
             s_job.end_us = audio_at + FT8_TX_FRAME_US + 30000;
             s_job.reason = "FT8 transmitting";
         }

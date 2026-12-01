@@ -242,7 +242,8 @@ Goal: know whether the radio exposes a UAC **output** (speaker) interface and it
 - Require the owning page to be active (visible and focused) with a fresh control heartbeat to arm
   and keep transmitting. Disarm and stop on page blur, hide, disconnect, heartbeat loss or a Phase 1
   safety trip. Cap a single arming at **three consecutive FT8 transmissions** initially, then require
-  explicit re-arming.
+  explicit re-arming. (Removed at the owner's request on 2026-12-01: an arming now repeats until Halt,
+  page blur / hide / close or heartbeat loss.)
 - Page: in the FT8 panel, a TX row for message text (validated by the packer on the device), audio
   frequency (default 1500 Hz, 200–3000), even/odd, “Enable TX” and “Halt”. Clicking a decoded CQ
   fills a standard reply. No auto-sequencing in this phase. The page's `ft8DtCorr` only affects

@@ -1177,8 +1177,10 @@ Use the authenticated TX panel to enable FT8. Select USB with the station’s US
 or DATA-USB with USB modulation confirmed by CAT. On FTDX10 set **DATA MOD SOURCE = REAR** and
 **REAR SELECT = USB** in MODE PSK/DATA. On FTX-1 set **MODE DATA → MOD SOURCE = USB**.
 Set a TX time limit of at least 15 seconds.
-Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** queues up to
-three frames. Adjust **Level** while FT8 is armed or transmitting and use the **ALC** meter
+Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** sends the message
+in every slot of that parity until **Halt** (there is no repeat limit; the info line counts the frames
+sent; with Auto seq the page halts a message the other station has moved past). Each frame is still
+keyed separately, inside the radio TX time limit, the heartbeat and SWR protection. Adjust **Level** while FT8 is armed or transmitting and use the **ALC** meter
 to monitor the radio. **Halt**, leaving the page or losing its heartbeat disarms TX. A decoded CQ can fill
 a reply with your callsign and locator. It does not key the radio until you arm it.
 
