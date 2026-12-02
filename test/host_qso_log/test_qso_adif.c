@@ -163,6 +163,58 @@ int main(void)
         assert(qso_adif_tail(f, 0, 5, line, sizeof(line), emit, &got) == 0);          // empty log
         fclose(f);
     }
+    // Editing or deleting one record: only the line at its offset with its checksum
+    {
+        assert(qso_adif_crc32("123456789", 9) == 0xcbf43926u);   // the standard CRC-32 check value
+        const char *lines[] = {"<CALL:5>AA1AA <EOR>\n", "<CALL:5>BB2BB <EOR>\n", "<CALL:5>CC3CC <EOR>\n"};
+        FILE *in = tmpfile();
+        assert(in);
+        for (int i = 0; i < 3; ++i) fputs(lines[i], in);
+        fflush(in);
+        const size_t bytes = (size_t)ftell(in);
+        const long mid = (long)strlen(lines[0]);
+        const uint32_t crc = qso_adif_crc32(lines[1], strlen(lines[1]) - 1);
+        char buf[QSO_ADIF_RECORD_BYTES + 2], out_text[256];
+        size_t old_len = 0;
+        // Replace the middle record
+        FILE *out = tmpfile();
+        assert(qso_adif_rewrite(in, bytes, mid, crc, "<CALL:6>DD44DD <EOR>\n", out, buf, sizeof(buf), &old_len) == 1);
+        assert(old_len == strlen(lines[1]));
+        rewind(out);
+        out_text[fread(out_text, 1, sizeof(out_text) - 1, out)] = 0;
+        assert(strcmp(out_text, "<CALL:5>AA1AA <EOR>\n<CALL:6>DD44DD <EOR>\n<CALL:5>CC3CC <EOR>\n") == 0);
+        fclose(out);
+        // Delete it
+        out = tmpfile();
+        assert(qso_adif_rewrite(in, bytes, mid, crc, NULL, out, buf, sizeof(buf), &old_len) == 1);
+        rewind(out);
+        out_text[fread(out_text, 1, sizeof(out_text) - 1, out)] = 0;
+        assert(strcmp(out_text, "<CALL:5>AA1AA <EOR>\n<CALL:5>CC3CC <EOR>\n") == 0);
+        fclose(out);
+        // Wrong checksum, an offset inside a line, past the end: nothing is written
+        out = tmpfile();
+        assert(qso_adif_rewrite(in, bytes, mid, crc ^ 1, NULL, out, buf, sizeof(buf), &old_len) == 0);
+        assert(qso_adif_rewrite(in, bytes, mid + 1, qso_adif_crc32(lines[1] + 1, strlen(lines[1]) - 2), NULL, out,
+                                buf, sizeof(buf), &old_len) == 0);
+        assert(qso_adif_rewrite(in, bytes, (long)bytes, crc, NULL, out, buf, sizeof(buf), &old_len) == 0);
+        assert(qso_adif_rewrite(in, bytes, -1, crc, NULL, out, buf, sizeof(buf), &old_len) == 0);
+        assert(ftell(out) == 0);
+        fclose(out);
+        // The first and the last record
+        out = tmpfile();
+        assert(qso_adif_rewrite(in, bytes, 0, qso_adif_crc32(lines[0], strlen(lines[0]) - 1), NULL, out, buf,
+                                sizeof(buf), &old_len) == 1);
+        assert(ftell(out) == (long)(bytes - strlen(lines[0])));
+        fclose(out);
+        out = tmpfile();
+        assert(qso_adif_rewrite(in, bytes, (long)(bytes - strlen(lines[2])), qso_adif_crc32(lines[2], strlen(lines[2]) - 1),
+                                NULL, out, buf, sizeof(buf), &old_len) == 1);
+        rewind(out);
+        out_text[fread(out_text, 1, sizeof(out_text) - 1, out)] = 0;
+        assert(strcmp(out_text, "<CALL:5>AA1AA <EOR>\n<CALL:5>BB2BB <EOR>\n") == 0);
+        fclose(out);
+        fclose(in);
+    }
     puts("host_qso_log: all tests passed");
     return 0;
 }

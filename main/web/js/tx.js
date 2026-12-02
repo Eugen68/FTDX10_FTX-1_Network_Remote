@@ -559,6 +559,9 @@ function updateTxControls() {
   txPower.disabled = !txAuthenticated || txStopping;
   ft8Tx.Controls.hidden = !txAuthenticated;
   ft8Log.Entry.hidden = !txAuthenticated;
+  // FT8 LOG: QSOs can be edited only while TX is authorized (qsolog.js comes later in the page: no consts here)
+  document.getElementById('qsoLogSec').classList.toggle('qso-editable', txAuthenticated);
+  if (!txAuthenticated) document.querySelectorAll('#qsoLogBody tr.qso-edit').forEach((row) => row.remove());
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;

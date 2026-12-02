@@ -516,7 +516,8 @@ All of them require Basic authentication (see "Security notes" below).
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
 | `/log.adi` | The FT8 QSO log as an ADIF file (503 while transmitting) |
-| `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `a` = the ADIF record); 503 while transmitting |
+| `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `c` = CRC-32 of the record, `a` = the ADIF record); 503 while transmitting |
+| `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
@@ -1326,6 +1327,12 @@ band is greyed out and struck through, as in WSJT-X. Only logged (completed) QSO
 band: the same call on another band, or worked on an earlier day, is shown normally. The page reads the
 board's newest 200 QSOs a few seconds after it loads (even with the FT8 LOG section closed) and marks a QSO
 as soon as **Log QSO** stores it.
+
+After **Authorize TX** a tap on a QSO opens a card under it: correct the call, locator or reports and press
+**Save**, or press **Delete** and then tap it again within 4 s to delete the QSO. The board rewrites the log
+to a temporary file and swaps it in only when it is complete, so a reset during an edit leaves the old or
+the new log, never a broken one. If the log changed meanwhile (another browser), the edit is refused and
+the list reloads.
 
 
 ## Input validation and build settings

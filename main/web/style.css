@@ -988,21 +988,29 @@
   .qso-table td.qso-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
   .qso-table td.qso-date, .qso-table td.qso-band { color: #94a3b8; }
   .qso-table .qso-phone { display: none; }
+  .qso-editable .qso-table tr[data-offset] { cursor: pointer; }
+  .qso-editable .qso-table tr[data-offset]:hover { background: #1e293b; }
+  .qso-table tr.qso-edit td { display: flex; flex-wrap: wrap; gap: 6px 10px; align-items: center; background: #0f172a; padding: 8px; }
+  .qso-table tr.qso-edit input { font: inherit; text-transform: uppercase; }
+  .qso-table tr.qso-edit button { min-height: 36px; padding: 0 14px; }
+  .qso-table tr.qso-edit .qso-edit-del.armed { background: #b91c1c; color: #fff; }
+  .qso-table .qso-edit-info { color: #fbbf24; }
   @media (max-width: 680px) {
     /* Phone: each QSO on two short lines */
     .qso-table thead { display: none; }
-    .qso-table tr:not(.ft8-placeholder) {
+    .qso-table tr[data-offset] {
       display: grid; grid-template-columns: 4.2rem 1fr auto auto; column-gap: .5rem;
       grid-template-areas: "utc call band rs" "date grid country country";
       padding: .2rem .35rem; border-bottom: 1px solid #131d31;
     }
-    .qso-table tr:not(.ft8-placeholder) td { border: 0; padding: 0; }
+    .qso-table tr[data-offset] td { border: 0; padding: 0; }
     .qso-table td.qso-utc { grid-area: utc; } .qso-table td.qso-call { grid-area: call; }
     .qso-table td.qso-band { grid-area: band; } .qso-table td.qso-date { grid-area: date; }
     .qso-table td.qso-grid { grid-area: grid; } .qso-table td.qso-country { grid-area: country; text-align: right; }
     .qso-table td.qso-freq { display: none; }
     .qso-table td.qso-sent { grid-area: rs; } .qso-table td.qso-rcvd { display: none; }
     .qso-table .qso-phone { display: inline; }
+    .qso-table tr.qso-edit input { font-size: 16px; }   /* no zoom on focus */
   }
   .rx-sec-sum { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center;
       justify-content: space-between; padding: .22rem .45rem; border: 1px solid #1e293b; border-radius: 4px;
