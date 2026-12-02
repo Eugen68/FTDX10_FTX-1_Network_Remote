@@ -977,6 +977,30 @@
   /* Step Button Grid */
   /* Receiver sections that open and close (AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE, WIDTH) */
   details.rx-sec { margin: .1rem 0 .25rem; }
+  /* FT8 LOG panel under the decoders */
+  .qso-log-sec { margin-top: .4rem; }
+  .qso-log-count { color: #94a3b8; font-weight: 400; margin-left: .4rem; }
+  .qso-log-wrap { max-height: 220px; overflow-y: auto; font-size: .68rem; background: #0b1120; border: 1px solid #1e293b; border-radius: 5px; }
+  .qso-table td.qso-call { color: #fde047; font-weight: 700; }
+  .qso-table td.qso-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
+  .qso-table td.qso-date, .qso-table td.qso-band { color: #94a3b8; }
+  .qso-table .qso-phone { display: none; }
+  @media (max-width: 680px) {
+    /* Phone: each QSO on two short lines */
+    .qso-table thead { display: none; }
+    .qso-table tr:not(.ft8-placeholder) {
+      display: grid; grid-template-columns: 4.2rem 1fr auto auto; column-gap: .5rem;
+      grid-template-areas: "utc call band rs" "date grid country country";
+      padding: .2rem .35rem; border-bottom: 1px solid #131d31;
+    }
+    .qso-table tr:not(.ft8-placeholder) td { border: 0; padding: 0; }
+    .qso-table td.qso-utc { grid-area: utc; } .qso-table td.qso-call { grid-area: call; }
+    .qso-table td.qso-band { grid-area: band; } .qso-table td.qso-date { grid-area: date; }
+    .qso-table td.qso-grid { grid-area: grid; } .qso-table td.qso-country { grid-area: country; text-align: right; }
+    .qso-table td.qso-freq { display: none; }
+    .qso-table td.qso-sent { grid-area: rs; } .qso-table td.qso-rcvd { display: none; }
+    .qso-table .qso-phone { display: inline; }
+  }
   .rx-sec-sum { list-style: none; cursor: pointer; user-select: none; display: flex; align-items: center;
       justify-content: space-between; padding: .22rem .45rem; border: 1px solid #1e293b; border-radius: 4px;
       background: rgba(15, 23, 42, .6); }

@@ -208,3 +208,34 @@ int qso_adif_header(const char *program_version, char *out, size_t capacity)
                            (unsigned)strlen(program), program, (unsigned)strlen(program_version), program_version);
     return n < 0 || (size_t)n >= capacity ? -1 : n;
 }
+
+unsigned qso_adif_tail(FILE *f, size_t bytes, unsigned last, char *line, size_t line_size,
+                       bool (*emit)(long offset, const char *line, void *ctx), void *ctx)
+{
+    // Each record is one line of at most QSO_ADIF_RECORD_BYTES: start that many lines from the end, at a line
+    // start (after the first newline found), and emit the last `last` lines from there
+    if (!bytes || !last) return 0;
+    const long window = (long)last * QSO_ADIF_RECORD_BYTES;
+    long pos = (long)bytes > window ? (long)bytes - window : 0;
+    if (pos > 0) {
+        if (fseek(f, pos - 1, SEEK_SET) != 0) return 0;
+        int c;
+        while ((c = fgetc(f)) != EOF && c != '\n') pos++;
+        if (c == EOF) return 0;
+    }
+    if (fseek(f, pos, SEEK_SET) != 0) return 0;
+    unsigned lines = 0;
+    while (fgets(line, (int)line_size, f)) lines++;
+    unsigned skip = lines > last ? lines - last : 0, sent = 0;
+    if (fseek(f, pos, SEEK_SET) != 0) return 0;
+    for (long at = pos; fgets(line, (int)line_size, f); at = ftell(f)) {
+        if (skip) {
+            skip--;
+            continue;
+        }
+        line[strcspn(line, "\r\n")] = '\0';
+        if (!emit(at, line, ctx)) break;
+        sent++;
+    }
+    return sent;
+}
