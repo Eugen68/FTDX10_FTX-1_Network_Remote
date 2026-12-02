@@ -23,6 +23,7 @@ function adifFields(record) {
 }
 
 function qsoLogRender(d) {
+  qsoLogEditing = null;
   const rows = (d.records || []).slice().reverse();
   qsoLogCount.textContent = d.count ? `· ${d.count} QSO${d.count === 1 ? '' : 's'}` +
     (d.count > rows.length ? ` (last ${rows.length})` : '') : '';
@@ -42,6 +43,8 @@ function qsoLogRender(d) {
     const date = f.QSO_DATE || '', time = f.TIME_ON || '';
     const tr = document.createElement('tr');
     tr.dataset.offset = r.o;
+    tr.dataset.crc = r.c;
+    tr.qso = f;
     const cells = [
       ['date', date.length === 8 ? `${date.slice(0, 4)}-${date.slice(4, 6)}-${date.slice(6)}` : date],
       ['utc', time.length >= 4 ? `${time.slice(0, 2)}:${time.slice(2, 4)}` + (time.length >= 6 ? ':' + time.slice(4, 6) : '') : time],
@@ -65,6 +68,131 @@ function qsoLogRender(d) {
     qsoLogBody.appendChild(tr);
   }
 }
+
+// ---- Edit / delete (only after Authorize TX): a tap on a QSO opens a card under it with its call, locator and
+// reports; Delete needs a second tap within 4 s. The board finds the record by its offset and checksum, so a
+// log that changed meanwhile is refused (409) and reloaded. While the radio transmits the board answers 503
+// (no flash writes then); the page tries again after the frame.
+let qsoLogEditing = null;   // the open edit row
+
+function qsoLogCloseEdit() {
+  if (qsoLogEditing) qsoLogEditing.remove();
+  qsoLogEditing = null;
+}
+
+// The POST /log JSON for a stored record with the edited fields
+function qsoLogEditJson(f, edit) {
+  const t = (s) => (s || '').padEnd(6, '0').slice(0, 6);
+  const body = {
+    call: edit.call, sent: edit.sent, rcvd: edit.rcvd, freq: Math.round(Number(f.FREQ) * 1e6),
+    on: (f.QSO_DATE || '') + t(f.TIME_ON), off: (f.QSO_DATE_OFF || f.QSO_DATE || '') + t(f.TIME_OFF || f.TIME_ON),
+    mycall: f.STATION_CALLSIGN || '',
+  };
+  if (edit.grid) body.grid = edit.grid;
+  if (f.MY_GRIDSQUARE) body.mygrid = f.MY_GRIDSQUARE;
+  return body;
+}
+
+async function qsoLogSend(tr, del, body, info) {
+  const url = `/log/edit?o=${tr.dataset.offset}&c=${tr.dataset.crc}` + (del ? '&del=1' : '');
+  try {
+    let res;
+    for (let attempt = 0; ; ++attempt) {
+      res = await fetch(url, del ? {method: 'POST', headers: {'X-Requested-With': 'ftx1'}}
+                                 : {method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body)});
+      if (res.status !== 503 || attempt >= 20) break;
+      info.textContent = 'Waiting for the transmission to end…';
+      await new Promise((done) => setTimeout(done, 3000));
+    }
+    if (!res.ok) {
+      info.textContent = (await res.text()).trim() || 'HTTP ' + res.status;
+      if (res.status === 409) setTimeout(qsoLogLoad, 1500);
+      return;
+    }
+    qsoLogCloseEdit();
+    qsoLogLoad();
+  } catch (e) {
+    info.textContent = 'No connection to the board';
+  }
+}
+
+function qsoLogOpenEdit(tr) {
+  const open = qsoLogEditing && qsoLogEditing.previousSibling === tr;
+  qsoLogCloseEdit();
+  if (open || !txAuthenticated) return;
+  const f = tr.qso;
+  const row = document.createElement('tr');
+  row.className = 'qso-edit';
+  const td = document.createElement('td');
+  td.colSpan = 9;
+  const field = (label, value, size, cls) => {
+    const l = document.createElement('label');
+    l.textContent = label + ' ';
+    const input = document.createElement('input');
+    input.value = value || '';
+    input.size = size;
+    input.className = cls;
+    input.autocapitalize = 'characters';
+    input.spellcheck = false;
+    l.appendChild(input);
+    td.appendChild(l);
+    return input;
+  };
+  const call = field('Call', f.CALL, 10, 'qso-edit-call');
+  const grid = field('Grid', f.GRIDSQUARE, 4, 'qso-edit-grid');
+  const sent = field('Sent', f.RST_SENT, 3, 'qso-edit-sent');
+  const rcvd = field('Rcvd', f.RST_RCVD, 3, 'qso-edit-rcvd');
+  const button = (text, cls) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = text;
+    b.className = cls;
+    td.appendChild(b);
+    return b;
+  };
+  const save = button('Save', 'qso-edit-save');
+  const del = button('Delete', 'qso-edit-del');
+  const cancel = button('Cancel', 'qso-edit-cancel');
+  const info = document.createElement('span');
+  info.className = 'qso-edit-info';
+  td.appendChild(info);
+  row.appendChild(td);
+  tr.after(row);
+  qsoLogEditing = row;
+  save.addEventListener('click', () => {
+    const edit = {call: call.value.trim().toUpperCase(), grid: grid.value.trim().toUpperCase(),
+                  sent: sent.value.trim(), rcvd: rcvd.value.trim()};
+    if (!FT8_CALL_RE.test(edit.call)) { info.textContent = 'Check the call'; return; }
+    if (edit.grid && !/^[A-R]{2}[0-9]{2}$/.test(edit.grid)) { info.textContent = 'Locator: 4 characters, e.g. KN34'; return; }
+    if (!/^[+-]\d{1,2}$/.test(edit.sent) || !/^[+-]\d{1,2}$/.test(edit.rcvd)) {
+      info.textContent = 'Reports like -10 or +05';
+      return;
+    }
+    info.textContent = 'Saving…';
+    qsoLogSend(tr, false, qsoLogEditJson(f, edit), info);
+  });
+  let armed = null;
+  del.addEventListener('click', () => {
+    if (!armed) {
+      // First tap: ask for a second one
+      del.textContent = 'Tap again to delete';
+      del.classList.add('armed');
+      armed = setTimeout(() => { armed = null; del.textContent = 'Delete'; del.classList.remove('armed'); }, 4000);
+      return;
+    }
+    clearTimeout(armed);
+    del.disabled = true;
+    info.textContent = 'Deleting…';
+    qsoLogSend(tr, true, null, info);
+  });
+  cancel.addEventListener('click', qsoLogCloseEdit);
+  call.focus({preventScroll: true});
+}
+
+qsoLogBody.addEventListener('click', (e) => {
+  const tr = e.target.closest('tr[data-offset]');
+  if (tr) qsoLogOpenEdit(tr);
+});
 
 async function qsoLogLoad() {
   clearTimeout(qsoLogRetry);
