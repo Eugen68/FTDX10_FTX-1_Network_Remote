@@ -658,6 +658,8 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
   **Auto** (the ACC scope when its data arrives, otherwise the audio scope), **Audio**, **ACC**. Click or tap on the
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
+  On a computer the stream stays open while the page is hidden or covered by another window, so the waterfall
+  goes on at once when you come back (on a phone it closes in the background).
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
