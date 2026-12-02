@@ -1210,8 +1210,9 @@ or DATA-USB with USB modulation confirmed by CAT. On FTDX10 set **DATA MOD SOURC
 Set a TX time limit of at least 15 seconds.
 **Late start (as WSJT-X):** armed after your slot has begun, the frame still goes out in that slot, shifted by
 up to 2 s (keyed at once, audio 0.8 s later on the FTDX10, 1.0 s on the FTX-1), so arming up to about 1.7 s
-(FTDX10) / 1.5 s (FTX-1) into the slot still transmits now; the other station sees a DT up to +2.0 s. Later, it
-waits for the next slot of that parity.
+(FTDX10) / 1.5 s (FTX-1) into the slot still transmits now; the other station sees a DT up to +2.0 s. A late
+frame **stops at the end of its slot** (14.85 s), as in WSJT-X: at most the tail of the last sync block is cut,
+the message itself has gone out. Later than that, it waits for the next slot of that parity.
 Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** sends the message
 in every slot of that parity until **Halt** (there is no repeat limit; the info line counts the frames
 sent; with Auto seq see "Automatic FT8 QSO"). Each frame is still keyed separately, inside the radio TX

@@ -205,14 +205,33 @@ int main(void)
     assert(feed_at == even - s_ntp.offset_us + FT8_TX_AUDIO_US + s_job.late_us - 45000LL);
     assert(s_job.end_us == feed_at + 45000LL + FT8_TX_FRAME_US + 30000);
     ft8_tx_halt(1, "Done");
+    // Armed 1.6 s in: 1.9 s late, the full frame would end at 15.07 s. It stops at the slot's end (14.85 s),
+    // before its full length, as a normal end (no error).
+    state = (tx_state_t){0};
+    g_now_us = even + 2 * FT8_TX_SLOT_US + 1600000 - s_ntp.offset_us;
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, false, -24));
+    s_job.ready = true;
+    ft8_tick();
+    assert(state.phase == TX_KEYED && s_job.late_us == 1900000);
+    assert(s_job.end_us > s_job.slot + FT8_TX_SLOT_US);
+    advance_with_heartbeats(s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US - 1000);
+    ft8_tick();
+    assert(state.phase == TX_KEYED);
+    advance_with_heartbeats(s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US);
+    complete = false;   // the tail was never played
+    ft8_tick();
+    assert(state.phase == TX_IDLE && s_job.finishing && s_job.owner == 1);
+    assert(strcmp(state.reason, "FT8 frame complete (cut at the slot end)") == 0);
+    complete = true;
+    ft8_tx_halt(1, "Done");
     // 3 s into the slot: too late for the frame to fit, it waits for the next slot of that parity
     state = (tx_state_t){0};
-    g_now_us = even + 2 * FT8_TX_SLOT_US + 3000000 - s_ntp.offset_us;
+    g_now_us = even + 4 * FT8_TX_SLOT_US + 3000000 - s_ntp.offset_us;
     assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, false, -24));
     s_job.ready = true;
     ft8_tick();
     assert(state.phase == TX_ARMED && !s_job.started && s_job.late_us == 0);
-    assert(s_job.slot + s_ntp.offset_us == even + 4 * FT8_TX_SLOT_US);
+    assert(s_job.slot + s_ntp.offset_us == even + 6 * FT8_TX_SLOT_US);
     ft8_tx_halt(1, "Done");
     free(s_pcm);
     puts("FT8 clock selection, ownership, no repeat limit, message replacement, late start, late schedule and fail-safe stops passed");
