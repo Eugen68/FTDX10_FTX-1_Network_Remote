@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -54,8 +54,19 @@ static void advance_with_heartbeats(int64_t target)
     ft8_tx_heartbeat(1);
 }
 
+// Move into the other parity's slot, so the armed frame is scheduled on time (no late start)
+static void to_other_parity(void)
+{
+    const int64_t offset = clock_locked(s_job.owner, g_now_us).offset_us;
+    const int64_t utc = g_now_us + offset;
+    int64_t other = (utc / FT8_TX_SLOT_US) * FT8_TX_SLOT_US;
+    if (((other / FT8_TX_SLOT_US) & 1) == (int64_t)s_job.odd) other += FT8_TX_SLOT_US;
+    if (other + 2000000 > utc) advance_with_heartbeats(other + 2000000 - offset);
+}
+
 static int64_t kick(void)
 {
+    to_other_parity();
     s_job.ready = true;
     ft8_tick();
     const int64_t slot = s_job.slot;
@@ -83,7 +94,8 @@ int main(void)
     assert(strcmp(ft8_tx_status(1).clock, "sntp") == 0);
 
     assert(!*ft8_tx_arm(1, "CQ K1ABC FN42", 1500, false, -24));
-    for (unsigned count = 0; count < SLOT_LIMIT; ++count) {
+    // No repeat limit: the armed message goes on until Halt (here 6 frames, more than the old limit of 3).
+    for (unsigned count = 0; count < 6; ++count) {
         const int64_t slot = kick();
         assert(state.phase == TX_KEYED && keyed == count + 1);
         assert(feed_at == slot + FT8_TX_AUDIO_US - 45000LL);
@@ -94,7 +106,9 @@ int main(void)
         assert(state.phase == TX_IDLE && s_job.finishing);
         ft8_tick();
     }
-    assert(!s_job.owner && strcmp(s_job.reason, "FT8 transmission limit reached") == 0);
+    assert(s_job.owner == 1 && s_job.sent == 6 && ft8_tx_status(1).sent == 6);
+    ft8_tx_halt(1, "Halted");
+    assert(!s_job.owner);
     assert(!*ft8_tx_arm(1, "CQ K1ABC FN42", 1500, true, -24));
     ft8_tx_halt(2, "Wrong owner");
     assert(s_job.owner == 1);
@@ -107,7 +121,7 @@ int main(void)
     kick();
     assert(state.phase == TX_IDLE && s_job.finishing);
     ft8_tick();
-    assert(s_job.remaining == 2 && s_job.slot == 0);
+    assert(s_job.sent == 0 && s_job.slot == 0);   // a missed slot is not counted
     miss = false;
     kick();
     assert(state.phase == TX_KEYED);
@@ -151,6 +165,75 @@ int main(void)
     assert(pcm[0] == pcm[1] && pcm[0] > pcm[2] && pcm[2] > pcm[6]);
     assert(pcm[6] >= gain - 2 && pcm[6] == pcm[7]);
     ft8_tx_halt(1, "Done");
+
+    // The automatic QSO replaces its armed message before the frame: the transmitter stays acquired
+    // (no release / receive confirmation), the new tones are rendered and scheduled again.
+    model = CAT_RIG_FTDX10;
+    setup_delay_us = 0;
+    state = (tx_state_t){0};
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA KN23", 1500, false, -24));
+    to_other_parity();
+    s_job.ready = true;
+    ft8_tick();
+    assert(s_job.slot && state.phase == TX_ARMED);
+    uint8_t before[FT8_TX_SYMBOLS];
+    memcpy(before, s_job.tones, sizeof(before));
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1700, true, -30));
+    assert(s_job.owner == 1 && state.phase == TX_ARMED && !s_job.ready && !s_job.slot && s_job.odd && s_job.hz == 1700);
+    assert(memcmp(before, s_job.tones, sizeof(before)) != 0);
+    assert(*ft8_tx_arm(2, "K1ABC YO9VA RR73", 1500, true, -24));   // another page: busy
+    s_rendering = true;
+    assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));   // while rendering: busy
+    s_rendering = false;
+    kick();
+    assert(state.phase == TX_KEYED);
+    assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));   // the frame has started: not replaced
+    ft8_tx_halt(1, "Done");
+
+    // Late start: armed 1.0 s into our own slot, the frame still goes out in it, shifted
+    state = (tx_state_t){0};
+    model = CAT_RIG_FTDX10;
+    const int64_t utc_now = g_now_us + s_ntp.offset_us;
+    const int64_t even = (utc_now / (2 * FT8_TX_SLOT_US) + 1) * 2 * FT8_TX_SLOT_US;   // a future even slot
+    g_now_us = even + 1000000 - s_ntp.offset_us;
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, false, -24));
+    s_job.ready = true;
+    ft8_tick();
+    assert(state.phase == TX_KEYED && s_job.started);
+    assert(s_job.late_us == 1000000 + PREPARE_LEAD_US);   // keyed now, audio 0.8 s later: 1.3 s late
+    assert(s_job.slot + s_ntp.offset_us == even);
+    assert(feed_at == even - s_ntp.offset_us + FT8_TX_AUDIO_US + s_job.late_us - 45000LL);
+    assert(s_job.end_us == feed_at + 45000LL + FT8_TX_FRAME_US + 30000);
+    ft8_tx_halt(1, "Done");
+    // Armed 1.6 s in: 1.9 s late, the full frame would end at 15.07 s. It stops at the slot's end (14.85 s),
+    // before its full length, as a normal end (no error).
+    state = (tx_state_t){0};
+    g_now_us = even + 2 * FT8_TX_SLOT_US + 1600000 - s_ntp.offset_us;
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, false, -24));
+    s_job.ready = true;
+    ft8_tick();
+    assert(state.phase == TX_KEYED && s_job.late_us == 1900000);
+    assert(s_job.end_us > s_job.slot + FT8_TX_SLOT_US);
+    advance_with_heartbeats(s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US - 1000);
+    ft8_tick();
+    assert(state.phase == TX_KEYED);
+    advance_with_heartbeats(s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US);
+    complete = false;   // the tail was never played
+    ft8_tick();
+    assert(state.phase == TX_IDLE && s_job.finishing && s_job.owner == 1);
+    assert(strcmp(state.reason, "FT8 frame complete (cut at the slot end)") == 0);
+    complete = true;
+    ft8_tx_halt(1, "Done");
+    // 3 s into the slot: too late for the frame to fit, it waits for the next slot of that parity
+    state = (tx_state_t){0};
+    g_now_us = even + 4 * FT8_TX_SLOT_US + 3000000 - s_ntp.offset_us;
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, false, -24));
+    s_job.ready = true;
+    ft8_tick();
+    assert(state.phase == TX_ARMED && !s_job.started && s_job.late_us == 0);
+    assert(strcmp(s_job.reason, "Waiting for FT8 slot: armed too late in this one") == 0);
+    assert(s_job.slot + s_ntp.offset_us == even + 6 * FT8_TX_SLOT_US);
+    ft8_tx_halt(1, "Done");
     free(s_pcm);
-    puts("FT8 clock selection, ownership, slot limit, late schedule and fail-safe stops passed");
+    puts("FT8 clock selection, ownership, no repeat limit, message replacement, late start, late schedule and fail-safe stops passed");
 }

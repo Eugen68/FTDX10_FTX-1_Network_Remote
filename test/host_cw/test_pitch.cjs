@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // CW decoder, RIG: the pitch sent to the worker is the radio's CW pitch (GET /cat key_pitch_hz) when RIG is
 // on and the pitch is known, otherwise the manual Hz value; a change of the radio's pitch sends exactly one
 // config, and only when the pitch in use changes.

@@ -27,11 +27,11 @@ if(NOT EXISTS "${CERT_FILE}" OR NOT EXISTS "${KEY_FILE}")
     file(CHMOD "${KEY_FILE}" PERMISSIONS OWNER_READ OWNER_WRITE)
 endif()
 
-idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_prefs.c" "main.c" "usb_audio.c" "wifi_sta.c" "web_server.c" "https_identity.c" "ota.c" "cat.c" "cat_tuner.c" "cat_cdc_trace.c" "rigctld.c" "rigctl_protocol.c" "yaesu_catd.c" "yaesu_cat_protocol.c" "tx.c" "tx_swr.c" "tx_tone.c" "tx_voice.c" "ft8_wave.c" "ft8_tx.c" "acc_scope.c" "acc_frame.c" "adpcm.c" "build_info.c"
+idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_prefs.c" "qso_adif.c" "qso_log.c" "main.c" "usb_audio.c" "wifi_sta.c" "web_server.c" "https_identity.c" "ota.c" "cat.c" "cat_tuner.c" "cat_cdc_trace.c" "rigctld.c" "rigctl_protocol.c" "yaesu_catd.c" "yaesu_cat_protocol.c" "tx.c" "tx_swr.c" "tx_tone.c" "tx_voice.c" "ft8_wave.c" "ft8_tx.c" "acc_scope.c" "acc_frame.c" "adpcm.c" "build_info.c"
                     INCLUDE_DIRS "."
                     PRIV_REQUIRES ft8_lib esp-tls esp_wifi esp_netif esp_event nvs_flash esp_https_server espressif__mdns lwip
                                   app_update esp_app_format mbedtls esp_timer espressif__usb espressif__usb_host_cdc_acm
-                                  esp_driver_usb_serial_jtag esp_driver_uart esp_driver_gpio esp_driver_spi esp_ringbuf
+                                  esp_driver_usb_serial_jtag esp_driver_uart esp_driver_gpio esp_driver_spi esp_ringbuf fatfs wear_levelling
                     EMBED_TXTFILES "tx_mic.js" "map.html" "${CERT_FILE}" "${KEY_FILE}"
                     )
 
@@ -51,6 +51,14 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_add_binary_data(${COMPONENT_LIB} "${index_html}" TEXT)
     set(page_src_index.html "${index_html}")
     set(page_src_map.html "${CMAKE_CURRENT_LIST_DIR}/map.html")
+    # The FT8 decoder (ft8-rs in WebAssembly, tools/ft8_wasm/build.sh) is only ever sent gzipped
+    set(ft8_wasm_gz "${CMAKE_CURRENT_BINARY_DIR}/ft8.wasm.gz")
+    add_custom_command(OUTPUT "${ft8_wasm_gz}"
+        COMMAND "${python}" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py" "${CMAKE_CURRENT_LIST_DIR}/ft8.wasm" "${ft8_wasm_gz}"
+        DEPENDS "${CMAKE_CURRENT_LIST_DIR}/ft8.wasm" "${CMAKE_CURRENT_LIST_DIR}/../tools/gzip_file.py"
+        VERBATIM)
+    set_property(DIRECTORY "${CMAKE_CURRENT_LIST_DIR}" APPEND PROPERTY ADDITIONAL_CLEAN_FILES "${ft8_wasm_gz}")
+    target_add_binary_data(${COMPONENT_LIB} "${ft8_wasm_gz}" BINARY)
     foreach(page index.html map.html)
         set(gz "${CMAKE_CURRENT_BINARY_DIR}/${page}.gz")
         add_custom_command(OUTPUT "${gz}"
@@ -93,7 +101,8 @@ if(NOT CMAKE_BUILD_EARLY_EXPANSION)
     target_compile_definitions(${cdc_target} PRIVATE usb_host_transfer_submit=ftx_cat_cdc_submit)
 
     file(GLOB BUILD_STAMP_DEPS "${CMAKE_CURRENT_LIST_DIR}/*.c" "${CMAKE_CURRENT_LIST_DIR}/*.h"
-                               "${CMAKE_CURRENT_LIST_DIR}/*.html" "${CMAKE_CURRENT_LIST_DIR}/*.js")
+                               "${CMAKE_CURRENT_LIST_DIR}/*.html" "${CMAKE_CURRENT_LIST_DIR}/*.js"
+                               "${CMAKE_CURRENT_LIST_DIR}/*.wasm")
     # The page's parts too: the page's ETag is the version plus this build time
     file(GLOB_RECURSE BUILD_STAMP_WEB "${CMAKE_CURRENT_LIST_DIR}/web/*")
     list(APPEND BUILD_STAMP_DEPS ${BUILD_STAMP_WEB})

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "ft8_tx.h"
 
 #include <inttypes.h>
@@ -27,7 +27,15 @@
 #define PREPARE_LEAD_US 300000LL
 #define FTX1_PREPARE_LEAD_US 500000LL
 #define PREPARE_LATE_US 50000LL
-#define SLOT_LIMIT 3
+// Armed after the slot's start (as WSJT-X allows): the frame still goes out in that slot, shifted by up to this
+// much (keying at once, audio prepare_lead + 0.5 s later, as on time), and is cut at the slot's end (14.85 s):
+// its data symbols end by 0.5 + 2.5 + 11.52 = 14.52 s, so only part of the last Costas block can be lost. The
+// other station decodes it with a DT of up to +2.5 s, the edge of what WSJT-X searches. With the ~0.3 s the
+// board takes to prepare the frame, Enable TX up to about 1.9 s into the slot (FTDX10; FTX-1 1.7 s) still
+// transmits in it.
+#define FT8_LATE_START_MAX_US 2500000LL
+// A late frame is cut this long before the slot ends, so the radio is back in receive for the next slot
+#define FT8_SLOT_END_MARGIN_US 150000LL
 
 typedef struct {
     int64_t offset_us, sampled_us;
@@ -38,9 +46,10 @@ typedef struct {
 typedef struct {
     uint32_t owner;
     bool odd, ready, started, finishing;
-    unsigned hz, remaining, prepare_ms;
+    unsigned hz, sent, prepare_ms;   // sent: frames keyed since this arming (no limit: Halt or Auto seq stops it)
     bool slot_uses_browser;
     int64_t heartbeat, slot, offset_us, end_us;
+    int64_t late_us;                 // a late start into the slot (0 = on time), see FT8_LATE_START_MAX_US
     uint8_t tones[FT8_TX_SYMBOLS];
     const char *reason;
 } ft8_job_t;
@@ -151,12 +160,25 @@ const char *ft8_tx_arm(uint32_t owner, const char *message, unsigned hz, bool od
     const char *error = "";
     const int64_t now = esp_timer_get_time();
     if (!s_pcm) error = "FT8 PSRAM unavailable";
-    else if (s_job.owner || s_rendering) error = "FT8 busy";
+    else if (s_job.owner == owner && !s_job.started && !s_job.finishing && !s_rendering &&
+             tx_get_state().phase == TX_ARMED && tx_get_state().owner == owner) {
+        // The same page replaces its armed message before the frame (the automatic QSO's next message):
+        // keep the transmitter acquired, render the new frame and schedule it again. Releasing and
+        // acquiring instead waits for the radio's receive confirmation and could miss the next slot.
+        s_job.odd = odd;
+        s_job.hz = hz;
+        s_job.ready = false;
+        s_job.slot = 0;
+        s_job.heartbeat = now;
+        s_job.reason = "Preparing FT8";
+        atomic_store(&s_gain_q15, level_gain(dbfs));
+        for (unsigned i = 0; i < FT8_TX_SYMBOLS; ++i) s_job.tones[i] = tones[i];
+    } else if (s_job.owner || s_rendering) error = "FT8 busy";
     else if (!clock_locked(owner, now).sampled_us) error = "Waiting for a fresh FT8 clock";
     else if (!tx_acquire(owner)) error = "TX busy or unavailable";
     else {
         s_job = (ft8_job_t){.owner = owner, .odd = odd, .hz = hz,
-                            .remaining = SLOT_LIMIT, .heartbeat = now, .reason = "Preparing FT8"};
+                            .heartbeat = now, .reason = "Preparing FT8"};
         atomic_store(&s_gain_q15, level_gain(dbfs));
         for (unsigned i = 0; i < FT8_TX_SYMBOLS; ++i) s_job.tones[i] = tones[i];
     }
@@ -169,6 +191,16 @@ static unsigned audio_lead_ms(cat_rig_t rig)
     return rig == CAT_RIG_FTX1 ? CONFIG_FT8_FTX1_AUDIO_LEAD_MS : CONFIG_FT8_FTDX10_AUDIO_LEAD_MS;
 }
 
+bool ft8_tx_frame_near(int64_t within_us)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int64_t now = esp_timer_get_time();
+    const bool near = s_job.owner && (s_job.started || (s_job.slot && s_job.slot - now < within_us));
+    xSemaphoreGive(s_lock);
+    return near;
+}
+
 ft8_tx_status_t ft8_tx_status(uint32_t owner)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -178,7 +210,7 @@ ft8_tx_status_t ft8_tx_status(uint32_t owner)
     cat_get_state(&radio);
     const ft8_tx_status_t status = {
         .armed = s_job.owner != 0, .owned = owner && owner == s_job.owner,
-        .remaining = s_job.remaining, .reason = s_job.reason,
+        .sent = s_job.sent, .reason = s_job.reason,
         .preparing = s_job.owner && !s_job.ready, .prepare_ms = s_job.prepare_ms,
         .clock = clock.sampled_us ? (clock.owner ? "browser" : "sntp") : "none",
         .age_ms = clock.sampled_us ? (now - clock.sampled_us) / 1000 : -1,
@@ -252,8 +284,7 @@ static void ft8_tick(void)
         stop_locked("FT8 clock offset changed: re-arm for a new slot");
     } else if (s_job.finishing) {
         if (state.phase != TX_IDLE) return;
-        if (!s_job.remaining) stop_locked("FT8 transmission limit reached");
-        else if (!tx_acquire(s_job.owner)) stop_locked("TX busy or unavailable");
+        if (!tx_acquire(s_job.owner)) stop_locked("TX busy or unavailable");
         else {
             s_job.finishing = s_job.started = false;
             s_job.slot = 0;
@@ -266,7 +297,12 @@ static void ft8_tick(void)
             stop_locked(state.reason[0] ? state.reason : "FT8 TX stopped");
         }
     } else if (s_job.started) {
-        if (now >= s_job.end_us) {
+        if (s_job.late_us && now >= s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US) {
+            // A late frame stops at the end of its slot, as in WSJT-X: only the tail (part of the last
+            // Costas block) is lost, the data symbols have gone out, and the other station's slot stays free
+            tx_release(s_job.owner, "FT8 frame complete (cut at the slot end)");
+            s_job.finishing = true;
+        } else if (now >= s_job.end_us) {
             if (usb_audio_ft8_complete()) {
                 tx_release(s_job.owner, "FT8 frame complete");
                 s_job.finishing = true;
@@ -283,18 +319,28 @@ static void ft8_tick(void)
             s_job.offset_us = clock.offset_us;
             s_job.slot_uses_browser = clock.owner != 0;
             s_job.slot = ft8_next_slot(now + clock.offset_us, s_job.odd, prepare_lead) - clock.offset_us;
+            s_job.late_us = 0;
+            // Our slot has already begun: start late in it when the frame still fits
+            const int64_t current = s_job.slot - 2 * FT8_TX_SLOT_US;
+            // Shift the whole schedule (keying, then audio prepare_lead + 0.5 s later) to start now
+            const int64_t late = now + prepare_lead - current;
             s_job.reason = "Waiting for FT8 slot";
+            if (late > 0 && late <= FT8_LATE_START_MAX_US) {
+                s_job.slot = current;
+                s_job.late_us = late;
+            } else if (late > 0 && late < FT8_TX_SLOT_US) {
+                s_job.reason = "Waiting for FT8 slot: armed too late in this one";
+            }
         }
-        const int64_t prepare = s_job.slot - prepare_lead;
+        const int64_t prepare = s_job.slot + s_job.late_us - prepare_lead;
         if (now < prepare) return;
         if (now > prepare + PREPARE_LATE_US) {
             s_job.slot = 0;
             return;
         }
-        const int64_t audio_at = s_job.slot + FT8_TX_AUDIO_US;
+        const int64_t audio_at = s_job.slot + FT8_TX_AUDIO_US + s_job.late_us;
         const int64_t feed_at = audio_at - audio_lead_ms(radio.rig) * 1000LL;
         log_tx_schedule(radio.rig, &clock, audio_at, feed_at);
-        --s_job.remaining;
         if (!tx_key_ft8(s_job.owner, feed_at, s_job.offset_us)) {
             const tx_state_t refused = tx_get_state();
             if (strcmp(refused.reason, TX_FT8_SLOT_MISSED) == 0) {
@@ -304,6 +350,7 @@ static void ft8_tick(void)
             }
         } else {
             s_job.started = true;
+            ++s_job.sent;
             s_job.end_us = audio_at + FT8_TX_FRAME_US + 30000;
             s_job.reason = "FT8 transmitting";
         }

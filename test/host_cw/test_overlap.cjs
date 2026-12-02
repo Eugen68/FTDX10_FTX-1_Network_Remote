@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // CW decoder, overlapping windows: the step, the CTC tokens and the merger, taken from the page's worker
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

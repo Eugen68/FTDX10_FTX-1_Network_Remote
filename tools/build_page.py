@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Assemble a web page from its parts, used by main/CMakeLists.txt and the host tests.
 
 A line that is only  <!-- #include path -->  is replaced by that file (path relative to the template),

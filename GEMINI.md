@@ -21,8 +21,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
-6. License: MIT. Keep the `SPDX-License-Identifier: MIT` line in new files and keep the copyright
-   lines in `LICENSE` (pizzamax's line is a condition of his permission).
+6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
+   `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see
+   `NOTICE`) and keep the copyright lines and pizzamax's MIT notice in `LICENSE` (a condition of his permission).
 
 ## How to work
 
@@ -40,7 +41,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_qso_log`, `host_ft8_js`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.
@@ -67,5 +68,7 @@ tests on the radio. Merge only after the owner confirms.
   CW Skimmer), ACC scope in split with the TX marker, FT8 median DT beside DT corr.
 - Phase 5, next, one small PR each: (a) ADIF log of completed FT8 QSOs, stored on the board and
   downloadable from the page; (b) logged QSO sent to Log4OM over UDP, as WSJT-X does;
-  (c) assisted FT8 QSO sequence, every transmission still armed by the operator.
+  (c) automatic FT8 QSO (Auto seq, as WSJT-X): the operator starts it with Enable TX or a click on a CQ,
+  the page arms each next message (owner's decision, 2026-12-01), a QSO message at most 5 times without
+  an answer; FT8 runs without the page focused, behind the TX password, heartbeat and TX safety stops.
 - The owner (YO9VA) writes in Romanian: answer in Romanian.

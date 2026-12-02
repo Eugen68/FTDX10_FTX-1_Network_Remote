@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- Front end (CAT PA / RA / RG / GT): pre-amp, attenuator, RF gain, AGC ----
 // FTDX10: one receiver, IPO/AMP1/AMP2 and ATT 6/12/18 dB. FTX-1: RF gain and AGC per receiver, ATT ON/OFF, and
 // the pre-amp per band (HF/50: IPO/AMP1/AMP2, VHF and UHF: OFF/ON, chosen from MAIN's frequency). The FTX-1

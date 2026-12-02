@@ -7,3 +7,8 @@ On 26 November 2026, pizzamax, the author of the upstream FTX-1 Network Companio
 Source: [pizzamax’s reply in upstream issue #1](https://github.com/pizzamax/FTX-1_Network_Companion/issues/1#issuecomment-7177332623).
 
 Since 28 November 2026, FTDX10 / FTX-1 Network Remote is distributed under the [MIT License](../LICENSE), keeping pizzamax's copyright notice in `LICENSE`. Earlier releases were published under the PolyForm Noncommercial License 1.0.0.
+
+Since 1 December 2026 the project is distributed under the GNU General Public License, version 3 (GPL-3.0-only), the
+owner's decision, so that GPL decoders derived from WSJT-X (such as ft8-rs) can be used. The MIT License under which
+pizzamax's parts were received allows them to be distributed as part of a GPL work; his MIT notice and copyright line
+stay in `LICENSE`. The owner reports that pizzamax also said the license is the owner's choice.

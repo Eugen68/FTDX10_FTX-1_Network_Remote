@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: MIT AND Apache-2.0
+ * SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
  *
  * Attribution: the USB Host / UAC class driver start-up in this file (usb_lib_task(), the
  * uac_host_driver_config_t settings, and the task priority constants) follows the structure of the
@@ -74,6 +74,11 @@ _Static_assert(USB_RX_MPS_LIMIT >= 192 && USB_RX_MPS_LIMIT >= 64 &&
 #define TX_BLOCK_MS             10
 #define TX_PREFILL_BLOCKS       4
 #define FT8_PREFILL_BLOCKS      6
+// A short loss in an FT8 frame (failed ISO packets, a drained queue after the task was held up for tens of
+// ms) is ridden through: the frame continues with the blocks that are now due, so the symbols after it keep
+// their timing (a few ms missing in a 160 ms symbol does not stop a decode). More, or a longer hold-up, stops it.
+#define FT8_MAX_GLITCHES        4
+#define FT8_MAX_GLITCH_GAP_US   200000
 _Static_assert(FT8_PREFILL_BLOCKS * (48000 / 100) * 2 * sizeof(int16_t) < USB_AUDIO_TX_RING_BYTES,
                "FT8 prefill must fit in the UAC TX ring");
 
@@ -810,7 +815,7 @@ static void tx_audio_task(void *arg)
 {
     _Static_assert(FT8_TX_SAMPLES % (FT8_TX_RATE / 100) == 0, "FT8 requires whole USB blocks");
     int16_t pcm[(48000 / 100) * 2];
-    unsigned active = 0, bytes = 0, ft8_offset = 0;
+    unsigned active = 0, bytes = 0, ft8_offset = 0, ft8_losses_seen = 0, ft8_glitches = 0;
     int64_t ft8_feed = 0, ft8_utc_offset = 0;
     int ft8_gain = 0;
     TickType_t tick = xTaskGetTickCount();
@@ -869,6 +874,8 @@ static void tx_audio_task(void *arg)
             if (ft8) {
                 ft8_feed = tx_ft8_feed_time(&ft8_utc_offset);
                 ft8_offset = 0;
+                ft8_losses_seen = 0;
+                ft8_glitches = 0;
                 portENTER_CRITICAL(&s_ft8_stats_mux);
                 s_ft8_stats = (ft8_audio_stats_t){0};
                 s_ft8_expected_bytes = FT8_TX_SAMPLES * s_tx_format.channels * sizeof(pcm[0]);
@@ -914,13 +921,30 @@ static void tx_audio_task(void *arg)
                 if (gap_us > USB_FT8_LATE_GAP_US) {
                     ft8_record(&s_ft8_stats.task_late, 1, (int)((now - s_ft8_start_us) / 1000));
                 }
-                const bool lost_audio = s_ft8_stats.queue_empty.count || s_ft8_stats.iso_failed.count ||
+                const unsigned losses = s_ft8_stats.queue_empty.count + s_ft8_stats.iso_failed.count +
                                         s_ft8_stats.iso_short.count;
+                const bool drained = s_ft8_stats.queue_empty.count != 0;
+                const int64_t started_us = s_ft8_start_us;
                 portEXIT_CRITICAL(&s_ft8_stats_mux);
-                if (lost_audio) {
-                    error = "FT8 USB playback interrupted";
-                    blocks = 0;
+                if (losses != ft8_losses_seen) {
+                    ft8_losses_seen = losses;
                     atomic_fetch_add(&s_tx_underruns, 1);
+                    if (++ft8_glitches > FT8_MAX_GLITCHES || gap_us > FT8_MAX_GLITCH_GAP_US || !started_us) {
+                        error = "FT8 USB playback interrupted";
+                        blocks = 0;
+                    } else {
+                        // Continue with the block due now; if the queue ran dry, rebuild its cushion
+                        const unsigned block = FT8_TX_RATE / 100;
+                        const unsigned due = (unsigned)((now - started_us) / (TX_BLOCK_MS * 1000)) * block;
+                        if (drained && due > ft8_offset) {
+                            ft8_offset = due < FT8_TX_SAMPLES ? due : FT8_TX_SAMPLES;
+                            blocks = FT8_PREFILL_BLOCKS;
+                            tick = xTaskGetTickCount();
+                        }
+                        ESP_LOGW(TAG, "FT8 audio glitch %u (gap %u us): continuing at %u ms of the frame",
+                                 ft8_glitches, gap_us, (unsigned)(ft8_offset / (FT8_TX_RATE / 1000)));
+                        if (ft8_offset >= FT8_TX_SAMPLES) atomic_store(&s_ft8_complete, true);
+                    }
                 }
             } else if (last_write_us && now - last_write_us >= 2 * TX_BLOCK_MS * 1000) {
                 atomic_fetch_add(&s_tx_underruns, 1);

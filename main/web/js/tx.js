@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ---- Radio profile (from GET /cat): FTX-1 (two receivers) or FTDX10 (one receiver, VFO-A / VFO-B) ----
 // Applied once per change of the reported radio. Nothing here is a safety check: the firmware enforces
 // the frequency range, the squelch range and which receiver exists on its own.
@@ -90,16 +90,20 @@ let micBacklog = [];
 let micDebt = 0;
 let micGate = MIC_GATE_MIN;
 
-const ft8Tx = Object.fromEntries(['Controls', 'Message', 'Hz', 'Slot', 'Level', 'LevelValue', 'Alc', 'AlcValue', 'Arm', 'Halt', 'Call', 'Grid', 'Info']
+const ft8Tx = Object.fromEntries(['Controls', 'Message', 'Hz', 'Slot', 'Level', 'LevelValue', 'Alc', 'AlcValue', 'Arm', 'Halt', 'Call', 'Grid', 'Info', 'Auto', 'Next', 'Clear']
   .map(k => [k, document.getElementById('ft8Tx' + k)]));
 let ft8Armed = false, ft8Pending = false, ft8Clock = 'none';
+let ft8ArmedMessage = '', ft8WasOnAir = false;
 let ft8SentLevel = null;
 let ft8Probe = null, ft8ProbeRound = null, ft8LastProbe = 0;
+// Voice PTT needs the page in front (visible and focused). FT8 does not (owner, 2026-12-01): it goes on while
+// another window (a logger) has the focus or the page is hidden. Closing the page or losing the heartbeat
+// still stops it on the board.
 const activeTxPage = () => !document.hidden && document.hasFocus();
 
 function probeFt8Clock() {
   const now = performance.now();
-  if (!txAuthenticated || !activeTxPage()) return;
+  if (!txAuthenticated) return;
   if (ft8Probe && now - ft8Probe.monotonic < 700) return;
   if (ft8Probe) {
     ft8Probe = ft8ProbeRound = null;
@@ -128,10 +132,44 @@ function ft8Pong(mono) {
   }
 }
 
-function haltFt8() {
-  if (ft8Armed || ft8Pending) sendTx({t: 'ft8_halt'});
+// Why the page halted FT8, shown after the board's "FT8 halted" (the board cannot tell the causes apart)
+let ft8HaltWhy = '';
+// Auto seq halts an obsolete message only after the frame on the air: the decode that makes it obsolete
+// arrives about 0.5-1 s into our slot, and cutting that frame looked like a fault ("goes on air, stops").
+let ft8HaltAfterFrame = '', ft8FrameActive = false;
+// Automatic QSO (Auto seq, as WSJT-X): one Enable TX (or a click on a CQ) starts it; from then on the page
+// arms each next message itself, until the QSO ends, no reply comes, or the operator halts. Any halt that
+// is not the sequence's own (Halt, page hidden / unfocused / closed, decoder off) ends it.
+let ft8Auto = false;          // an automatic QSO is running
+let ft8AutoNext = '';         // message to arm as soon as the board is free
+let ft8NoReply = 0;           // our frames since the QSO partner was last heard
+let ft8AutoQuietSince = 0;    // nothing armed in the automatic QSO since (ms)
+let ft8AutoRetries = 0;
+const FT8_NO_REPLY_FRAMES = 5;     // a QSO message sent this often without an answer: stop (owner, 2026-12-01)
+const FT8_AUTO_IDLE_MS = 90000;    // waiting after our RR73 / for an answer with nothing armed: give up
+
+function endFt8Auto(note) {
+  ft8Auto = false;
+  ft8AutoNext = '';
+  ft8NoReply = 0;
+  showFt8Next('');
+  ft8Tx.Next.textContent = note;
+  ft8Tx.Next.hidden = !note;
+}
+
+function haltFt8(why = 'Halt', keepAuto = false) {
+  ft8HaltAfterFrame = '';
+  if (!keepAuto) { ft8Auto = false; ft8AutoNext = ''; }
+  if (ft8Armed || ft8Pending) {
+    sendTx({t: 'ft8_halt'});
+    ft8HaltWhy = why;
+  }
   ft8Armed = ft8Pending = false;
   updateTxControls();
+}
+function haltFt8AfterFrame(why) {
+  if (ft8FrameActive) ft8HaltAfterFrame = why;
+  else haltFt8(why, true);
 }
 
 function showFt8Alc(raw = null) {
@@ -143,27 +181,348 @@ function showFt8Alc(raw = null) {
 ft8Tx.Level.addEventListener('input', () => {
   ft8Tx.LevelValue.value = ft8Tx.Level.value + ' dBFS';
 });
-ft8Tx.Halt.addEventListener('click', haltFt8);
-ft8Tx.Arm.addEventListener('click', async () => {
-  if (!activeTxPage() || ft8Tx.Arm.disabled || !ft8Tx.Message.value.trim() ||
-      !ft8Tx.Hz.validity.valid || !ft8Tx.Level.validity.valid) return;
+ft8Tx.Halt.addEventListener('click', () => haltFt8('Halt pressed'));
+// Arm one FT8 message (Enable TX, a click on a CQ, or the automatic QSO). The page must be in front.
+async function ft8ArmMessage(message, automatic = false) {
+  if (!txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping ||
+      ft8Clock === 'none' || !message || !ft8Tx.Hz.validity.valid || !ft8Tx.Level.validity.valid) return false;
   const socket = txSocket;
   ft8Pending = txNetworkQuiet = true;
   ft8Tx.Info.textContent = "Preparing FT8…";
   updateTxControls();
   // As for PTT: wait for the poll in flight at most PTT_POLL_WAIT_MS. On a slow link (VPN, 48 kHz audio)
-  // a poll can take seconds, and FT8 could then miss its slot.
-  await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
-  if (!ft8Pending || socket !== txSocket || !activeTxPage()) {
+  // a poll can take seconds, and FT8 could then miss its slot. The automatic QSO does not wait: its next
+  // message is decided about a second before the board has to prepare the frame.
+  if (!automatic) await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
+  if (!ft8Pending || socket !== txSocket) {
     ft8Pending = false;
     txNetworkQuiet = txKeyed || txStopping;
     updateTxControls();
-    return;
+    return false;
   }
   ft8SentLevel = ft8Tx.Level.valueAsNumber;
-  sendTx({t: 'ft8_arm', msg: ft8Tx.Message.value.trim().toUpperCase(), hz: ft8Tx.Hz.valueAsNumber,
+  sendTx({t: 'ft8_arm', msg: message, hz: ft8Tx.Hz.valueAsNumber,
           odd: ft8Tx.Slot.value === 'odd', dbfs: ft8SentLevel});
+  ft8ArmedMessage = message;
+  ft8HaltWhy = ft8HaltAfterFrame = '';
+  ft8AutoQuietSince = 0;
+  ft8LogTransmitted(message, ft8Tx.Hz.valueAsNumber);
+  return true;
+}
+
+ft8Tx.Arm.addEventListener('click', () => {
+  if (ft8Tx.Arm.disabled) return;
+  const message = ft8Tx.Message.value.trim().toUpperCase();
+  // With Auto seq this one press runs the whole QSO (or the CQ and the QSO that follows)
+  ft8Auto = ft8Tx.Auto.checked;
+  ft8AutoNext = '';
+  ft8NoReply = 0;
+  showFt8Next('');
+  // Inside our own slot already (a late start): do not wait for the CAT poll, every 0.1 s counts
+  const slotOdd = Math.floor(Date.now() / 15000) % 2 === 1;
+  ft8ArmMessage(message, slotOdd === (ft8Tx.Slot.value === 'odd'));
 });
+
+// Replace the armed message with the automatic QSO's next one (the board keeps TX acquired, see ft8_tx_arm).
+// A refusal (the board still rendering the previous frame) comes back as an error and is retried.
+function ft8ReplaceArmed(message) {
+  ft8Pending = true;
+  ft8SentLevel = ft8Tx.Level.valueAsNumber;
+  sendTx({t: 'ft8_arm', msg: message, hz: ft8Tx.Hz.valueAsNumber, odd: ft8Tx.Slot.value === 'odd', dbfs: ft8SentLevel});
+  ft8ArmedMessage = message;
+  ft8HaltWhy = '';
+  ft8AutoQuietSince = 0;
+  ft8LogTransmitted(message, ft8Tx.Hz.valueAsNumber);
+  updateTxControls();
+}
+
+// The automatic QSO, on each TX state message: arm the waiting message once the board is free, and end the
+// QSO when it has gone quiet.
+function ft8AutoTick() {
+  if (!ft8Auto) return;
+  if (!ft8Tx.Auto.checked || !txAuthenticated) { endFt8Auto(''); return; }
+  const busy = ft8Armed || ft8Pending || txKeyed || txStopping || txHeld;
+  if (ft8AutoNext && !busy) {
+    const next = ft8AutoNext;
+    ft8AutoNext = '';
+    ft8ArmMessage(next, true).then((ok) => { if (!ok && ft8Auto && !ft8AutoNext) ft8AutoNext = next; });
+    return;
+  }
+  // Our older message is armed and its frame is not on the air: the board replaces it in place (no release
+  // and new arming, which waited for the radio's receive confirmation and could miss the next slot)
+  if (ft8AutoNext && ft8Armed && !ft8Pending && !ft8FrameActive && !ft8HaltAfterFrame && !txHeld) {
+    const next = ft8AutoNext;
+    ft8AutoNext = '';
+    ft8ReplaceArmed(next);
+    return;
+  }
+  if (!busy && !ft8AutoNext) {
+    if (!ft8AutoQuietSince) ft8AutoQuietSince = Date.now();
+    else if (Date.now() - ft8AutoQuietSince > FT8_AUTO_IDLE_MS) endFt8Auto('Auto seq: QSO over');
+  }
+}
+
+// Each of our frames that has left the air: count the ones without an answer.
+function ft8AutoFrameSent() {
+  if (!ft8Auto || ft8ArmedMessage.startsWith('CQ ')) return;   // CQ repeats until answered or halted
+  if (++ft8NoReply >= FT8_NO_REPLY_FRAMES) {
+    const call = ft8ArmedMessage.split(' ')[0];
+    haltFt8(`no answer from ${call} after ${ft8NoReply} tries`);
+  }
+}
+
+// FT8 QSO log. The QSO in progress is followed from what we transmit and from the decodes addressed to us,
+// as WSJT-X does; the operator checks the fields and stores it with "Log QSO" (ADIF file on the board).
+const ft8Log = Object.fromEntries(['Entry', 'Call', 'Grid', 'Sent', 'Rcvd', 'Save', 'Clear', 'Download', 'Info']
+  .map(k => [k, document.getElementById('ft8Log' + k)]));
+const FT8_CALL_RE = /^(?=[A-Z0-9/]*[0-9])(?=[A-Z0-9/]*[A-Z])[A-Z0-9][A-Z0-9/]{1,9}[A-Z0-9]$/;
+const FT8_GRID_RE = /^[A-R]{2}[0-9]{2}$/;
+const FT8_REPORT_RE = /^R?([+-][0-9]{1,2})$/;
+let ft8Qso = null;
+// The QSO in the log row keeps another caller out only while it is alive: an unfinished one until it has
+// had no news for FT8_QSO_STALE_MS, a finished one not yet logged for FT8_QSO_LOG_HOLD_MS (time to press
+// Log QSO). Otherwise one abandoned QSO would block every later caller (and Auto seq with it).
+const FT8_QSO_STALE_MS = 180000;
+const FT8_QSO_LOG_HOLD_MS = 60000;
+
+const ft8UtcStamp = ms => new Date(ms).toISOString().replace(/[-:T]/g, '').slice(0, 14);
+const ft8MyCall = () => ft8Tx.Call.value.trim().toUpperCase();
+
+function ft8QsoWith(call) {
+  const now = Date.now();
+  if (!ft8Qso || ft8Qso.call !== call) {
+    if (ft8Qso && ft8Qso.done && !ft8Qso.logged) ft8Log.Info.textContent = `QSO with ${ft8Qso.call} was not logged`;
+    ft8Qso = {call, grid: '', sent: '', rcvd: '', on: now, off: null, freq: 0, done: false};
+  }
+  ft8Qso.last = now;
+  return ft8Qso;
+}
+
+function ft8QsoHolds(q, now) {
+  if (!q) return false;
+  if (q.done) return !q.logged && now - q.off < FT8_QSO_LOG_HOLD_MS;
+  return !!(q.sent || q.rcvd) && now - q.last < FT8_QSO_STALE_MS;
+}
+
+function showFt8Qso() {
+  const q = ft8Qso;
+  ft8Log.Call.value = q ? q.call : '';
+  ft8Log.Grid.value = q ? q.grid : '';
+  ft8Log.Sent.value = q ? q.sent : '';
+  ft8Log.Rcvd.value = q ? q.rcvd : '';
+  ft8Log.Save.classList.toggle('ft8-log-ready', !!(q && q.done && !q.logged));
+  if (q && q.done && !q.logged) ft8Log.Info.textContent = `QSO with ${q.call} complete: Log QSO`;
+  // Auto seq logs a finished QSO by itself, once (as WSJT-X does without "Prompt me to log QSO")
+  if (q && q.done && !q.logged && ft8Tx.Auto.checked) ft8AutoLog(q);
+}
+
+function ft8AutoLog(q) {
+  const myCall = ft8MyCall(), myGrid = ft8Tx.Grid.value.trim().toUpperCase();
+  if (!/^[+-][0-9]{1,2}$/.test(q.sent) || !/^[+-][0-9]{1,2}$/.test(q.rcvd) || !(q.freq > 0) ||
+      !FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) return;
+  q.logged = true;
+  ft8PostLog({call: q.call, grid: q.grid, sent: q.sent, rcvd: q.rcvd, freq: Math.round(q.freq),
+              on: ft8UtcStamp(q.on), off: ft8UtcStamp(q.off || Date.now()), mycall: myCall, mygrid: myGrid})
+    .then((ok) => { if (!ok) q.logged = false; showFt8Qso(); });
+}
+
+// POST /log; true when the board stored it
+async function ft8PostLog(body) {
+  try {
+    let res;
+    // 503: the board does not write to flash while a frame is on the air or due (it would cut the USB
+    // audio); try again after it, for up to a minute
+    for (let attempt = 0; ; ++attempt) {
+      res = await fetch('/log', {method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body)});
+      if (res.status !== 503 || attempt >= 20) break;
+      ft8Log.Info.textContent = `Logging ${body.call} after the transmission…`;
+      await new Promise((done) => setTimeout(done, 3000));
+    }
+    if (!res.ok) {
+      ft8Log.Info.textContent = `Not logged: ${(await res.text()).trim() || res.status}`;
+      return false;
+    }
+    const d = await ft8LogStats(res);
+    ft8Log.Info.textContent = `Logged ${body.call}` + (d ? ` (${d.count} QSOs)` : '');
+    return true;
+  } catch (e) {
+    ft8Log.Info.textContent = 'Not logged: no connection to the board';
+    return false;
+  }
+}
+
+// Our message "<DX> <MYCALL> <report | R+report | RR73 | 73 | grid>", armed at audio offset hz
+function ft8LogTransmitted(msg, hz) {
+  // A new CQ: an unfinished QSO is given up (a finished one stays, to be logged)
+  if (msg.startsWith('CQ ') && ft8Qso && !ft8Qso.done) {
+    ft8Qso = null;
+    showFt8Qso();
+    return;
+  }
+  const [to, from, extra = '', more] = msg.split(' ');
+  if (more !== undefined || from !== ft8MyCall() || !FT8_CALL_RE.test(to)) return;
+  const q = ft8QsoWith(to);
+  const dial = catTxVfo === 'sub' ? curFreqSub : curFreqMain;
+  if (dial > 0) q.freq = dial + hz;
+  const report = FT8_REPORT_RE.exec(extra);
+  if (report) q.sent = report[1];
+  if ((extra === 'RR73' || extra === '73') && q.sent && q.rcvd) {
+    q.off = Date.now();
+    q.done = true;
+  }
+  showFt8Qso();
+}
+
+// A decoded message "<MYCALL> <DX> <grid | report | R+report | RRR | RR73 | 73>", heard at snr dB in the
+// slot that started at utc ("HH:MM:SS"). Returns the QSO it belongs to, or null.
+function ft8LogDecoded(msg, snr, utc) {
+  const [to, from, extra = '', more] = msg.split(' ');
+  const me = ft8MyCall();
+  if (more !== undefined || !me || to !== me || !FT8_CALL_RE.test(from)) return null;
+  // Someone new calling us starts a QSO, unless one with another station is under way or waits to be logged.
+  if (ft8Qso && ft8Qso.call !== from && ft8QsoHolds(ft8Qso, Date.now())) return null;
+  const q = ft8QsoWith(from);
+  if (Number.isFinite(snr)) q.snr = snr;
+  if (utc) q.dxOdd = ft8SlotIsOdd(utc);
+  const report = FT8_REPORT_RE.exec(extra);
+  if (FT8_GRID_RE.test(extra) && extra !== 'RR73') q.grid = extra;
+  else if (report) q.rcvd = report[1];
+  else if ((extra === 'RR73' || extra === 'RRR' || extra === '73') && q.sent && q.rcvd) {
+    q.off = Date.now();
+    q.done = true;
+  }
+  showFt8Qso();
+  return q;
+}
+
+// QSO sequence (phase 5c), as WSJT-X does. From each decode of the QSO partner, work out our next message and
+// the slot opposite the partner. During an automatic QSO (see ft8Auto) the page arms it after the frame on
+// the air; otherwise it only fills the message field for Enable TX.
+const ft8SlotIsOdd = utc => Number(utc.slice(6, 8)) % 30 === 15;
+const ft8FormatReport = snr => {
+  const v = Math.max(-50, Math.min(49, Math.round(snr)));
+  return (v < 0 ? '-' : '+') + String(Math.abs(v)).padStart(2, '0');
+};
+
+function showFt8Next(message) {
+  ft8Tx.Next.textContent = !message ? '' : ft8Auto ? `Auto: ${message}` : `Next: ${message} · press Enable TX`;
+  ft8Tx.Next.hidden = !message;
+  ft8Tx.Arm.classList.toggle('ft8-next', !!message && !ft8Auto);
+}
+
+// Enter or Space then arms the message, unless the operator is typing in another field.
+function focusFt8Arm() {
+  const el = document.activeElement;
+  if (!el || el === ft8Tx.Message || !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) ft8Tx.Arm.focus();
+}
+
+function ft8NextMessage(q, extra) {
+  const head = `${q.call} ${ft8MyCall()}`;
+  const report = q.snr === undefined ? '' : ft8FormatReport(q.snr);
+  if (extra === '' || (FT8_GRID_RE.test(extra) && extra !== 'RR73')) return report && `${head} ${report}`;
+  if (/^[+-][0-9]{1,2}$/.test(extra)) return report && `${head} R${report}`;
+  if (/^R[+-][0-9]{1,2}$/.test(extra)) return `${head} RR73`;
+  if (extra === 'RR73' || extra === 'RRR') return `${head} 73`;
+  return '';   // 73: the QSO is over
+}
+
+function ft8AutoSequence(q, msg) {
+  if (!q || !ft8Tx.Auto.checked || !txAuthenticated) return;
+  const extra = msg.split(' ')[2] || '';
+  const next = ft8NextMessage(q, extra);
+  const armed = ft8Armed || ft8Pending;
+  const armedForPartner = armed && ft8ArmedMessage.split(' ')[0] === q.call;
+  const armedCq = armed && ft8ArmedMessage.startsWith('CQ ');
+  if (ft8Auto && (armedForPartner || armedCq || ft8AutoNext.split(' ')[0] === q.call || !armed)) ft8NoReply = 0;
+  if (!next) {
+    // The partner sent 73: the QSO is over. Stop repeating our RR73 / 73.
+    if (extra === '73') {
+      if (armedForPartner) haltFt8AfterFrame('QSO complete: 73 received');
+      showFt8Next('');
+      if (ft8Auto) endFt8Auto('Auto seq: QSO complete');
+    }
+    return;
+  }
+  if (armed) {
+    if (ft8ArmedMessage === next) return;              // already sending it
+    if (!armedForPartner && !armedCq) return;          // busy with something the operator chose
+  }
+  if (q.dxOdd !== undefined) ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
+  ft8Tx.Message.value = next;
+  if (ft8Auto) {
+    ft8AutoNext = next;
+    if (armed && ft8FrameActive) haltFt8AfterFrame('Auto seq: next message');   // otherwise replaced in place
+    showFt8Next(next);
+    ft8AutoTick();   // at once: after a quick-pass reply the board has about a second to prepare the frame
+    return;
+  }
+  if (armed) haltFt8AfterFrame('Auto seq: next message ready');
+  showFt8Next(next);
+  focusFt8Arm();
+}
+
+async function ft8LogStats(response) {
+  try {
+    const d = await (response || await fetch('/log', {cache: 'no-store'})).json();
+    ft8Log.Download.textContent = `ADIF log (${d.count})`;
+    ft8Log.Download.hidden = !d.ready;
+    return d;
+  } catch (e) {
+    return null;
+  }
+}
+
+ft8Tx.Message.addEventListener('input', () => showFt8Next(''));
+ft8Tx.Clear.addEventListener('click', () => {
+  if ((ft8Armed || ft8Pending) && !ft8ArmedMessage.startsWith('CQ ')) haltFt8('QSO cleared');
+  endFt8Auto('');
+  ft8Qso = null;
+  showFt8Qso();
+  ft8Log.Info.textContent = '';
+  const call = ft8MyCall(), grid = ft8Tx.Grid.value.trim().toUpperCase();
+  ft8Tx.Message.value = FT8_CALL_RE.test(call) ? `CQ ${call}${FT8_GRID_RE.test(grid) ? ' ' + grid : ''}` : '';
+});
+ft8Log.Clear.addEventListener('click', () => {
+  ft8Qso = null;
+  showFt8Next('');
+  showFt8Qso();
+  ft8Log.Info.textContent = '';
+});
+
+ft8Log.Save.addEventListener('click', async () => {
+  const call = ft8Log.Call.value.trim().toUpperCase();
+  const grid = ft8Log.Grid.value.trim().toUpperCase();
+  const sent = ft8Log.Sent.value.trim(), rcvd = ft8Log.Rcvd.value.trim();
+  const myCall = ft8MyCall(), myGrid = ft8Tx.Grid.value.trim().toUpperCase();
+  const report = /^[+-][0-9]{1,2}$/;
+  const q = ft8Qso && ft8Qso.call === call ? ft8Qso : null;
+  const dial = catTxVfo === 'sub' ? curFreqSub : curFreqMain;
+  const freq = q && q.freq ? q.freq : dial > 0 ? dial + ft8Tx.Hz.valueAsNumber : 0;
+  if (!FT8_CALL_RE.test(call) || (grid && !FT8_GRID_RE.test(grid)) || !report.test(sent) || !report.test(rcvd)) {
+    ft8Log.Info.textContent = 'Check the call, grid and reports (e.g. -10, +05)';
+    return;
+  }
+  if (!FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) {
+    ft8Log.Info.textContent = 'Enter your callsign and grid in the TX panel';
+    return;
+  }
+  if (!(freq > 0)) {
+    ft8Log.Info.textContent = 'No radio frequency yet (CAT)';
+    return;
+  }
+  const now = Date.now();
+  const body = {call, grid, sent, rcvd, freq: Math.round(freq), on: ft8UtcStamp(q ? q.on : now),
+                off: ft8UtcStamp(q && q.off ? q.off : now), mycall: myCall, mygrid: myGrid};
+  ft8Log.Save.disabled = true;
+  if (await ft8PostLog(body)) {
+    ft8Qso = null;
+    showFt8Qso();
+  }
+  ft8Log.Save.disabled = false;
+});
+// Not at page load: the page already opens several HTTPS connections then, and each TLS handshake
+// takes internal RAM on the board. The count can wait a few seconds.
+setTimeout(ft8LogStats, 8000);
 
 // TX power (CAT PC): shown from /cat; changed only over the authorized TX connection (message "power")
 const txPower = document.getElementById('txPower');
@@ -197,6 +556,7 @@ function updateTxControls() {
   micToggle.disabled = !txAuthenticated || micOpening;
   txPower.disabled = !txAuthenticated || txStopping;
   ft8Tx.Controls.hidden = !txAuthenticated;
+  ft8Log.Entry.hidden = !txAuthenticated;
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
@@ -545,11 +905,35 @@ txConnect.addEventListener('click', () => {
     txAuthenticated = state.auth;
     if (txAuthenticated && txHeartbeat === null) ft8LastProbe = -5000;
     ft8Armed = state.ft8_owned === true;
+    const onAir = state.on_air === true;
+    // Our FT8 frame has gone on the air: show it in the decode list, in red (as WSJT-X shows its Tx)
+    if (!ft8WasOnAir && onAir && ft8Armed) ft8ShowOwnTx(ft8ArmedMessage, ft8Tx.Hz.valueAsNumber);
+    if (ft8WasOnAir && !onAir && ft8Armed) {
+      // One of our frames has left the air. A final RR73 / 73 goes out once; after RR73 an automatic QSO
+      // waits for the partner's 73 (or a repeat of its report), after our 73 it is over.
+      if (/ (RR)?73$/.test(ft8ArmedMessage)) {
+        const our73 = / 73$/.test(ft8ArmedMessage);
+        haltFt8('RR73 / 73 sent once', true);
+        if (our73 && ft8Auto) endFt8Auto('Auto seq: QSO complete');
+      } else {
+        ft8AutoFrameSent();
+      }
+    }
+    ft8WasOnAir = onAir && ft8Armed;
+    ft8FrameActive = ft8Armed && (onAir || (state.state === 'KEYED' && state.owner === true));
+    if (ft8HaltAfterFrame && !ft8FrameActive) haltFt8(ft8HaltAfterFrame, true);
+    // The board refused an automatic arming (TX still busy just after a frame): try again, a few times
+    if (state.error && ft8Pending && ft8Auto && ft8AutoRetries < 5) {
+      ++ft8AutoRetries;
+      ft8AutoNext = ft8ArmedMessage;
+    }
     if (ft8Armed || state.error) ft8Pending = false;
+    if (ft8Armed) ft8AutoRetries = 0;
     ft8Clock = state.ft8_clock || 'none';
     ft8Tx.Info.textContent = state.error || ((ft8Pending || (ft8Armed && state.ft8_preparing))
       ? 'Preparing FT8…' : state.ft8_reason
-      ? state.ft8_reason + (ft8Armed ? ` · ${state.ft8_remaining} remaining · ${ft8Clock}` : '')
+      ? (state.ft8_reason === 'FT8 halted' && ft8HaltWhy ? `FT8 halted: ${ft8HaltWhy}` : state.ft8_reason) +
+        (ft8HaltAfterFrame ? ' · stops after this frame' : '') + (ft8Armed ? ` · ${state.ft8_sent} sent · ${ft8Clock}` : '')
       : `Clock: ${ft8Clock}`);
     showFt8Alc(ft8Armed && state.alc_valid ? state.alc_raw : null);
     const wasKeyedByUs = txKeyed && txOwnsKey;
@@ -561,6 +945,7 @@ txConnect.addEventListener('click', () => {
     muteReceptionForTx(state.on_air === true || (!receptionReady && (txKeyed || txStopping)));
     updateTxControls();
     maybeReopenMic();
+    ft8AutoTick();
     showTransmitState(state.on_air === true, state.tx_vfo);
     txTone.disabled = txLevel.disabled = state.state === 'KEYED';
     txMeters.textContent = state.state === 'KEYED' || state.po_raw || state.swr_raw
@@ -572,9 +957,9 @@ txConnect.addEventListener('click', () => {
       socket.close();
     } else if (!txHeartbeat) {
       txHeartbeat = setInterval(() => {
-        sendTx({t: ((txHeld && txKeyRequested) || ft8Armed || ft8Pending) && activeTxPage() ? 'hb' : 'status'});
+        sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
-        if (ft8Armed && !txStopping && activeTxPage() && level !== ft8SentLevel) {
+        if (ft8Armed && !txStopping && level !== ft8SentLevel) {
           sendTx({t: 'ft8_level', dbfs: level});
           ft8SentLevel = level;
         }
@@ -583,7 +968,10 @@ txConnect.addEventListener('click', () => {
     }
     if (state.error || txStopping || (wasKeyedByUs && !txKeyed)) releasePtt();
     if (!txHeld && !txKeyed && !txStopping) txKeyRequested = false;
-    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Armed || ft8Pending;
+    // Quiet only while the radio is (being) keyed. Not for all the time FT8 stays armed: the automatic QSO
+    // keeps it armed for minutes, and the ACC scope stream (reopened only when not quiet) and the CAT polls
+    // then stopped until Halt. Between our frames the radio receives and the page works as usual.
+    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
   });
   socket.addEventListener('close', () => {
     clearInterval(txHeartbeat);
@@ -625,16 +1013,15 @@ ptt.addEventListener('lostpointercapture', userReleasePtt);
 ptt.addEventListener('contextmenu', e => e.preventDefault());
 window.addEventListener('pointerup', userReleasePtt);
 window.addEventListener('pointercancel', releasePtt);
-window.addEventListener('blur', () => { releasePtt(); haltFt8(); });
+window.addEventListener('blur', releasePtt);
 window.addEventListener('pagehide', () => {
   releasePtt();
-  haltFt8();
+  haltFt8('page closed');
   txSocket?.close();
 });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     releasePtt();
-    haltFt8();
     stopMic();
     micInfo.textContent = '';
   }
@@ -653,8 +1040,10 @@ function pttKeyKind(e) {
 window.addEventListener('keydown', e => {
   const kind = pttKeyKind(e);
   if (!kind || e.repeat || !txAuthenticated) return;
-  // Space must not also press a focused button; a clicker key only skips text fields and lists
-  const skip = kind === 'space' ? 'input,select,textarea,button,[contenteditable="true"]' : 'input,select,textarea,[contenteditable="true"]';
+  // Space and Enter must not also press a focused button (Enter arms FT8 on Enable TX, and its release
+  // would send PTT off, which halts FT8); another clicker key only skips text fields and lists
+  const skip = kind === 'space' || e.key === 'Enter' ? 'input,select,textarea,button,[contenteditable="true"]'
+                                                     : 'input,select,textarea,[contenteditable="true"]';
   if (e.target !== ptt && e.target.closest?.(skip)) return;
   e.preventDefault();
   pressPtt();
@@ -708,16 +1097,23 @@ document.querySelectorAll('details.rx-sec').forEach((d) => {
   });
 });
 
-// FTDX10 (one receiver): the right column, where the FTX-1 has its SUB card, holds the TX panel and the
-// receiver settings rows (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. The elements themselves are
-// moved, so their handlers keep working; on another radio they go back to where they were.
-const rightColumn = { card: null, moved: [] };
+// FTDX10 (one receiver): a "TX & RX SETTINGS" card holds the TX panel and the receiver settings rows
+// (FRONT END, NOISE / DNR / DNF, WIDTH / IF SHIFT) moved from the MAIN panel. It sits in the left column under
+// the VFO-A card (owner's layout; the right column, the FTX-1's SUB card, stays empty). The elements themselves
+// are moved, so their handlers keep working; on another radio they go back to where they were.
+const rightColumn = { card: null, moved: [], stack: null };
 function layoutRightColumn(single) {
   if (single && !rightColumn.card) {
     const card = document.createElement('div');
     card.className = 'control-card tx-card';
     card.innerHTML = '<div class="card-title"><span>TX &amp; RX SETTINGS</span></div>';
-    document.querySelector('.sub-card').after(card);
+    // Left column: VFO-A and this card stacked in one grid cell (a phone shows them one after the other)
+    const main = document.querySelector('.main-card');
+    const stack = document.createElement('div');
+    stack.className = 'left-stack';
+    main.before(stack);
+    stack.append(main, card);
+    rightColumn.stack = stack;
     // AF GAIN / SQL and MANUAL NOTCH go in too, above FRONT END (owner's layout)
     const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
                    document.querySelector('.main-card details[data-sec="afsqlMain"]'),
@@ -736,6 +1132,8 @@ function layoutRightColumn(single) {
     rightColumn.moved = [];
     rightColumn.card.remove();
     rightColumn.card = null;
+    rightColumn.stack.replaceWith(document.querySelector('.main-card'));
+    rightColumn.stack = null;
   }
 }
 

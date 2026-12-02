@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
   /* Phones: do not let the browser enlarge text by itself ("font boosting" in Chrome on Android) */
   html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
   @import url('https://fonts.googleapis.com/css2?family=Chakra+Petch:ital,wght@0,500;0,700;1,500&family=JetBrains+Mono:wght@700;800&family=Rajdhani:wght@600;700&family=Share+Tech+Mono&display=swap');
@@ -182,6 +182,10 @@
     gap: .55rem;
     align-items: start;
   }
+  /* FTDX10: the VFO-A card and TX & RX SETTINGS under it, in the left column */
+  .left-stack { display: flex; flex-direction: column; gap: .55rem; min-width: 0; }
+  /* FTDX10 has no SUB card: the screen takes the right column's width too */
+  @media (min-width: 1021px) { body.single-rx .rig-body-grid { grid-template-columns: 270px minmax(420px, 1fr); } }
 
   /* Central TFT Screen */
   .tft-screen {
@@ -742,6 +746,15 @@
   #ft8TxControls { flex-wrap: wrap; }
   #ft8TxControls[hidden] { display: none; }
   #ft8TxControls input[type="number"] { width: 4.2rem; }
+  #ft8LogControls { flex-wrap: wrap; }
+  #ft8LogEntry { display: inline-flex; flex-wrap: wrap; align-items: center; gap: .25rem; }
+  #ft8LogEntry[hidden] { display: none; }
+  #ft8LogDownload { text-decoration: none; }
+  #ft8LogDownload[hidden] { display: none; }
+  #ft8TxNext { color: #22c55e; font-weight: bold; }
+  #ft8TxNext[hidden] { display: none; }
+  #ft8TxArm.ft8-next { color: #0f172a; background: #22c55e; border-color: #22c55e; }
+  #ft8LogSave.ft8-log-ready { color: #0f172a; background: #22c55e; border-color: #22c55e; }
   .acc-only { display: none; }
   body.has-acc .acc-only { display: inline-flex; }
   .scope-source-controls { display: inline-flex; align-items: center; gap: .35rem; margin: 0 .4rem; }
@@ -799,9 +812,21 @@
     transition: width 0.1s linear;
   }
   .ft8-list-container {
-    max-height: 105px;
+    height: 230px;            /* drag the bottom edge to make it taller or shorter */
+    min-height: 90px;
+    resize: vertical;
     overflow-y: auto;
     font-size: .68rem;
+  }
+  /* A slot's block starts with its UTC, as WSJT-X separates its periods */
+  .ft8-table tr.ft8-slot-sep td {
+    padding: .25rem .35rem .1rem;
+    color: #64748b;
+    font-weight: 600;
+    letter-spacing: .05em;
+    border-top: 1px solid #334155;
+    border-bottom: 1px dashed #1e293b;
+    background: #0a1222;
   }
   .ft8-table {
     width: 100%;
@@ -825,6 +850,8 @@
     white-space: nowrap;
   }
   .ft8-table tr:hover { background: #1e293b; }
+  /* Message has a fixed width, so the Country column follows it closely and takes the rest */
+  .ft8-table td.ft8-country { color: #94a3b8; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 12rem; }
   .ft8-msg-cq {
     color: #34d399;
     font-weight: bold;
@@ -836,6 +863,11 @@
     color: #38bdf8;
     font-weight: bold;
   }
+  /* Our own transmissions in the decode list */
+  .ft8-table tr.ft8-own-tx td { color: #fca5a5; background: rgba(127, 29, 29, .45); font-weight: bold; }
+  /* Stations calling us (the message starts with our call) */
+  .ft8-table tr.ft8-to-me td { background: rgba(161, 98, 7, .45); }
+  .ft8-table tr.ft8-to-me td:nth-child(6) { color: #fde047; font-weight: bold; }
   .ft8-placeholder {
     color: #475569;
     text-align: center;
@@ -1150,6 +1182,7 @@
     .tft-screen {
       order: -1;
     }
+    .left-stack { display: contents; }
   }
   @media (max-width: 680px) {
     .screen-meters, .vfo-display-grid, .sq-grid, .scope-pair {

@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // Decoder selector: one decoder per receiver (OFF, FT8, CW, RTTY). Choosing one starts it.
 // FT8 keeps its ON/OFF in the board's UI prefs (decoderMain / decoderSub), CW in this browser; the
@@ -21,7 +21,7 @@ function decRefresh() {
     (idx === 0 || !document.body.classList.contains('single-rx')));
   document.body.classList.toggle('uses-ft8', used('ft8'));
   // The FT8 TX row (and its Halt) is hidden without an FT8 decoder: never leave FT8 TX armed behind it
-  if (!used('ft8')) { try { haltFt8(); } catch (e) { /* TX state not set up yet (page start) */ } }
+  if (!used('ft8')) { try { haltFt8('no FT8 decoder chosen'); } catch (e) { /* TX state not set up yet (page start) */ } }
   document.body.classList.toggle('uses-cw', used('cw'));
   document.body.classList.toggle('uses-rtty', used('rtty'));
 }
