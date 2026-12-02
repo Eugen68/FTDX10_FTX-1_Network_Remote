@@ -147,9 +147,13 @@ let ft8AutoQuietSince = 0;    // nothing armed in the automatic QSO since (ms)
 let ft8AutoRetries = 0;
 const FT8_NO_REPLY_FRAMES = 5;     // a QSO message sent this often without an answer: stop (owner, 2026-12-01)
 const FT8_AUTO_IDLE_MS = 90000;    // waiting after our RR73 / for an answer with nothing armed: give up
+// After the last try the other station still has its slot to answer it: the automatic QSO waits that long
+const FT8_LAST_REPLY_MS = 20000;
+let ft8LastTryAt = 0, ft8LastTryNote = '';
 
 function endFt8Auto(note) {
   ft8Auto = false;
+  ft8LastTryAt = 0;
   ft8AutoNext = '';
   ft8NoReply = 0;
   showFt8Next('');
@@ -241,6 +245,8 @@ function ft8ReplaceArmed(message) {
 function ft8AutoTick() {
   if (!ft8Auto) return;
   if (!ft8Tx.Auto.checked || !txAuthenticated) { endFt8Auto(''); return; }
+  if (ft8LastTryAt && (ft8Armed || ft8Pending || ft8AutoNext)) ft8LastTryAt = 0;   // answered: the QSO goes on
+  if (ft8LastTryAt && Date.now() - ft8LastTryAt > FT8_LAST_REPLY_MS) { endFt8Auto(`FT8 halted: ${ft8LastTryNote}`); return; }
   const busy = ft8Armed || ft8Pending || txKeyed || txStopping || txHeld;
   if (ft8AutoNext && !busy) {
     const next = ft8AutoNext;
@@ -266,8 +272,14 @@ function ft8AutoTick() {
 function ft8AutoFrameSent() {
   if (!ft8Auto || ft8ArmedMessage.startsWith('CQ ')) return;   // CQ repeats until answered or halted
   if (++ft8NoReply >= FT8_NO_REPLY_FRAMES) {
+    // No more frames, but the automatic QSO goes on for the other station's next slot: its answer to this
+    // last try (often decoded just after it) still continues the QSO
     const call = ft8ArmedMessage.split(' ')[0];
-    haltFt8(`no answer from ${call} after ${ft8NoReply} tries`);
+    ft8LastTryNote = `no answer from ${call} after ${ft8NoReply} tries`;
+    haltFt8(ft8LastTryNote, true);
+    ft8LastTryAt = Date.now();
+    ft8Tx.Next.textContent = `Waiting for a last answer from ${call}…`;
+    ft8Tx.Next.hidden = false;
   }
 }
 

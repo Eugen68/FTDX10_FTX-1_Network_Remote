@@ -1276,7 +1276,9 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
   12.2 s + the audio delay (its DT), instead of waiting for the full decode at 14 s. The reply is then known
   around 13 s and your next message goes out in your very next slot, not 30 s later. If the quick pass misses
   it (a very late DT), the full decode still finds it, and the message goes out one slot later as before.
-- **No answer:** a QSO message is sent at most **5 times**; then FT8 stops ("no answer from …").
+- **No answer:** a QSO message is sent at most **5 times**; then FT8 stops ("no answer from …"). The
+  automatic QSO still listens through the other station's next slot: an answer to that last try (often
+  decoded just after it) continues the QSO; otherwise it ends about 20 s later.
   A CQ repeats until someone answers or you press **Halt**.
 - RR73 and 73 are sent once. After RR73 the page waits for the other station's 73, or sends RR73 again
   if it repeats its report. After 73, or 90 s with nothing to send, the automatic QSO ends.
