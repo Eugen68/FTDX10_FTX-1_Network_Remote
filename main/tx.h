@@ -29,6 +29,9 @@ esp_err_t tx_init(void);
 bool tx_acquire(uint32_t owner);
 bool tx_key(uint32_t owner);
 bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset);
+/** Restart the FT8 audio of the frame this owner has keyed (its message changed): the radio stays keyed, the new
+ *  frame's audio is fed from feed_at. Only while keyed for FT8 and not stopping; every TX stop still applies. */
+bool tx_ft8_restart(uint32_t owner, int64_t feed_at, int64_t utc_offset);
 int64_t tx_ft8_feed_time(int64_t *utc_offset);
 bool tx_key_tone(uint32_t owner, tx_tone_t tone, int dbfs);
 bool tx_submit_voice(uint32_t owner, const uint8_t *frame, size_t length);

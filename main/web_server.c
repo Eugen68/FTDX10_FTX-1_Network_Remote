@@ -1584,7 +1584,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                            "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
                            "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
                            "\"alc_raw\":%u,\"alc_valid\":%s, "
-                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
+                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
                            phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
                            state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
                            usb_audio_rx_paused() ? "true" : "false", tx_vfo,
@@ -1592,7 +1592,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                            error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
                            state.alc_raw, state.alc_valid ? "true" : "false",
                            ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
-                           ft8.sent, ft8.reason, ft8.clock);
+                           ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock);
     if (n < 0 || (size_t)n >= sizeof(json)) {
         return ESP_FAIL;
     }
