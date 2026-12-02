@@ -239,3 +239,42 @@ unsigned qso_adif_tail(FILE *f, size_t bytes, unsigned last, char *line, size_t 
     }
     return sent;
 }
+
+uint32_t qso_adif_crc32(const char *s, size_t n)
+{
+    uint32_t crc = 0xffffffffu;
+    for (size_t i = 0; i < n; ++i) {
+        crc ^= (unsigned char)s[i];
+        for (int k = 0; k < 8; ++k) crc = (crc >> 1) ^ (0xedb88320u & (0u - (crc & 1u)));
+    }
+    return ~crc;
+}
+
+/* Copy n bytes from the current position of in to out */
+static bool copy_bytes(FILE *in, FILE *out, size_t n, char *buf, size_t buf_size)
+{
+    while (n) {
+        const size_t want = n < buf_size ? n : buf_size;
+        if (fread(buf, 1, want, in) != want || fwrite(buf, 1, want, out) != want) return false;
+        n -= want;
+    }
+    return true;
+}
+
+int qso_adif_rewrite(FILE *in, size_t bytes, long offset, uint32_t crc, const char *record, FILE *out,
+                     char *buf, size_t buf_size, size_t *old_len)
+{
+    if (offset < 0 || (size_t)offset >= bytes) return 0;
+    // The line must start right after a newline
+    if (offset > 0 && (fseek(in, offset - 1, SEEK_SET) != 0 || fgetc(in) != '\n')) return 0;
+    if (fseek(in, offset, SEEK_SET) != 0 || !fgets(buf, (int)buf_size, in)) return 0;
+    const size_t len = strlen(buf);
+    if (!len || buf[len - 1] != '\n' || qso_adif_crc32(buf, len - 1) != crc) return 0;
+    rewind(in);
+    if (!copy_bytes(in, out, (size_t)offset, buf, buf_size)) return -1;
+    if (record && fputs(record, out) < 0) return -1;
+    if (fseek(in, offset + (long)len, SEEK_SET) != 0 ||
+        !copy_bytes(in, out, bytes - (size_t)offset - len, buf, buf_size)) return -1;
+    *old_len = len;
+    return 1;
+}

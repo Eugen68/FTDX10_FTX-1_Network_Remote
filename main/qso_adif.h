@@ -39,3 +39,14 @@ int qso_adif_header(const char *program_version, char *out, size_t capacity);
  *  file. `line` is a buffer of `line_size` bytes (QSO_ADIF_RECORD_BYTES + 2). Returns the lines emitted. */
 unsigned qso_adif_tail(FILE *f, size_t bytes, unsigned last, char *line, size_t line_size,
                        bool (*emit)(long offset, const char *line, void *ctx), void *ctx);
+
+/** CRC-32 (IEEE) of n bytes: identifies a record in /log.json and when it is edited. */
+uint32_t qso_adif_crc32(const char *s, size_t n);
+
+/** Copy a log file of `bytes` bytes from `in` to `out`, replacing the line at `offset` with `record` (a full line
+ *  ending in "\n"), or leaving it out when `record` is NULL. The line must start at `offset` and its CRC-32
+ *  (without the newline) must be `crc`, so a line that moved or changed since the page read it is not touched.
+ *  `buf` holds `buf_size` bytes (QSO_ADIF_RECORD_BYTES + 2 or more). On success *old_len is the replaced line's
+ *  length with its newline. Returns 1 on success, 0 when the line is not there any more, -1 on a read/write error. */
+int qso_adif_rewrite(FILE *in, size_t bytes, long offset, uint32_t crc, const char *record, FILE *out,
+                     char *buf, size_t buf_size, size_t *old_len);

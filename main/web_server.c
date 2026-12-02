@@ -2002,7 +2002,8 @@ typedef struct {
 static bool log_json_emit(long offset, const char *line, void *arg)
 {
     log_json_ctx_t *ctx = arg;
-    const int head = snprintf(ctx->json, 32, "%s{\"o\":%ld,\"a\":\"", ctx->first ? "" : ",", offset);
+    const int head = snprintf(ctx->json, 48, "%s{\"o\":%ld,\"c\":%" PRIu32 ",\"a\":\"", ctx->first ? "" : ",", offset,
+                              qso_adif_crc32(line, strlen(line)));
     json_escape(line, ctx->json + head, ctx->size - head - 3);
     strcat(ctx->json, "\"}");
     ctx->err = httpd_resp_send_chunk(ctx->req, ctx->json, strlen(ctx->json));
@@ -2010,9 +2011,9 @@ static bool log_json_emit(long offset, const char *line, void *arg)
     return ctx->err == ESP_OK;
 }
 
-/* GET /log.json?last=N (1-200, default 100): the newest N QSOs of the log, each as its ADIF record and its byte
- * offset in the file (the key for editing it later). Only the end of the file is read, so it stays quick with
- * thousands of QSOs: {"count":total,"records":[{"o":offset,"a":"<CALL:5>..."}, ...]}, oldest first. */
+/* GET /log.json?last=N (1-200, default 100): the newest N QSOs of the log, each as its ADIF record, its byte
+ * offset in the file and its CRC-32 (the key for editing it). Only the end of the file is read, so it stays quick
+ * with thousands of QSOs: {"count":total,"records":[{"o":offset,"c":crc,"a":"<CALL:5>..."}, ...]}, oldest first. */
 static esp_err_t log_json_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
@@ -2053,6 +2054,69 @@ static esp_err_t log_json_handler(httpd_req_t *req)
     free(json);
     if (err == ESP_OK) err = httpd_resp_send_chunk(req, "]}", 2);
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
+}
+
+/* POST /log/edit?o=OFFSET&c=CRC: replace that QSO with the one in the body (the same JSON as POST /log), or
+ * POST /log/edit?o=OFFSET&c=CRC&del=1 with an empty body: delete it. The offset and CRC come from /log.json, so
+ * a record that changed or moved since the page read it is refused (409). The page offers this only after TX
+ * authorization; the board also refuses it when TX is disabled. */
+static esp_err_t log_edit_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= QSO_ADIF_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char query[64], value[16], *end;
+    long offset;
+    uint32_t crc;
+    bool del = false;
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) != ESP_OK ||
+        httpd_query_key_value(query, "o", value, sizeof(value)) != ESP_OK ||
+        (offset = strtol(value, &end, 10), *end || !value[0] || offset < 0) ||
+        httpd_query_key_value(query, "c", value, sizeof(value)) != ESP_OK ||
+        (crc = (uint32_t)strtoul(value, &end, 10), *end || !value[0] || value[0] == '-')) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "o and c required");
+    }
+    if (httpd_query_key_value(query, "del", value, sizeof(value)) == ESP_OK) {
+        if (strcmp(value, "1") != 0 || req->content_len != 0) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "del=1 needs an empty body");
+        }
+        del = true;
+    }
+    if (!app_config_tx_enabled()) {
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "TX disabled");
+    }
+    char json[QSO_ADIF_JSON_BYTES];
+    qso_adif_t qso;
+    char record[QSO_ADIF_RECORD_BYTES];
+    if (!del) {
+        if (!content_type_is_json(req) || !read_body(req, json, sizeof(json))) {
+            httpd_resp_set_hdr(req, "Connection", "close");
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+        }
+        if (!qso_adif_parse(json, &qso) || qso_adif_format(&qso, record, sizeof(record)) < 0) {
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid QSO");
+        }
+    }
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);
+    const esp_err_t err = qso_log_replace(offset, crc, del ? NULL : record);
+    if (err == ESP_ERR_NOT_FOUND) {
+        httpd_resp_set_status(req, "409 Conflict");
+        return httpd_resp_sendstr(req, "That QSO changed in the log: reload it");
+    }
+    if (err == ESP_ERR_NO_MEM) {
+        httpd_resp_set_status(req, "507 Insufficient Storage");
+        return httpd_resp_sendstr(req, "The QSO log is full");
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "QSO log edit failed: %s", esp_err_to_name(err));
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The log could not be changed");
+    }
+    ESP_LOGI(TAG, "QSO log: record at %ld %s", offset, del ? "deleted" : "edited");
+    return send_log_stats(req);
 }
 
 static esp_err_t cat_post_handler(httpd_req_t *req)
@@ -2480,6 +2544,7 @@ esp_err_t web_server_start(void)
         {.uri = "/log",        .method = HTTP_POST, .handler = log_post_handler},
         {.uri = "/log.adi",    .method = HTTP_GET,  .handler = log_adi_handler},
         {.uri = "/log.json",   .method = HTTP_GET,  .handler = log_json_handler},
+        {.uri = "/log/edit",   .method = HTTP_POST, .handler = log_edit_handler},
         {.uri = "/tune",       .method = HTTP_POST, .handler = tune_post_handler},
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
