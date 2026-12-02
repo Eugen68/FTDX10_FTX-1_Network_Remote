@@ -136,12 +136,18 @@ setInterval(() => {
       f.decodedInPeriod = true;
       runFt8Decode(f, now, periodSec);
     } else if (periodSec < 2.0) {
-      f.decodedInPeriod = f.quickInPeriod = false;
+      f.decodedInPeriod = f.quickFound = false;
+      f.quickRuns = 0;
+      f.quickRetryAt = 0;
     }
-    // Quick pass of an automatic QSO, in the other station's slots: see ft8QuickPass()
-    const quick = f.enabled && !f.quickInPeriod && !f.decodedInPeriod ? ft8QuickPass(now, periodSec) : null;
+    // Quick pass of an automatic QSO, in the other station's slots: see ft8QuickPass(). A second, wider one
+    // follows when the first found no reply to us and there is still time (ft8QuickRetry).
+    const attempt = f.quickRuns || 0;
+    const quick = f.enabled && !f.decodedInPeriod && !f.quickFound && attempt < 2 &&
+      (attempt === 0 || (f.quickRetryAt && periodSec >= f.quickRetryAt)) ? ft8QuickPass(now, periodSec, attempt) : null;
     if (quick) {
-      f.quickInPeriod = true;
+      f.quickRuns = attempt + 1;
+      f.quickRetryAt = 0;
       runFt8Decode(f, now, periodSec, quick);
     }
   });
@@ -192,12 +198,15 @@ function ft8GetWorker() {
         `${r.ms} ms, ${r.results.length} decodes`;
       ft8Tx.Next.title = ft8QuickLast;
       const me = ft8Tx.Call.value.trim().toUpperCase();
+      let found = false;
       for (const m of r.results) {
         if (!me || m.msg.split(' ')[0] !== me) continue;
+        found = true;
         const q = ft8LogDecoded(m.msg, m.snr, r.utc);
         if (q) { q.dxHz = m.freq; q.dxDt = m.dt; }
         ft8AutoSequence(q, m.msg);
       }
+      if (f) ft8QuickRetry(f, found, (Date.now() / 1000) % FT8_PERIOD_SEC);
       return;
     }
     for (const m of r.results) addFt8Message(f, r.utc, m.snr, m.dt, m.freq, m.msg, r.dialHz);
@@ -222,7 +231,17 @@ function ft8NoteHeard(call, hz, rawDt) {
   if (ft8LastHeard.size > 400) ft8LastHeard.delete(ft8LastHeard.keys().next().value);
 }
 
-function ft8QuickPass(now, periodSec) {
+// After a quick pass: none found a reply to us, so try once more a little later (more of the partner's audio has
+// arrived: the stream delays it by up to a second or so), wider. Not after 13.8 s: the full decode starts at
+// 14.0 s, and the board keys the next frame at about 14.5-14.7 s.
+const FT8_QUICK_RETRY_S = 0.4, FT8_QUICK_LAST_S = 13.8;
+function ft8QuickRetry(f, found, periodSec) {
+  if (found) { f.quickFound = true; return; }
+  if (f.quickRuns !== 1 || periodSec < 2.0 || periodSec >= FT8_QUICK_LAST_S) return;
+  f.quickRetryAt = Math.min(periodSec + FT8_QUICK_RETRY_S, FT8_QUICK_LAST_S);
+}
+
+function ft8QuickPass(now, periodSec, attempt = 0) {
   if (!ft8Auto || !txAuthenticated || !ft8Tx.Auto.checked) return null;
   const odd = Math.floor(now.getTime() / (FT8_PERIOD_SEC * 1000)) % 2 === 1;
   if (odd === (ft8Tx.Slot.value === 'odd')) return null;          // our own slot: nothing to hear
@@ -231,10 +250,12 @@ function ft8QuickPass(now, periodSec) {
   const hz = q && q.dxHz ? q.dxHz : heard ? heard.hz : 0;
   const dt = q && Number.isFinite(q.dxDt) ? q.dxDt : heard ? heard.dt : (ft8DtMedianValue ?? 0.5);
   const at = Math.min(13.9, Math.max(12.3, FT8_QUICK_DATA_END + Math.max(0, dt) + 0.15));
-  if (periodSec < at || periodSec >= 14.0) return null;
-  // Its frequency (+/- 80 Hz) when known: tens of ms. The whole band (our CQ waiting for any caller) at
+  if ((attempt === 0 && periodSec < at) || periodSec >= 14.0) return null;
+  // Its frequency (+/- 150 Hz) when known: tens of ms. The whole band (our CQ waiting for any caller) at
   // depth 2, the faster one, so the reply is still known before the board prepares our next frame.
-  return hz ? { fMin: hz - 80, fMax: hz + 80, maxCand: 6 } : { maxCand: 40, depth: 2 };
+  // The second try looks wider and at more candidates.
+  if (attempt > 0) return hz ? { fMin: hz - 300, fMax: hz + 300, maxCand: 24 } : { maxCand: 60, depth: 2 };
+  return hz ? { fMin: hz - 150, fMax: hz + 150, maxCand: 12 } : { maxCand: 40, depth: 2 };
 }
 
 function runFt8Decode(f, utcDate, periodSec, quick = null) {
