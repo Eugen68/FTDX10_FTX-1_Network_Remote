@@ -185,7 +185,12 @@ function ft8GetWorker() {
     }
     const f = ft8Chans[r.idx];
     if (r.quick) {
-      // Quick pass: only the replies to us drive the automatic QSO; the full decode fills the list later
+      // Quick pass: only the replies to us drive the automatic QSO; the full decode fills the list later.
+      // Its timing goes in the tooltip of the Auto line, to check it against the board's deadline (14.5 s FTX-1,
+      // 14.7 s FTDX10).
+      ft8QuickLast = `quick pass ready at ${((Date.now() / 1000) % FT8_PERIOD_SEC).toFixed(2)} s into the slot, ` +
+        `${r.ms} ms, ${r.results.length} decodes`;
+      ft8Tx.Next.title = ft8QuickLast;
       const me = ft8Tx.Call.value.trim().toUpperCase();
       for (const m of r.results) {
         if (!me || m.msg.split(' ')[0] !== me) continue;
@@ -207,15 +212,29 @@ function ft8GetWorker() {
 // its DT) has arrived, a short decode of its frequency (+/- 80 Hz; the whole band, fewer candidates, while
 // our CQ waits for a caller) finds the reply in time for the board to prepare our next frame.
 const FT8_QUICK_DATA_END = 0.5 + 72 * 0.16;
+// Where and when each station was last heard (audio Hz, raw DT): the quick pass listens there for a reply.
+const ft8LastHeard = new Map();
+let ft8QuickLast = '';
+function ft8NoteHeard(call, hz, rawDt) {
+  if (!call || call.startsWith('<')) return;
+  ft8LastHeard.delete(call);
+  ft8LastHeard.set(call, { hz, dt: rawDt });
+  if (ft8LastHeard.size > 400) ft8LastHeard.delete(ft8LastHeard.keys().next().value);
+}
+
 function ft8QuickPass(now, periodSec) {
   if (!ft8Auto || !txAuthenticated || !ft8Tx.Auto.checked) return null;
   const odd = Math.floor(now.getTime() / (FT8_PERIOD_SEC * 1000)) % 2 === 1;
   if (odd === (ft8Tx.Slot.value === 'odd')) return null;          // our own slot: nothing to hear
   const q = ft8Qso && !ft8Qso.done ? ft8Qso : null;
-  const dt = q && Number.isFinite(q.dxDt) ? q.dxDt : (ft8DtMedianValue ?? 0.5);
+  const heard = q ? ft8LastHeard.get(q.call) : null;
+  const hz = q && q.dxHz ? q.dxHz : heard ? heard.hz : 0;
+  const dt = q && Number.isFinite(q.dxDt) ? q.dxDt : heard ? heard.dt : (ft8DtMedianValue ?? 0.5);
   const at = Math.min(13.9, Math.max(12.3, FT8_QUICK_DATA_END + Math.max(0, dt) + 0.15));
   if (periodSec < at || periodSec >= 14.0) return null;
-  return q && q.dxHz ? { fMin: q.dxHz - 80, fMax: q.dxHz + 80, maxCand: 6 } : { maxCand: 40 };
+  // Its frequency (+/- 80 Hz) when known: tens of ms. The whole band (our CQ waiting for any caller) at
+  // depth 2, the faster one, so the reply is still known before the board prepares our next frame.
+  return hz ? { fMin: hz - 80, fMax: hz + 80, maxCand: 6 } : { maxCand: 40, depth: 2 };
 }
 
 function runFt8Decode(f, utcDate, periodSec, quick = null) {
@@ -343,6 +362,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
 
   ft8NoteRawDt(utc, dt);
   const rawDt = dt;
+  ft8NoteHeard(ft8SenderCall(msg), freq, rawDt);
   dt = dt - ft8DtCorrection();
   tr.innerHTML = `
     <td>${escapeHtml(utc)}</td>
@@ -376,6 +396,8 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
       ft8Qso = null;
       const q = ft8QsoWith(cq[1]);
       q.grid = FT8_GRID_RE.test(cqGrid) ? cqGrid : '';
+      q.dxHz = freq;
+      q.dxDt = rawDt;
       q.dxOdd = ft8SlotIsOdd(utc);
       ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
       showFt8Qso();
