@@ -793,6 +793,7 @@ function muteReceptionForTx(muted) {
 }
 
 function showTransmitState(onAir, txVfo) {
+  accNoteTx(onAir);   // the ACC waterfall leaves out our own transmission (scope.js)
   if (onAir && ptt.classList.contains('is-keying')) {
     ptt.classList.remove('is-keying');
     if (pttPressAt) pttKeyMs = performance.now() - pttPressAt;   // the measured delay, for the release tail
