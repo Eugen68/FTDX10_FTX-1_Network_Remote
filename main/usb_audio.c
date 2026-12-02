@@ -881,7 +881,9 @@ static void tx_audio_task(void *arg)
                 ft8_glitches = 0;
                 portENTER_CRITICAL(&s_ft8_stats_mux);
                 s_ft8_stats = (ft8_audio_stats_t){0};
-                s_ft8_expected_bytes = FT8_TX_SAMPLES * s_tx_format.channels * sizeof(pcm[0]);
+                // After a restart (the message changed on the air) the bytes of the first frame count too
+                s_ft8_expected_bytes = atomic_load(&s_tx_written_bytes) +
+                                       FT8_TX_SAMPLES * s_tx_format.channels * sizeof(pcm[0]);
                 portEXIT_CRITICAL(&s_ft8_stats_mux);
                 if (s_tx_play_rate != FT8_TX_RATE) error = "FT8 requires 48 kHz USB TX";
             } else {
