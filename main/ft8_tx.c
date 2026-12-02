@@ -28,10 +28,13 @@
 #define FTX1_PREPARE_LEAD_US 500000LL
 #define PREPARE_LATE_US 50000LL
 // Armed after the slot's start (as WSJT-X allows): the frame still goes out in that slot, shifted by up to this
-// much (keying at once, audio prepare_lead + 0.5 s later, as on time). It ends by 0.5 + 2.0 + 12.64 = 15.14 s,
-// before the other station's audio starts (15.5 s), which decodes it with a DT of up to +2.0 s (decoders search
-// DT up to about +2.5 s). So an FTDX10 can still start when armed up to 1.7 s into its slot, an FTX-1 1.5 s.
+// much (keying at once, audio prepare_lead + 0.5 s later, as on time), and is cut at the slot's end (14.85 s):
+// its data symbols end by 0.5 + 2.0 + 11.52 = 14.02 s, so only part of the last Costas block can be lost. The
+// other station decodes it with a DT of up to +2.0 s. An FTDX10 can still start when armed up to 1.7 s into its
+// slot, an FTX-1 1.5 s.
 #define FT8_LATE_START_MAX_US 2000000LL
+// A late frame is cut this long before the slot ends, so the radio is back in receive for the next slot
+#define FT8_SLOT_END_MARGIN_US 150000LL
 
 typedef struct {
     int64_t offset_us, sampled_us;
@@ -293,7 +296,12 @@ static void ft8_tick(void)
             stop_locked(state.reason[0] ? state.reason : "FT8 TX stopped");
         }
     } else if (s_job.started) {
-        if (now >= s_job.end_us) {
+        if (s_job.late_us && now >= s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US) {
+            // A late frame stops at the end of its slot, as in WSJT-X: only the tail (part of the last
+            // Costas block) is lost, the data symbols have gone out, and the other station's slot stays free
+            tx_release(s_job.owner, "FT8 frame complete (cut at the slot end)");
+            s_job.finishing = true;
+        } else if (now >= s_job.end_us) {
             if (usb_audio_ft8_complete()) {
                 tx_release(s_job.owner, "FT8 frame complete");
                 s_job.finishing = true;
