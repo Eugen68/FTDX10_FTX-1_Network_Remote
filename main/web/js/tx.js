@@ -966,7 +966,10 @@ txConnect.addEventListener('click', () => {
     }
     if (state.error || txStopping || (wasKeyedByUs && !txKeyed)) releasePtt();
     if (!txHeld && !txKeyed && !txStopping) txKeyRequested = false;
-    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Armed || ft8Pending;
+    // Quiet only while the radio is (being) keyed. Not for all the time FT8 stays armed: the automatic QSO
+    // keeps it armed for minutes, and the ACC scope stream (reopened only when not quiet) and the CAT polls
+    // then stopped until Halt. Between our frames the radio receives and the page works as usual.
+    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
   });
   socket.addEventListener('close', () => {
     clearInterval(txHeartbeat);
