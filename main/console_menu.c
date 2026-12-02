@@ -220,8 +220,10 @@ static void print_config_summary(const app_config_t *cfg)
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
+    char udp_port[8] = "";
+    if (cfg->log_udp_ip[0]) snprintf(udp_port, sizeof(udp_port), "%u", cfg->log_udp_port);
 
-    char msg[1536];
+    char msg[1600];
     snprintf(msg, sizeof(msg),
         "\r\n"
         "==================================================\r\n"
@@ -242,6 +244,7 @@ static void print_config_summary(const app_config_t *cfg)
         " y) Yaesu CAT (TCP)  : %s, TCP %u (same allowed IPv4)\r\n"
         " g) Yaesu CAT trace  : %s\r\n"
         " k) CAT console      : %s\r\n"
+        " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
@@ -256,7 +259,8 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port,
         cfg->rigctl_ip[0] ? cfg->rigctl_ip : "any", cfg->rigctl_debug ? "on" : "off",
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
-        cfg->cat_console ? "on (CAT LOG panel)" : "off", cfg->hostname
+        cfg->cat_console ? "on (CAT LOG panel)" : "off",
+        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, cfg->hostname
     );
     console_write_str(msg);
 }
@@ -301,10 +305,11 @@ void console_menu_run(void)
             "  u: Set Yaesu CAT TCP port\r\n"
             "  g: Toggle tracing of all Yaesu CAT commands and replies\r\n"
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
+            "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, k): "
+            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, k, l): "
         );
 
         char opt[8] = {0};
@@ -438,6 +443,36 @@ void console_menu_run(void)
             case 'k':
                 cfg.cat_console = !cfg.cat_console;
                 break;
+            case 'l': {
+                char value[32] = {0};
+                console_write_str("Log4OM PC IPv4 (CLEAR = off, Enter to keep): ");
+                read_line(value, sizeof(value), false);
+                struct in_addr address;
+                if (strcmp(value, "CLEAR") == 0) {
+                    cfg.log_udp_ip[0] = '\0';
+                    break;
+                } else if (value[0]) {
+                    if (inet_pton(AF_INET, value, &address) != 1) {
+                        console_write_str("-> Enter one IPv4 address, e.g. 192.168.1.5\r\n");
+                        break;
+                    }
+                    strlcpy(cfg.log_udp_ip, value, sizeof(cfg.log_udp_ip));
+                }
+                if (!cfg.log_udp_ip[0]) break;
+                char prompt[96];
+                snprintf(prompt, sizeof(prompt), "Log4OM UDP port [Current: %u] (Enter to keep): ", cfg.log_udp_port);
+                console_write_str(prompt);
+                read_line(value, sizeof(value), false);
+                if (!value[0]) break;
+                char *end;
+                const long port = strtol(value, &end, 10);
+                if (*end || port < 1 || port > 65535) {
+                    console_write_str("-> Enter a port from 1 to 65535\r\n");
+                } else {
+                    cfg.log_udp_port = (uint16_t)port;
+                }
+                break;
+            }
             case 'g':
                 cfg.yaesu_debug = !cfg.yaesu_debug;
                 break;
