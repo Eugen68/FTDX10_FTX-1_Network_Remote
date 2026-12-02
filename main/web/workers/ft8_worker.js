@@ -736,7 +736,7 @@ function ft8wMake(bytes) {
   const decoders = new Map();   // one per receiver and pass: its own call book and a7 history
   return {
     version: cstr(x.ft8_version(), 64),
-    decode(key, audio, rate, { fLow = 200, fHigh = 3000, slotMs = -1, ap = null } = {}) {
+    decode(key, audio, rate, { fLow = 200, fHigh = 3000, slotMs = -1, ap = null, depth = 3 } = {}) {
       if (!decoders.has(key)) decoders.set(key, x.ft8_decoder_new(0));
       const dec = decoders.get(key);
       if (audio.length * 4 > samplesCap) {
@@ -748,7 +748,7 @@ function ft8wMake(bytes) {
       x.ft8_options_default(0, optsP);
       const o = new DataView(mem());
       o.setUint32(optsP, rate, true);
-      o.setUint32(optsP + 4, 3, true);      // depth 3, as WSJT-X "Deep"
+      o.setUint32(optsP + 4, depth, true);  // 3, as WSJT-X "Deep" (2 for a quick pass over the whole band)
       o.setUint32(optsP + 8, 1, true);      // one thread (a Web Worker)
       o.setFloat64(optsP + 16, fLow, true);
       o.setFloat64(optsP + 24, fHigh, true);
@@ -789,7 +789,8 @@ if (typeof self !== 'undefined' && typeof self.postMessage === 'function') {
       if (ft8w) {
         const opts = job.opts || {};
         results = ft8w.decode((job.quick ? 'q' : 'f') + job.idx, job.audio, FT8_SAMPLE_RATE,
-          { fLow: opts.fMin ?? 200, fHigh: opts.fMax ?? 3000, slotMs: job.quick ? -1 : job.slotMs ?? -1, ap: job.ap });
+          { fLow: opts.fMin ?? 200, fHigh: opts.fMax ?? 3000, slotMs: job.quick ? -1 : job.slotMs ?? -1, ap: job.ap,
+            depth: opts.depth ?? 3 });
       } else {
         results = ft8DecodeSlot(job.audio, job.opts || {});
       }
