@@ -344,6 +344,8 @@ async function ft8PostLog(body) {
     }
     const d = await ft8LogStats(res);
     ft8Log.Info.textContent = `Logged ${body.call}` + (d ? ` (${d.count} QSOs)` : '');
+    qsoWorkedLogged(body);   // its call is now worked today on this band
+    qsoLogLoad();   // the FT8 LOG panel
     return true;
   } catch (e) {
     ft8Log.Info.textContent = 'Not logged: no connection to the board';
@@ -557,6 +559,9 @@ function updateTxControls() {
   txPower.disabled = !txAuthenticated || txStopping;
   ft8Tx.Controls.hidden = !txAuthenticated;
   ft8Log.Entry.hidden = !txAuthenticated;
+  // FT8 LOG: QSOs can be edited only while TX is authorized (qsolog.js comes later in the page: no consts here)
+  document.getElementById('qsoLogSec').classList.toggle('qso-editable', txAuthenticated);
+  if (!txAuthenticated) document.querySelectorAll('#qsoLogBody tr.qso-edit').forEach((row) => row.remove());
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
@@ -956,7 +961,8 @@ txConnect.addEventListener('click', () => {
     if (!state.auth) {
       socket.close();
     } else if (!txHeartbeat) {
-      txHeartbeat = setInterval(() => {
+      // pageInterval (audio.js): the heartbeat keeps its pace with the page in the background
+      txHeartbeat = pageInterval(() => {
         sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
         if (ft8Armed && !txStopping && level !== ft8SentLevel) {
@@ -974,7 +980,7 @@ txConnect.addEventListener('click', () => {
     txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
   });
   socket.addEventListener('close', () => {
-    clearInterval(txHeartbeat);
+    clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;
     pass = '';

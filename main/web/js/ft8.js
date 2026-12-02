@@ -120,8 +120,9 @@ function ft8FeedAudio(f, samples, inRate) {
   }
 }
 
-// FT8 Sync & Period Tracking (15s UTC Interval)
-setInterval(() => {
+// FT8 Sync & Period Tracking (15s UTC Interval). Paced by pageInterval (audio.js), which keeps running with the
+// page in the background: the quick pass has to start within about a second of its time.
+pageInterval(() => {
   const now = new Date();
   const sec = now.getUTCSeconds() + now.getUTCMilliseconds() / 1000;
   const periodSec = sec % FT8_PERIOD_SEC;
@@ -395,6 +396,10 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
     <td class="ft8-country"></td>
   `;
   ft8ShowCountry(tr.lastElementChild, ft8SenderCall(msg));
+  // Worked today on this band (a logged QSO): greyed and struck out (qsolog.js)
+  tr.dataset.ft8Call = ft8SenderCall(msg);
+  tr.dataset.ft8Band = ft8BandOf(dial);
+  if (qsoWorkedToday(tr.dataset.ft8Call, tr.dataset.ft8Band)) tr.classList.add('ft8-worked');
 
   const cq = /^CQ(?: [A-Z]{1,4}| [0-9]{3})? ([A-Z0-9/]+)(?: [A-R]{2}[0-9]{2})?$/.exec(msg);
   if (cq && /[0-9]/.test(cq[1])) {
