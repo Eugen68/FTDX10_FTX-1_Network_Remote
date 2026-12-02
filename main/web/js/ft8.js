@@ -264,6 +264,36 @@ function ft8ShowCountry(td, call) {
   }
 }
 
+// The list, newest on top, in blocks per 15 s slot as WSJT-X shows them: each block starts with a separator
+// row carrying the slot's UTC, and the decodes (and our transmission) of that slot go under it.
+const FT8_LIST_ROWS = 120;
+// Seconds of "HH:MM:SS"; later() also works across midnight (slots on the list are minutes apart, not hours)
+const ft8UtcSec = (utc) => { const [h, m, sec] = utc.split(':').map(Number); return h * 3600 + m * 60 + sec; };
+const ft8Later = (a, b) => { const d = ft8UtcSec(a) - ft8UtcSec(b); return d > 43200 ? false : d < -43200 ? true : d > 0; };
+function ft8InsertRow(f, tr, utc) {
+  // The slot's separator: already on the list (our transmission comes before the decode of the slot
+  // before it finishes), or a new one placed by time, newest on top
+  const seps = [...f.msgBody.querySelectorAll('tr.ft8-slot-sep')];
+  let head = seps.find((h) => h.dataset.utc === utc);
+  if (!head) {
+    head = document.createElement('tr');
+    head.className = 'ft8-slot-sep';
+    head.dataset.utc = utc;
+    const td = document.createElement('td');
+    td.colSpan = f.msgBody.closest('table').tHead.rows[0].cells.length;
+    td.textContent = utc;
+    head.appendChild(td);
+    const older = seps.find((h) => ft8Later(utc, h.dataset.utc));
+    f.msgBody.insertBefore(head, older || null);
+  }
+  f.msgBody.insertBefore(tr, head.nextSibling);
+  while (f.msgBody.children.length > FT8_LIST_ROWS) f.msgBody.removeChild(f.msgBody.lastChild);
+  // A separator left alone at the bottom (its decodes trimmed) goes too
+  while (f.msgBody.lastChild && f.msgBody.lastChild.classList?.contains('ft8-slot-sep')) {
+    f.msgBody.removeChild(f.msgBody.lastChild);
+  }
+}
+
 // One of our own transmissions, as a red row on top of the decode list of the receiver we transmit on
 // (SUB on the FTX-1 in split, MAIN otherwise): slot UTC, "TX" for dB, the audio Hz and the message.
 function ft8ShowOwnTx(message, hz) {
@@ -284,8 +314,7 @@ function ft8ShowOwnTx(message, hz) {
     td.textContent = text;
     tr.appendChild(td);
   }
-  f.msgBody.insertBefore(tr, f.msgBody.firstChild);
-  while (f.msgBody.children.length > 80) f.msgBody.removeChild(f.msgBody.lastChild);
+  ft8InsertRow(f, tr, new Date(slotMs).toISOString().substr(11, 8));
 }
 
 // FT8 messages come off the air, so they are untrusted: escape everything that is put into markup
@@ -363,12 +392,7 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
     });
     tr.children[5].replaceChildren(answer);   // the Message cell (Country follows it)
   }
-  f.msgBody.insertBefore(tr, f.msgBody.firstChild);
-
-  // Keep maximum 80 messages in list
-  while (f.msgBody.children.length > 80) {
-    f.msgBody.removeChild(f.msgBody.lastChild);
-  }
+  ft8InsertRow(f, tr, utc);
 
   ft8PublishSpot(f, msg, db, dial);
   const q = ft8LogDecoded(msg, db, utc);

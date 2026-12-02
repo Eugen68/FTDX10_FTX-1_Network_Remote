@@ -812,9 +812,21 @@
     transition: width 0.1s linear;
   }
   .ft8-list-container {
-    max-height: 105px;
+    height: 230px;            /* drag the bottom edge to make it taller or shorter */
+    min-height: 90px;
+    resize: vertical;
     overflow-y: auto;
     font-size: .68rem;
+  }
+  /* A slot's block starts with its UTC, as WSJT-X separates its periods */
+  .ft8-table tr.ft8-slot-sep td {
+    padding: .25rem .35rem .1rem;
+    color: #64748b;
+    font-weight: 600;
+    letter-spacing: .05em;
+    border-top: 1px solid #334155;
+    border-bottom: 1px dashed #1e293b;
+    background: #0a1222;
   }
   .ft8-table {
     width: 100%;

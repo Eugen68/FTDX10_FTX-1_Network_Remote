@@ -731,6 +731,12 @@ are the specification values published by WSJT-X / ft8_lib, used as they are.
 
 This project would not exist without the contributions of those who came before. We are deeply grateful to all the developers.
 
+### Decode list
+
+The list is taller (230 px; drag its bottom edge to resize it) and, as in WSJT-X, grouped by 15 s slot, newest on
+top: each slot starts with a separator row showing its UTC, and that slot's decodes and your own transmission
+are under it.
+
 ### Country column
 
 The decode list shows the **Country** (DXCC entity) of the station that sent each message: the caller of a
