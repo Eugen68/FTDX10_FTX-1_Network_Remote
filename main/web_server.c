@@ -809,7 +809,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     usb_audio_format_t fmt;
     char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112];   // + cat_last_rejected, usb_last_loss / usb_last_reset
+              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics
     int n;
     if (usb_audio_get_format(&fmt)) {
         n = snprintf(json, sizeof(json),
@@ -855,7 +855,8 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
                       "\"rej\":{\"length\":%lu,\"not_ftdx10\":%lu,\"vfo_copies\":%lu,\"vfo_range\":%lu,"
-                      "\"span\":%lu,\"cat\":%lu},\"clients\":%lu}",
+                      "\"span\":%lu,\"cat\":%lu},\"clients\":%lu,"
+                      "\"lens\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu],\"gap_ms\":[%lu,%lu],\"short_run\":%lu,\"resyncs\":%lu}",
                       https_identity_covers_ip() ? "true" : "false", https_identity_fingerprint(), https_identity_source(),
                       (unsigned long)s_boot_id, (unsigned long)(esp_timer_get_time() / 1000000),
                       (unsigned long)esp_get_free_heap_size(),
@@ -878,7 +879,12 @@ static esp_err_t status_handler(httpd_req_t *req)
                       acc.age_ms == UINT32_MAX ? -1L : (long)acc.age_ms, (unsigned long)acc.last_len, acc_reason,
                       (unsigned long)acc.rej[1], (unsigned long)acc.rej[2], (unsigned long)acc.rej[3],
                       (unsigned long)acc.rej[4], (unsigned long)acc.rej[5], (unsigned long)acc.rej[6],
-                      (unsigned long)atomic_load(&s_scope_clients));
+                      (unsigned long)atomic_load(&s_scope_clients),
+                      (unsigned long)acc.lens[0], (unsigned long)acc.lens[1], (unsigned long)acc.lens[2],
+                      (unsigned long)acc.lens[3], (unsigned long)acc.lens[4], (unsigned long)acc.lens[5],
+                      (unsigned long)acc.lens[6], (unsigned long)acc.lens[7],
+                      (unsigned long)acc.gap_min_ms, (unsigned long)acc.gap_max_ms,
+                      (unsigned long)acc.short_run, (unsigned long)acc.resyncs);
     }
     if (n > 0 && (size_t)n < sizeof(json)) {
         usb_audio_output_format_t output;
