@@ -9,6 +9,43 @@ const qsoLogCount = document.getElementById('qsoLogCount');
 const QSO_LOG_SHOWN = 100;
 let qsoLogRetry = null;
 
+// ---- Worked today: calls with a logged (so completed) QSO on this UTC day, per band, from the board's log. The
+// decode list greys and strikes out their messages on that band, as WSJT-X marks stations already worked.
+const qsoWorked = new Set();   // "YYYYMMDD|band|CALL"
+let qsoWorkedLoaded = false;
+const qsoUtcDay = () => new Date().toISOString().slice(0, 10).replace(/-/g, '');
+
+function qsoWorkedAdd(call, band, date) {
+  if (call && band && date) qsoWorked.add(`${date}|${band.toLowerCase()}|${call.toUpperCase()}`);
+}
+
+function qsoWorkedToday(call, band) {
+  return !!call && !!band && qsoWorked.has(`${qsoUtcDay()}|${band}|${call}`);
+}
+
+// Mark (or unmark) the decode rows: each keeps the sender's call and band
+function qsoWorkedMarkRows() {
+  document.querySelectorAll('tr[data-ft8-call]').forEach((tr) => {
+    tr.classList.toggle('ft8-worked', qsoWorkedToday(tr.dataset.ft8Call, tr.dataset.ft8Band));
+  });
+}
+
+function qsoWorkedFromRecords(records) {
+  qsoWorked.clear();
+  for (const r of records || []) {
+    const f = adifFields(r.a);
+    qsoWorkedAdd(f.CALL, f.BAND, f.QSO_DATE);
+  }
+  qsoWorkedLoaded = true;
+  qsoWorkedMarkRows();
+}
+
+// A QSO the board has just stored (the POST /log body): marked at once, without reading the log back
+function qsoWorkedLogged(body) {
+  qsoWorkedAdd(body.call, ft8BandOf(body.freq), String(body.on || '').slice(0, 8));
+  qsoWorkedMarkRows();
+}
+
 // The fields of one ADIF record: {CALL: 'EY7BP', ...}
 function adifFields(record) {
   const out = {};
@@ -69,17 +106,22 @@ function qsoLogRender(d) {
 async function qsoLogLoad() {
   clearTimeout(qsoLogRetry);
   qsoLogRetry = null;
-  if (!qsoLogSec.open) return;
+  // Read while the panel is open, and once for the worked-today marks even when it is closed
+  if (!qsoLogSec.open && qsoWorkedLoaded) return;
   try {
-    const res = await fetch('/log.json?last=' + QSO_LOG_SHOWN, { cache: 'no-store', signal: AbortSignal.timeout(8000) });
+    // The newest 200 QSOs (the board's maximum) cover a day of FT8; the panel shows the last 100 of them
+    const res = await fetch('/log.json?last=200', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 503) {
-      qsoLogRetry = setTimeout(qsoLogLoad, 3000);
+      // Transmitting: the board does not read flash now. Try again after the frame, not during the next one
+      qsoLogRetry = setTimeout(qsoLogLoad, qsoLogSec.open ? 3000 : 15000);
       return;
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
-    qsoLogRender(await res.json());
+    const d = await res.json();
+    qsoWorkedFromRecords(d.records);
+    if (qsoLogSec.open) qsoLogRender({ count: d.count, records: (d.records || []).slice(-QSO_LOG_SHOWN) });
   } catch (e) {
-    qsoLogCount.textContent = '· log unavailable';
+    if (qsoLogSec.open) qsoLogCount.textContent = '· log unavailable';
   }
 }
 
