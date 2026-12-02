@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -83,7 +83,8 @@ int main(void)
     assert(strcmp(ft8_tx_status(1).clock, "sntp") == 0);
 
     assert(!*ft8_tx_arm(1, "CQ K1ABC FN42", 1500, false, -24));
-    for (unsigned count = 0; count < SLOT_LIMIT; ++count) {
+    // No repeat limit: the armed message goes on until Halt (here 6 frames, more than the old limit of 3).
+    for (unsigned count = 0; count < 6; ++count) {
         const int64_t slot = kick();
         assert(state.phase == TX_KEYED && keyed == count + 1);
         assert(feed_at == slot + FT8_TX_AUDIO_US - 45000LL);
@@ -94,7 +95,9 @@ int main(void)
         assert(state.phase == TX_IDLE && s_job.finishing);
         ft8_tick();
     }
-    assert(!s_job.owner && strcmp(s_job.reason, "FT8 transmission limit reached") == 0);
+    assert(s_job.owner == 1 && s_job.sent == 6 && ft8_tx_status(1).sent == 6);
+    ft8_tx_halt(1, "Halted");
+    assert(!s_job.owner);
     assert(!*ft8_tx_arm(1, "CQ K1ABC FN42", 1500, true, -24));
     ft8_tx_halt(2, "Wrong owner");
     assert(s_job.owner == 1);
@@ -107,7 +110,7 @@ int main(void)
     kick();
     assert(state.phase == TX_IDLE && s_job.finishing);
     ft8_tick();
-    assert(s_job.remaining == 2 && s_job.slot == 0);
+    assert(s_job.sent == 0 && s_job.slot == 0);   // a missed slot is not counted
     miss = false;
     kick();
     assert(state.phase == TX_KEYED);
@@ -152,5 +155,5 @@ int main(void)
     assert(pcm[6] >= gain - 2 && pcm[6] == pcm[7]);
     ft8_tx_halt(1, "Done");
     free(s_pcm);
-    puts("FT8 clock selection, ownership, slot limit, late schedule and fail-safe stops passed");
+    puts("FT8 clock selection, ownership, no repeat limit, late schedule and fail-safe stops passed");
 }

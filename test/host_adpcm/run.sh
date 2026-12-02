@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 # The board's ADPCM encoder (main/adpcm.c) against the page's decoder (main/web/). Needs gcc and Node.
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)

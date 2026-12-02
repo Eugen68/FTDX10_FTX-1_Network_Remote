@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // The browser's saved audio-device selection survives a USB port/device-id change.
 const assert = require('node:assert/strict');
 const fs = require('node:fs');

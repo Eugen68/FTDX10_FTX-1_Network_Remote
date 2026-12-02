@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /* Checking and reading one FTDX10 ACC scope frame (acc_frame.c) */

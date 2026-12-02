@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# The browser FT8 decoder: ft8-rs (WSJT-X 3.0.1 via ft8ts, GPL-3.0) built for WebAssembly, with an allocator
+# for the page. Build: tools/ft8_wasm/build.sh -> main/ft8.wasm
+[package]
+name = "ft8-wasm"
+version = "0.1.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+ft8-ffi = { git = "https://github.com/Eugen68/ft8-rs", rev = "b7e4909c578cc7db95b416d10565becb3a011028" }
+
+[profile.release]
+opt-level = 3
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true
+
+[workspace]

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include <inttypes.h>
 #include "tx.h"
 #include "app_config.h"

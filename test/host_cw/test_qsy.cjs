@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // CW decoder, new line at QSY: cwTrackRx sends one 'qsy' to the worker when a receiver that decodes CW
 // changes mode or moves CW_QSY_BREAK_HZ or more (small tuning steps add up), and none otherwise.
 const assert = require('node:assert/strict');

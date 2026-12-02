@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // ============================================================================
 // FT8 Full-Stack Real-Time Browser-Side Decoder Module
 // JavaScript implementation written for this project, with the specifications and
@@ -136,27 +136,89 @@ setInterval(() => {
       f.decodedInPeriod = true;
       runFt8Decode(f, now, periodSec);
     } else if (periodSec < 2.0) {
-      f.decodedInPeriod = false;
+      f.decodedInPeriod = f.quickInPeriod = false;
+    }
+    // Quick pass of an automatic QSO, in the other station's slots: see ft8QuickPass()
+    const quick = f.enabled && !f.quickInPeriod && !f.decodedInPeriod ? ft8QuickPass(now, periodSec) : null;
+    if (quick) {
+      f.quickInPeriod = true;
+      runFt8Decode(f, now, periodSec, quick);
     }
   });
 }, 100);
 
 // Hand the slot audio to the decoder worker (see <script id="ft8-worker-src"> at the end of the page).
 let ft8Worker = null;
+let ft8Engine = 'built-in';
+function ft8ShowEngine() {
+  ft8Chans.forEach((f) => { f.syncBadge.title = 'FT8 decoder: ' + ft8Engine; });
+}
+
+// A priori information for the WSJT-X decoder, as WSJT-X gives it: our call, the QSO partner and which
+// message we send (progress 0 CQ / none, 1 call with grid, 2 report, 3 R+report, 4 RRR / RR73, 5 73).
+function ft8ApContext() {
+  const my = ft8Tx.Call.value.trim().toUpperCase();
+  if (!FT8_CALL_RE.test(my)) return null;
+  const q = ft8Qso && !ft8Qso.done ? ft8Qso : null;
+  const extra = (ft8Armed || ft8Pending) && !ft8ArmedMessage.startsWith('CQ ') ? ft8ArmedMessage.split(' ')[2] || '' : '';
+  const progress = !extra ? 0 : extra === '73' ? 5 : extra === 'RR73' || extra === 'RRR' ? 4
+    : /^R[+-]\d+$/.test(extra) ? 3 : /^[+-]\d+$/.test(extra) ? 2 : 1;
+  const tx = ft8Tx.Hz.valueAsNumber || 1500;
+  return { my, dx: q ? q.call : '', progress, rxHz: q && q.dxHz ? q.dxHz : tx, txHz: tx };
+}
+
 function ft8GetWorker() {
   if (ft8Worker) return ft8Worker;
   const src = document.getElementById('ft8-worker-src').textContent;
   ft8Worker = new Worker(URL.createObjectURL(new Blob([src], { type: 'text/javascript' })));
+  // The WSJT-X decoder (ft8-rs, WebAssembly) from the board; until it has loaded, or without it, the
+  // built-in decoder runs.
+  fetch('/ft8.wasm', { cache: 'no-cache' }).then((r) => r.ok ? r.arrayBuffer() : Promise.reject(new Error(r.status)))
+    .then((buf) => ft8Worker.postMessage({ wasm: buf }, [buf]))
+    .catch(() => { ft8Engine = 'built-in (ft8.wasm not loaded)'; ft8ShowEngine(); });
   ft8Worker.onmessage = (e) => {
     const r = e.data;
+    if (r.engine) {
+      ft8Engine = r.engine + (r.error ? ` (${r.error})` : '');
+      ft8ShowEngine();
+      return;
+    }
     const f = ft8Chans[r.idx];
+    if (r.quick) {
+      // Quick pass: only the replies to us drive the automatic QSO; the full decode fills the list later
+      const me = ft8Tx.Call.value.trim().toUpperCase();
+      for (const m of r.results) {
+        if (!me || m.msg.split(' ')[0] !== me) continue;
+        const q = ft8LogDecoded(m.msg, m.snr, r.utc);
+        if (q) { q.dxHz = m.freq; q.dxDt = m.dt; }
+        ft8AutoSequence(q, m.msg);
+      }
+      return;
+    }
     for (const m of r.results) addFt8Message(f, r.utc, m.snr, m.dt, m.freq, m.msg, r.dialHz);
   };
   ft8Worker.onerror = (e) => { console.error('FT8 worker error:', e.message); };
   return ft8Worker;
 }
 
-function runFt8Decode(f, utcDate, periodSec) {
+// The quick pass of an automatic QSO (as WSJT-X decodes its QSO partner first). The full decode runs at
+// 14.0 s and takes 1-2 s, so a reply was only known about a second into our own slot and our next message
+// went out 30 s later. In the other station's slots, as soon as its last data symbol (72, ends 12.02 s +
+// its DT) has arrived, a short decode of its frequency (+/- 80 Hz; the whole band, fewer candidates, while
+// our CQ waits for a caller) finds the reply in time for the board to prepare our next frame.
+const FT8_QUICK_DATA_END = 0.5 + 72 * 0.16;
+function ft8QuickPass(now, periodSec) {
+  if (!ft8Auto || !txAuthenticated || !ft8Tx.Auto.checked) return null;
+  const odd = Math.floor(now.getTime() / (FT8_PERIOD_SEC * 1000)) % 2 === 1;
+  if (odd === (ft8Tx.Slot.value === 'odd')) return null;          // our own slot: nothing to hear
+  const q = ft8Qso && !ft8Qso.done ? ft8Qso : null;
+  const dt = q && Number.isFinite(q.dxDt) ? q.dxDt : (ft8DtMedianValue ?? 0.5);
+  const at = Math.min(13.9, Math.max(12.3, FT8_QUICK_DATA_END + Math.max(0, dt) + 0.15));
+  if (periodSec < at || periodSec >= 14.0) return null;
+  return q && q.dxHz ? { fMin: q.dxHz - 80, fMax: q.dxHz + 80, maxCand: 6 } : { maxCand: 40 };
+}
+
+function runFt8Decode(f, utcDate, periodSec, quick = null) {
   // Snapshot 15.0 seconds of contiguous audio aligned precisely to second 0.0 of this cycle
   const samplesSinceSlotStart = Math.round(periodSec * FT8_SAMPLE_RATE);
   const slotStartIdx = (f.ringIdx - samplesSinceSlotStart + FT8_SLOT_SAMPLES) % FT8_SLOT_SAMPLES;
@@ -171,7 +233,59 @@ function runFt8Decode(f, utcDate, periodSec) {
 
   const slotStartMs = Math.floor(utcDate.getTime() / (FT8_PERIOD_SEC * 1000)) * (FT8_PERIOD_SEC * 1000);
   const utc = new Date(slotStartMs).toISOString().substr(11, 8);
-  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio }, [audio.buffer]);
+  ft8GetWorker().postMessage({ idx: f.idx, utc, dialHz: rxFreq(f.idx), audio, quick: !!quick, opts: quick || {},
+                               slotMs: slotStartMs, ap: ft8ApContext() }, [audio.buffer]);
+}
+
+// The station that sent a decoded message: the caller of a CQ ("CQ [DX|NA|123] CALL [GRID]"), otherwise the
+// second word ("TO FROM ..."). Hashed calls ("<...>") and free text give none.
+function ft8SenderCall(msg) {
+  const w = msg.split(' ');
+  const isCall = (t) => /^[A-Z0-9/]{3,}$/.test(t || '') && /[0-9]/.test(t) && /[A-Z]/.test(t);
+  if (w[0] === 'CQ') return isCall(w[1]) ? w[1] : isCall(w[2]) ? w[2] : '';
+  return w.length >= 2 ? w[1] : '';
+}
+
+// Country column: the DXCC entity from cty.dat (the same verified file CW and RTTY use, fetched once and
+// cached). Rows decoded before it has loaded are filled in when it arrives.
+function ft8CountryOf(call) {
+  if (!call || !/^[A-Z0-9/]{3,}$/.test(call) || !/[0-9]/.test(call)) return null;
+  return hamCallData && hamCallData.cty ? hamCallData.cty.lookup(call) : null;
+}
+function ft8ShowCountry(td, call) {
+  td.dataset.call = call || '';
+  const e = ft8CountryOf(call);
+  td.textContent = e ? e.name : '';
+  td.title = e ? `${e.name} · ${e.continent} · CQ ${e.cqZone} · ITU ${e.ituZone}` : '';
+  if (!e && call && !hamCallData && hamCallLoadState === 'idle') {
+    hamCallEnsureData()?.then(() => document.querySelectorAll('.ft8-country').forEach((c) => {
+      if (!c.textContent) ft8ShowCountry(c, c.dataset.call);
+    }));
+  }
+}
+
+// One of our own transmissions, as a red row on top of the decode list of the receiver we transmit on
+// (SUB on the FTX-1 in split, MAIN otherwise): slot UTC, "TX" for dB, the audio Hz and the message.
+function ft8ShowOwnTx(message, hz) {
+  const f = ft8Chans[catTxVfo === 'sub' && !document.body.classList.contains('single-rx') ? 1 : 0];
+  if (!f || !message) return;
+  if (f.emptyRow.parentNode) f.emptyRow.parentNode.removeChild(f.emptyRow);
+  const slotMs = Math.floor(Date.now() / (FT8_PERIOD_SEC * 1000)) * FT8_PERIOD_SEC * 1000;
+  const dial = catTxVfo === 'sub' ? curFreqSub : curFreqMain;
+  const tr = document.createElement('tr');
+  tr.className = 'ft8-own-tx';
+  tr.title = 'Your transmission';
+  const cells = [new Date(slotMs).toISOString().substr(11, 8), 'TX', '', dial > 0 ? (dial / 1e6).toFixed(3) : '--',
+                 String(hz), message];
+  const columns = f.msgBody.closest('table').tHead.rows[0].cells.length;
+  while (cells.length < columns) cells.push('');
+  for (const text of cells) {
+    const td = document.createElement('td');
+    td.textContent = text;
+    tr.appendChild(td);
+  }
+  f.msgBody.insertBefore(tr, f.msgBody.firstChild);
+  while (f.msgBody.children.length > 80) f.msgBody.removeChild(f.msgBody.lastChild);
 }
 
 // FT8 messages come off the air, so they are untrusted: escape everything that is put into markup
@@ -189,12 +303,17 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   if (msg.startsWith('CQ')) msgClass = 'ft8-msg-cq';
   else if (msg.includes(' 73') || msg.includes(' RR73')) msgClass = 'ft8-msg-73';
   else if (msg.includes(' +') || msg.includes(' -') || msg.includes(' R+')) msgClass = 'ft8-msg-report';
+  // A station calling us (the message starts with our call): its own colour, as WSJT-X marks them
+  const myCall = ft8Tx.Call.value.trim().toUpperCase();
+  const toMe = !!myCall && msg.split(' ')[0] === myCall;
+  if (toMe) tr.className = 'ft8-to-me';
 
   const dial = dialHz > 0 ? dialHz : 0;
   const dialStr = dial > 0 ? (dial / 1e6).toFixed(3) : '--';
   const rfTitle = dial > 0 ? `RF: ${((dial + freq) / 1e6).toFixed(6)} MHz (${(dial / 1e6).toFixed(3)} MHz + ${freq} Hz)` : `Audio: ${freq} Hz`;
 
   ft8NoteRawDt(utc, dt);
+  const rawDt = dt;
   dt = dt - ft8DtCorrection();
   tr.innerHTML = `
     <td>${escapeHtml(utc)}</td>
@@ -203,7 +322,9 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
     <td style="color:#38bdf8; font-weight:600;" title="${escapeHtml(rfTitle)}">${escapeHtml(dialStr)}</td>
     <td title="${escapeHtml(rfTitle)}">${escapeHtml(freq)}</td>
     <td class="${msgClass}">${escapeHtml(msg)}</td>
+    <td class="ft8-country"></td>
   `;
+  ft8ShowCountry(tr.lastElementChild, ft8SenderCall(msg));
 
   const cq = /^CQ(?: [A-Z]{1,4}| [0-9]{3})? ([A-Z0-9/]+)(?: [A-R]{2}[0-9]{2})?$/.exec(msg);
   if (cq && /[0-9]/.test(cq[1])) {
@@ -221,9 +342,26 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
         return;
       }
       ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
-      ft8Tx.Message.focus();
+      if (!ft8Tx.Auto.checked) ft8Tx.Message.focus();
+      const cqGrid = msg.split(' ').pop();
+      ft8Qso = null;
+      const q = ft8QsoWith(cq[1]);
+      q.grid = FT8_GRID_RE.test(cqGrid) ? cqGrid : '';
+      q.dxOdd = ft8SlotIsOdd(utc);
+      ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
+      showFt8Qso();
+      if (ft8Tx.Auto.checked) {
+        // As a double click in WSJT-X: answer at once and run the QSO automatically
+        ft8Auto = true;
+        ft8AutoNext = '';
+        ft8NoReply = 0;
+        showFt8Next(ft8Tx.Message.value);
+        ft8ArmMessage(ft8Tx.Message.value.trim().toUpperCase());
+      } else {
+        showFt8Next(ft8Tx.Message.value);
+      }
     });
-    tr.lastElementChild.replaceChildren(answer);
+    tr.children[5].replaceChildren(answer);   // the Message cell (Country follows it)
   }
   f.msgBody.insertBefore(tr, f.msgBody.firstChild);
 
@@ -233,6 +371,9 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
   }
 
   ft8PublishSpot(f, msg, db, dial);
+  const q = ft8LogDecoded(msg, db, utc);
+  if (q) { q.dxHz = freq; q.dxDt = rawDt; }   // where and when to listen for its next frame (quick pass)
+  ft8AutoSequence(q, msg);
 }
 
 // Serve shared choices from the board. Send only edited fields so two clients

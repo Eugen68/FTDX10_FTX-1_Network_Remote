@@ -1,4 +1,4 @@
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 """Gzip one file for the firmware (deterministic: no name, no time), used by main/CMakeLists.txt."""
 import gzip
 import sys

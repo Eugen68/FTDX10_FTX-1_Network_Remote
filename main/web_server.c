@@ -1,5 +1,5 @@
 /*
- * SPDX-License-Identifier: MIT
+ * SPDX-License-Identifier: GPL-3.0-only
  */
 
 /*
@@ -44,6 +44,8 @@
 #include "usb_audio.h"
 #include "web_auth.h"
 #include "ui_prefs.h"
+#include "qso_adif.h"
+#include "qso_log.h"
 #include "nvs.h"
 #include "web_server.h"
 
@@ -80,6 +82,8 @@ extern const uint8_t index_html_gz_start[] asm("_binary_index_html_gz_start");
 extern const uint8_t index_html_gz_end[] asm("_binary_index_html_gz_end");
 extern const uint8_t map_html_gz_start[] asm("_binary_map_html_gz_start");
 extern const uint8_t map_html_gz_end[] asm("_binary_map_html_gz_end");
+extern const uint8_t ft8_wasm_gz_start[] asm("_binary_ft8_wasm_gz_start");
+extern const uint8_t ft8_wasm_gz_end[] asm("_binary_ft8_wasm_gz_end");
 // Self-signed certificate and key (embedded as NUL-terminated PEM, the terminator is part of the length)
 extern const uint8_t servercert_pem_start[] asm("_binary_servercert_pem_start");
 extern const uint8_t servercert_pem_end[] asm("_binary_servercert_pem_end");
@@ -689,6 +693,24 @@ static esp_err_t tx_mic_handler(httpd_req_t *req)
     return httpd_resp_send(req, tx_mic_js_start, tx_mic_js_end - tx_mic_js_start - 1);
 }
 
+/* GET /ft8.wasm: the FT8 decoder (ft8-rs, GPL-3.0) for the page's worker. Gzipped only (every browser that
+ * runs WebAssembly accepts it); cached like the page, by firmware version and build. */
+static esp_err_t ft8_wasm_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    const char *etag = page_etag();
+    httpd_resp_set_hdr(req, "ETag", etag);
+    httpd_resp_set_hdr(req, "Cache-Control", "no-cache");
+    httpd_resp_set_type(req, "application/wasm");
+    if (request_header_has(req, "If-None-Match", etag)) {
+        httpd_resp_set_status(req, "304 Not Modified");
+        return httpd_resp_send(req, NULL, 0);
+    }
+    httpd_resp_set_hdr(req, "Content-Encoding", "gzip");
+    return httpd_resp_send(req, (const char *)ft8_wasm_gz_start, ft8_wasm_gz_end - ft8_wasm_gz_start);
+}
+
 static esp_err_t map_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
@@ -929,10 +951,10 @@ static esp_err_t status_handler(httpd_req_t *req)
         const ft8_audio_stats_t audio = usb_audio_ft8_stats();
         n--;
         n += snprintf(json + n, sizeof(json) - n,
-                      ",\"ft8_tx\":{\"armed\":%s,\"remaining\":%u,\"clock\":\"%s\","
+                      ",\"ft8_tx\":{\"armed\":%s,\"sent\":%u,\"clock\":\"%s\","
                       "\"age_ms\":%" PRId64 ",\"offset_ms\":%" PRId64 ",\"rtt_ms\":%u,\"usb_lead_ms\":%u,"
                       "\"preparing\":%s,\"prepare_ms\":%u,\"reason\":\"%s\",\"audio\":{\"max_task_gap_us\":%u,\"late_threshold_us\":%u",
-                      ft8.armed ? "true" : "false", ft8.remaining, ft8.clock, ft8.age_ms,
+                      ft8.armed ? "true" : "false", ft8.sent, ft8.clock, ft8.age_ms,
                       ft8.offset_ms, ft8.rtt_ms, ft8.lead_ms,
                       ft8.preparing ? "true" : "false", ft8.prepare_ms, ft8.reason, audio.max_task_gap_us, USB_FT8_LATE_GAP_US);
         const struct { const char *name; ft8_audio_event_t event; } events[] = {
@@ -1555,7 +1577,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                            "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
                            "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
                            "\"alc_raw\":%u,\"alc_valid\":%s, "
-                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_remaining\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
+                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
                            phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
                            state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
                            usb_audio_rx_paused() ? "true" : "false", tx_vfo,
@@ -1563,7 +1585,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                            error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
                            state.alc_raw, state.alc_valid ? "true" : "false",
                            ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
-                           ft8.remaining, ft8.reason, ft8.clock);
+                           ft8.sent, ft8.reason, ft8.clock);
     if (n < 0 || (size_t)n >= sizeof(json)) {
         return ESP_FAIL;
     }
@@ -1869,6 +1891,78 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
         nvs_close(handle);
     }
     return send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+}
+
+static esp_err_t send_log_stats(httpd_req_t *req)
+{
+    unsigned count;
+    size_t bytes;
+    qso_log_stats(&count, &bytes);
+    char json[96];
+    const int n = snprintf(json, sizeof(json), "{\"ready\":%s,\"count\":%u,\"bytes\":%u,\"max_bytes\":%u}",
+                           qso_log_ready() ? "true" : "false", count, (unsigned)bytes, (unsigned)QSO_LOG_MAX_BYTES);
+    return send_json(req, json, n, sizeof(json));
+}
+
+static esp_err_t log_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    return send_log_stats(req);
+}
+
+/* POST /log: one completed FT8 QSO from the page, checked field by field and appended as an ADIF record */
+static esp_err_t log_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= QSO_ADIF_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char json[QSO_ADIF_JSON_BYTES];
+    if (!content_type_is_json(req) || !read_body(req, json, sizeof(json))) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    }
+    qso_adif_t qso;
+    char record[QSO_ADIF_RECORD_BYTES];
+    if (!qso_adif_parse(json, &qso) || qso_adif_format(&qso, record, sizeof(record)) < 0) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid QSO");
+    }
+    const esp_err_t err = qso_log_append(record);
+    if (err == ESP_ERR_NO_MEM) {
+        httpd_resp_set_status(req, "507 Insufficient Storage");
+        return httpd_resp_sendstr(req, "The QSO log is full");
+    }
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "QSO log append failed: %s", esp_err_to_name(err));
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The QSO could not be stored");
+    }
+    ESP_LOGI(TAG, "QSO logged: %s %s", qso.call, qso_adif_band(qso.freq_hz));
+    return send_log_stats(req);
+}
+
+/* GET /log.adi: the whole log as an ADIF file (header + stored records) */
+static esp_err_t log_adi_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    char buf[512];
+    const int n = qso_adif_header(FTX1_VERSION, buf, sizeof(buf));
+    if (n < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Internal error");
+    httpd_resp_set_type(req, "text/plain; charset=us-ascii");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "Content-Disposition", "attachment; filename=\"network_remote_ft8.adi\"");
+    esp_err_t err = httpd_resp_send_chunk(req, buf, n);
+    FILE *f = qso_log_open();
+    if (f) {
+        size_t got;
+        while (err == ESP_OK && (got = fread(buf, 1, sizeof(buf), f)) > 0) {
+            err = httpd_resp_send_chunk(req, buf, (ssize_t)got);
+        }
+        fclose(f);
+    }
+    return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }
 
 static esp_err_t cat_post_handler(httpd_req_t *req)
@@ -2276,7 +2370,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 20;
+    config.httpd.max_uri_handlers = 24;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2287,10 +2381,14 @@ esp_err_t web_server_start(void)
     static const httpd_uri_t uris[] = {
         {.uri = "/",           .method = HTTP_GET,  .handler = index_handler},
         {.uri = "/tx_mic.js",  .method = HTTP_GET,  .handler = tx_mic_handler},
+        {.uri = "/ft8.wasm",   .method = HTTP_GET,  .handler = ft8_wasm_handler},
         {.uri = "/map",        .method = HTTP_GET,  .handler = map_handler},
         {.uri = "/status",     .method = HTTP_GET,  .handler = status_handler},
         {.uri = "/prefs",      .method = HTTP_GET,  .handler = prefs_get_handler},
         {.uri = "/prefs",      .method = HTTP_POST, .handler = prefs_post_handler},
+        {.uri = "/log",        .method = HTTP_GET,  .handler = log_get_handler},
+        {.uri = "/log",        .method = HTTP_POST, .handler = log_post_handler},
+        {.uri = "/log.adi",    .method = HTTP_GET,  .handler = log_adi_handler},
         {.uri = "/tune",       .method = HTTP_POST, .handler = tune_post_handler},
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},

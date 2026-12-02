@@ -1,5 +1,5 @@
 #!/bin/sh
-# SPDX-License-Identifier: MIT
+# SPDX-License-Identifier: GPL-3.0-only
 set -eu
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 node "$here/test_qsy.cjs"

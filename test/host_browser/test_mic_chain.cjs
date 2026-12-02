@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test for the TX microphone chain: SSB processing, echo cancel /
 // noise suppression (reopen, deferred during TX) and the monitor.
 // Run with: sh test/host_browser/run.sh (Playwright + Chromium required).

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
 #include <stdlib.h>
 enum { MALLOC_CAP_SPIRAM = 1, MALLOC_CAP_8BIT = 2 };

@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #include "tx_swr.h"
 
 unsigned tx_swr_value(cat_rig_t rig, unsigned raw)

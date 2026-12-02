@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // The page's ADPCM decoder (cut out of the page, main/web/) against the board's encoder (main/adpcm.c, via gen.c):
 // bit-exact with the C reference decoder, the same output whatever the network splits, and a good SNR.
 const assert = require('node:assert/strict');

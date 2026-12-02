@@ -1,8 +1,8 @@
 FTX-1 Network Companion
 =======================
 
-The copyright of this project belongs to the author. The code is released under the
-MIT License (see LICENSE).
+The copyright of this project belongs to its authors. The code is released under the
+GNU General Public License, version 3 (see LICENSE); pizzamax's parts keep their MIT notice there.
 This file lists third-party material that this project is based on or refers to.
 
 
@@ -203,3 +203,17 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+9. ft8-rs, ft8ts and WSJT-X (GNU General Public License, version 3)
+-------------------------------------------------------------------
+
+main/ft8.wasm, the browser's FT8 decoder, is ft8-rs built for WebAssembly by tools/ft8_wasm (which pins the
+ft8-rs commit; its source is at the address below).
+
+  Component : ft8-rs (FT8 and FT4 decoding and encoding in Rust)
+  Source    : https://github.com/Eugen68/ft8-rs
+  Copyright : Eugen Trifu, YO9VA
+  Based on  : ft8ts by e04 (https://github.com/e04/ft8ts), a TypeScript port of the WSJT-X 3.0.1 decoder,
+              and WSJT-X by Joe Taylor (K1JT) et al. (https://wsjt.sourceforge.io/)
+  License   : GNU General Public License, version 3 (the full text is in LICENSE)

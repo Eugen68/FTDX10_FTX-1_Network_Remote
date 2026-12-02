@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 // AI noise reduction: the page's resampler (filter weights cached per fractional position) gives the same
 // samples as HamNoise's per-sample formula, and AUTO picks the CW model only in CW.
 const assert = require('node:assert/strict');

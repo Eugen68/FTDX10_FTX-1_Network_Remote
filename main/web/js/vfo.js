@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: MIT
+// SPDX-License-Identifier: GPL-3.0-only
 // VFO Frequency & Rotary Controller Logic
 let curFreqMain = 0;
 let curFreqSub = 0;

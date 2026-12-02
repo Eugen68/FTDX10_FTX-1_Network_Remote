@@ -176,9 +176,13 @@ This project implements only the features that I, a lazy ham, found necessary to
 
 ## License
 
-The code is released under the [MIT License](LICENSE) (the source files carry `SPDX-License-Identifier: MIT`).
-The parts written by pizzamax are distributed under the MIT License with his permission, keeping his copyright notice in `LICENSE` (see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)).
-When you redistribute it or publish a modified version, keep the `LICENSE` file with its copyright lines.
+The code is released under the [GNU General Public License, version 3](LICENSE) (GPL-3.0-only; the source files
+carry `SPDX-License-Identifier: GPL-3.0-only`). Releases up to 1 December 2026 were MIT and remain so.
+The move to the GPL lets the page use GPL decoders derived from WSJT-X, such as [ft8-rs](https://github.com/Eugen68/ft8-rs).
+The parts written by pizzamax were received under the MIT License, which allows this; his MIT notice and copyright line are
+kept in `LICENSE` (see [`docs/PERMISSIONS.md`](docs/PERMISSIONS.md)).
+When you redistribute it or publish a modified version, keep the `LICENSE` file with its copyright lines and give
+the source code under the same license.
 
 Part of this project follows the structure of the example code of Espressif's `usb_host_uac` component (Apache License 2.0, the USB Host task in [`main/usb_audio.c`](main/usb_audio.c)), and that part remains under the Apache License 2.0. Details are in [`NOTICE`](NOTICE).
 Third-party components fetched at build time (the ESP-IDF and the components under `managed_components`) keep their own licenses. For the projects the FT8 decoder refers to, see "About the FT8 decoder". The CW decoder is a port of DeepCW (MIT License), see "CW decoder"; the AI noise reduction uses HamNoise (MIT License), see "AI noise reduction".
@@ -360,7 +364,7 @@ Set at least these three.
 
 1. Enter `1`, then the Wi-Fi SSID.
 2. Enter `2`, then the Wi-Fi password (shown masked).
-3. Enter `0`, then the **web password** (at least 12 characters; this is the password you use to log in from the browser).
+3. Enter `0`, then the **web password** (at least 6 characters; this is the password you use to log in from the browser).
 
 Then set the following as needed.
 
@@ -479,8 +483,9 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
   VFO-B but leave the receiver on VFO-A's frequency.) The page also follows the radio's own **A/B** key.
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
-  with the active one framed in green. There is no separate VFO-B card on the FTDX10: the right column is
-  **TX & RX SETTINGS** instead, with the TX panel and, under it, the AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
+  with the active one framed in green. There is no separate VFO-B card on the FTDX10: **TX & RX SETTINGS** sits in
+  the left column under the VFO-A panel (the screen and scope take the rest of the width; on a phone it follows
+  VFO-A), with the TX panel and, under it, the AF GAIN / SQL, MANUAL NOTCH, FRONT END, NOISE / DNR / DNF and WIDTH / IF SHIFT boxes.
 - FT8, the scope and recordings follow the active VFO.
 - **Remote PTT (and FT8 transmit) works on VFO-A only**: with VFO-B active the TX panel reports
   "Select VFO-A (A/B) for remote PTT", and VFO-B becoming active while transmitting releases PTT.
@@ -498,6 +503,9 @@ All of them require Basic authentication (see "Security notes" below).
 | `/` | Browser player |
 | `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
+| `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
+| `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
+| `/log.adi` | The FT8 QSO log as an ADIF file |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
@@ -697,7 +705,19 @@ per receiver. The panel shows only the parts of the chosen decoder.
 
 ## About the FT8 decoder
 
-The real-time FT8 decoder implemented in the browser ([`main/web/`](main/web/)) is based on the specifications and implementations of the following open-source projects.
+**The WSJT-X decoder (default).** The page decodes FT8 with [ft8-rs](https://github.com/Eugen68/ft8-rs), a Rust port of
+the WSJT-X 3.0.1 decoder (through e04's [ft8ts](https://github.com/e04/ft8ts)), GPL-3.0, built for WebAssembly
+([`tools/ft8_wasm`](tools/ft8_wasm), pinned to an ft8-rs commit; the binary is [`main/ft8.wasm`](main/ft8.wasm)) and served by the
+board as `/ft8.wasm` (212 KB gzipped, cached like the page). It runs at WSJT-X's "Deep" depth: belief propagation
+and OSD, three passes with signal subtraction, "CQ" a priori decoding, the stations heard 30 s earlier (a7), and
+**a priori decoding with your QSO's calls** (your call, the partner and which message you send), which finds a weak
+reply a few dB lower. On two reference recordings it decoded 36 and 20 messages where the built-in decoder found 19
+and 7, about five times faster. The FT8 header badge's tooltip names the decoder in use. To rebuild the binary:
+`tools/ft8_wasm/build.sh` (Rust with the `wasm32-unknown-unknown` target).
+
+**The built-in decoder** below runs while `/ft8.wasm` is loading, or if it cannot be loaded.
+
+The built-in real-time FT8 decoder ([`main/web/`](main/web/)) is based on the specifications and implementations of the following open-source projects.
 
 | Project | What was referred to |
 | --- | --- |
@@ -710,6 +730,14 @@ but the protocol constants (parity-check matrix, Gray code table, CRC polynomial
 are the specification values published by WSJT-X / ft8_lib, used as they are.
 
 This project would not exist without the contributions of those who came before. We are deeply grateful to all the developers.
+
+### Country column
+
+The decode list shows the **Country** (DXCC entity) of the station that sent each message: the caller of a
+CQ, otherwise the second call. It comes from `cty.dat` (AD1C / country-files.com), the same verified file CW
+and RTTY use: fetched from jsDelivr the first time it is needed, checked against its SHA-256 and cached by
+the browser. Rows decoded before it has loaded are filled in when it arrives; the tooltip adds the
+continent and the CQ / ITU zones. Without access to jsDelivr the column stays empty.
 
 ### Decoding performance settings
 
@@ -949,7 +977,7 @@ After regenerating, remove the old trusted certificate, export the new one and i
 All endpoints (`/`, `/map`, `/status`, `/cat`, `POST /reboot`, `/stream.*`, `POST /ota`) are protected by HTTP Basic authentication. Use them over HTTPS only.
 
 - Set the web ID and password with `9` (Web User ID, default `admin`) and `0` (Web Password) in the serial menu. They are stored in NVS.
-- Passwords must be at least 12 characters. IDs cannot contain `:` or spaces.
+- The web password must be at least 6 characters, the OTA password at least 12 (it can replace the firmware). IDs cannot contain `:` or spaces.
 - If no web password is set, the OTA ID / password is used instead. If neither is set, access is refused with 403 (it never opens without authentication).
 - Five failures from the same client IP lock it out for 60 seconds and return 429.
 - Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`) require the `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection.
@@ -1174,9 +1202,12 @@ Use the authenticated TX panel to enable FT8. Select USB with the station’s US
 or DATA-USB with USB modulation confirmed by CAT. On FTDX10 set **DATA MOD SOURCE = REAR** and
 **REAR SELECT = USB** in MODE PSK/DATA. On FTX-1 set **MODE DATA → MOD SOURCE = USB**.
 Set a TX time limit of at least 15 seconds.
-Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** queues up to
-three frames. Adjust **Level** while FT8 is armed or transmitting and use the **ALC** meter
-to monitor the radio. **Halt**, leaving the page or losing its heartbeat disarms TX. A decoded CQ can fill
+Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** sends the message
+in every slot of that parity until **Halt** (there is no repeat limit; the info line counts the frames
+sent; with Auto seq see "Automatic FT8 QSO"). Each frame is still keyed separately, inside the radio TX
+time limit, the heartbeat and SWR protection. Adjust **Level** while FT8 is armed or transmitting and use
+the **ALC** meter to monitor the radio. **Halt**, closing the page or losing its heartbeat disarms TX (FT8
+goes on while another window has the focus). A decoded CQ can fill
 a reply with your callsign and locator. It does not key the radio until you arm it.
 
 The board prioritizes SNTP. The authenticated browser supplies a short-lived UTC estimate when
@@ -1200,6 +1231,64 @@ and account for delay introduced by the receiver or recording path. Increase the
 playback lead by the repeatable RF lateness relative to `rf_target_utc`, in milliseconds.
 `CONFIG_FT8_FTX1_AUDIO_LEAD_MS` and `CONFIG_FT8_FTDX10_AUDIO_LEAD_MS` are independent and
 default to 20 ms. `CONFIG_FT8_NTP_SERVER` configures the SNTP server.
+
+### Automatic FT8 QSO (Auto seq)
+
+With **Auto seq** on (the default) the QSO runs by itself, as in WSJT-X. Press **Enable TX** once on your
+CQ, or click a decoded CQ (that answers at once), and the page then arms each next message itself:
+
+| They send | Next message |
+| --- | --- |
+| their locator (answering your CQ) | `DX YOURCALL -07` (their SNR as you decoded it) |
+| a report `-07` | `DX YOURCALL R-12` |
+| `R-07` | `DX YOURCALL RR73` |
+| `RR73` or `RRR` | `DX YOURCALL 73` |
+| `73` | nothing: the QSO is over |
+
+- **Slot** is set opposite to the other station.
+- A frame already on the air is never cut.
+- **Quick decode, as WSJT-X:** in the other station's slots the page decodes its frequency (± 80 Hz; while
+  your CQ waits, the whole band with fewer candidates) as soon as its last data symbol has arrived, about
+  12.2 s + the audio delay (its DT), instead of waiting for the full decode at 14 s. The reply is then known
+  around 13 s and your next message goes out in your very next slot, not 30 s later. If the quick pass misses
+  it (a very late DT), the full decode still finds it, and the message goes out one slot later as before.
+- **No answer:** a QSO message is sent at most **5 times**; then FT8 stops ("no answer from …").
+  A CQ repeats until someone answers or you press **Halt**.
+- RR73 and 73 are sent once. After RR73 the page waits for the other station's 73, or sends RR73 again
+  if it repeats its report. After 73, or 90 s with nothing to send, the automatic QSO ends.
+- The finished QSO is **logged by itself** (see "FT8 QSO log").
+- Each of your transmissions appears **in red** at the top of the decode list (slot UTC, `TX`, audio Hz,
+  message), on the receiver you transmit on.
+- Stations **calling you** (messages that start with your call) are marked in yellow on an amber background.
+- Another station calling during the QSO is not answered.
+- **Halt** stops everything. **Clear QSO** forgets the current QSO: it stops a message armed for that
+  station (not a CQ), empties the QSO and log fields and puts your CQ back in the message.
+- Without Enable TX (nothing transmitting) a caller only fills the message field; untick **Auto seq**
+  to type and arm every message yourself, and log with **Log QSO**.
+
+FT8 does not need the page in front: it keeps going while another window (a logger) has the focus or the
+page is hidden. Closing the page, losing the connection (heartbeat) or a TX safety stop still halts it.
+
+### FT8 QSO log (ADIF)
+
+The page follows the QSO in progress, as WSJT-X does: the station you answer or that answers your
+CQ, its locator, the report you send (from the message you arm) and the report you receive (from
+the decodes addressed to your call). Another station calling you does not replace a QSO under way
+(one with reports, with news in the last 3 minutes) or a finished one for a minute, the time to press
+**Log QSO**; after that a new caller takes over ("QSO with … was not logged"). Arming a new CQ gives up
+an unfinished QSO.
+When the reports have been exchanged and an RR73, RRR or 73 has gone either way, **Log QSO** turns
+green. Check or edit the call, locator and reports, then press **Log QSO**: the board stores the QSO
+as an ADIF record (FT8, band, the frequency you transmitted on, UTC start and end, your call and
+locator). Nothing is logged without that click. **New** clears the fields; you can also fill them by
+hand for a QSO the page did not follow. The fields show after TX authorization, with an FT8 decoder
+chosen.
+
+The log is kept on the board's `storage` partition (FAT), so it survives reboots and OTA updates; the
+first boot with this firmware formats that partition (it was unused; Wi-Fi and passwords stay, they
+are in NVS). **ADIF log (n)** downloads the whole log as `network_remote_ft8.adi`, ready to import
+into Log4OM or any other logger. The log holds up to 1 MB (about 4000 QSOs); beyond that **Log QSO**
+reports that it is full.
 
 
 ## Input validation and build settings

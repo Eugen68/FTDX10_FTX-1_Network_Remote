@@ -1,4 +1,4 @@
-/* SPDX-License-Identifier: MIT */
+/* SPDX-License-Identifier: GPL-3.0-only */
 #pragma once
 #include "esp_err.h"
 #include "ft8_wave.h"
@@ -12,7 +12,7 @@ typedef struct {
     int64_t age_ms;
     int64_t offset_ms;
     unsigned rtt_ms, lead_ms, prepare_ms;
-    unsigned remaining;
+    unsigned sent;   // frames keyed since the arming
 } ft8_tx_status_t;
 
 #define FT8_UTC_TEXT_SIZE 25
