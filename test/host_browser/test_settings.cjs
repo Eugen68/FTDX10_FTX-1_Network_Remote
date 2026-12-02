@@ -1,0 +1,80 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+// Browser regression test: the settings dialog. The rarely changed controls are moved into its tabs (same ids, still
+// saving), the tabs switch, About shows the board's state from /status, it closes with the button, Esc and the
+// backdrop, and on a phone it fills the screen. Run with: sh test/host_browser/run.sh
+const assert = require('node:assert/strict');
+const { chromium } = require('playwright');
+const html = require('../page.cjs');
+
+const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720, rssi: -61, int_free: 74455, int_min: 40088,
+  int_block: 31732, heap_free: 5769299, conn_opened: 21, conn_closed: 17, tls_handshake_errors: 3,
+  stream: { active: true, rate: 16000 }, acc: { enabled: true, fps: 25, clients: 1 },
+  rigctld: { enabled: true, clients: 1, port: 4532 }, yaesu_cat: { enabled: false, clients: 0, port: 4533 },
+  tx: { state: 'IDLE', reason: '' }, ft8_tx: { clock: 'sntp' } };
+
+(async () => {
+  const browser = await chromium.launch({ headless: true });
+  const errors = [];
+  const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
+  page.on('pageerror', e => errors.push(e.message));
+  await page.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    if (url.pathname === '/status') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(status) });
+    if (url.pathname.startsWith('/stream') || url.pathname === '/ft8.wasm' || url.pathname === '/scope.bin') {
+      return route.fulfill({ status: 404, body: '' });
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+  });
+  await page.goto('http://localhost/');
+  // Moved, with their ids
+  const where = await page.evaluate(() => Object.fromEntries(
+    ['vfoFontSelect', 'resetUiPrefs', 'streamRateSel', 'streamCodecSel', 'audioOutSel', 'latencySel', 'ft8TxCall', 'ft8TxGrid',
+     'decMyCall', 'micInSel', 'txPttKey', 'txMicAdpcm', 'txMicProc', 'txMicMon']
+      .map((id) => [id, document.getElementById(id).closest('.settings-pane')?.dataset.pane || 'page body'])));
+  assert.deepEqual(where, { vfoFontSelect: 'page', resetUiPrefs: 'page', streamRateSel: 'audio', streamCodecSel: 'audio',
+    audioOutSel: 'audio', latencySel: 'audio', ft8TxCall: 'ft8', ft8TxGrid: 'ft8', decMyCall: 'ft8', micInSel: 'tx',
+    txPttKey: 'tx', txMicAdpcm: 'tx', txMicProc: 'tx', txMicMon: 'tx' });
+  // Not visible until opened; the radio's controls (Hold to talk, mic gain) stay on the page
+  assert.equal(await page.isVisible('#latencySel'), false);
+  assert.equal(await page.evaluate(() => !!document.getElementById('txMicGain').closest('.settings-pane')), false);
+
+  await page.click('#btnSettings');
+  assert.equal(await page.isVisible('#vfoFontSelect'), true);
+  await page.click('.settings-tabs [data-tab="audio"]');
+  assert.equal(await page.isVisible('#latencySel'), true);
+  assert.equal(await page.isVisible('#vfoFontSelect'), false);
+  await page.selectOption('#latencySel', 'safe');                     // still saved as before
+  assert.equal(await page.evaluate(() => localStorage.getItem('ftx1.latency')), 'safe');
+  await page.click('.settings-tabs [data-tab="ft8"]');
+  await page.fill('#ft8TxCall', 'YO9VA');
+  assert.equal(await page.isVisible('#decMyCall'), true);              // whichever decoder is chosen
+  await page.click('.settings-tabs [data-tab="about"]');
+  await page.waitForFunction(() => /1\.9\.150-yo9va/.test(document.getElementById('settingsAbout').textContent));
+  const about = await page.textContent('#settingsAbout');
+  assert.match(about, /Internal RAM72\.7 KB free, lowest 39\.1 KB, largest block 31\.0 KB/);
+  assert.match(about, /NET rigctlon, 1 client, TCP 4532/);
+  assert.match(about, /Yaesu CAToff/);
+  assert.match(about, /Up1 h 2 min/);
+  await page.click('#settingsClose');
+  assert.equal(await page.evaluate(() => settingsDlg.open), false);
+  // Opens on the last tab; Esc closes it
+  await page.click('#btnSettings');
+  assert.equal(await page.isVisible('#settingsAbout'), true);
+  await page.keyboard.press('Escape');
+  assert.equal(await page.evaluate(() => settingsDlg.open), false);
+  await page.waitForFunction(() => settingsAboutTimer === null, null, { timeout: 2000 });   // no /status polling once closed
+  // Backdrop click closes it
+  await page.click('#btnSettings');
+  await page.mouse.click(5, 5);
+  assert.equal(await page.evaluate(() => settingsDlg.open), false);
+
+  // Phone: the whole screen
+  await page.setViewportSize({ width: 390, height: 800 });
+  await page.click('#btnSettings');
+  const box = await page.evaluate(() => { const r = settingsDlg.getBoundingClientRect(); return [r.width, r.height]; });
+  assert.deepEqual(box, [390, 800]);
+  assert.deepEqual(errors, []);
+  await browser.close();
+  console.log('settings dialog browser test passed');
+})().catch(e => { console.error(e); process.exit(1); });

@@ -1150,7 +1150,8 @@ function layoutRightColumn(single) {
     stack.append(main, card);
     rightColumn.stack = stack;
     // AF GAIN / SQL and MANUAL NOTCH go in too, above FRONT END (owner's layout)
-    const items = [document.getElementById('txPanel'), document.getElementById('audioOutPanel'),
+    // (Audio out is in the settings dialog: settings.js)
+    const items = [document.getElementById('txPanel'),
                    document.querySelector('.main-card details[data-sec="afsqlMain"]'),
                    document.querySelector('.main-card details[data-sec="notchMain"]'),
                    ...document.querySelectorAll('.main-card .fe-only, .main-card .nr-only')];

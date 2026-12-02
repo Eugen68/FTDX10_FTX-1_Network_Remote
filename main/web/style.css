@@ -1253,3 +1253,33 @@
   /* Hold to talk: green = keying (wait), red = on the air (speak), orange = the release tail (the last words go out) */
   #txPanel #txPtt.is-keying:not(.is-transmitting) { background: #15803d; border-color: #22c55e; color: #fff; }
   #txPanel #txPtt.is-ending, #txPanel #txPtt.is-ending.is-transmitting { background: #d97706; border-color: #f59e0b; color: #111827; }
+  /* Settings dialog (settings.js) */
+  .settings-dlg { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 0; margin: auto;
+    background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 8px; }
+  .settings-dlg::backdrop { background: rgba(2, 6, 23, .7); }
+  .settings-head { display: flex; justify-content: space-between; align-items: center; padding: .5rem .75rem;
+    border-bottom: 1px solid #1e293b; }
+  .settings-title { font-weight: 700; color: #fbbf24; letter-spacing: .05em; }
+  .settings-close { background: none; border: 0; color: #94a3b8; font-size: 1.1rem; cursor: pointer; min-width: 36px; min-height: 36px; }
+  .settings-tabs { display: flex; flex-wrap: wrap; gap: 4px; padding: .5rem .75rem 0; }
+  .settings-tabs [role="tab"] { background: #1e293b; color: #cbd5e1; border: 1px solid #334155; border-radius: 4px;
+    padding: .3rem .6rem; cursor: pointer; min-height: 32px; }
+  .settings-tabs [role="tab"][aria-selected="true"] { background: #fbbf24; color: #0f172a; border-color: #fbbf24; }
+  .settings-pane { display: flex; flex-direction: column; align-items: flex-start; gap: .6rem; padding: .75rem; }
+  .settings-pane[hidden] { display: none; }
+  .settings-pane .settings-item { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .settings-note { color: #94a3b8; font-size: .8rem; margin: .25rem 0 0; }
+  /* One look for the moved controls, whatever their place on the page gave them */
+  .settings-pane, .settings-pane label, .settings-pane .audio-device-title { font-size: .85rem; color: #e2e8f0; font-family: inherit; }
+  .settings-pane select, .settings-pane input:not([type="checkbox"]), .settings-pane button {
+    font-size: .85rem; min-height: 30px; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; }
+  .settings-pane #audioOutPanel { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
+  .settings-about dt { color: #94a3b8; }
+  .settings-about dd { margin: 0; }
+  .settings-link { color: #38bdf8; font-size: .85rem; }
+  @media (max-width: 680px) {
+    /* Phone: the whole screen */
+    .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
+    .settings-pane input, .settings-pane select { font-size: 16px; }   /* no zoom on focus */
+  }

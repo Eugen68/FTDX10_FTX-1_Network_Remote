@@ -41,9 +41,35 @@
       <button class="rig-off-btn" id="btnRigOff" title="Turn the radio power OFF (CAT: PS0;)">RIG OFF</button>
       <button class="pwr-btn" id="btnPlay">POWER / PLAY</button>
       <a class="pwr-btn" href="/status" target="_blank" rel="noopener">STATUS</a>
+      <button type="button" class="pwr-btn" id="btnSettings" aria-haspopup="dialog">⚙ SETTINGS</button>
       <button type="button" class="pwr-btn" id="resetUiPrefs">Reset UI settings</button>
     </div>
   </div>
+
+  <!-- Settings: the controls that are set once and rarely changed are moved in here at startup (settings.js) -->
+  <dialog id="settingsDlg" class="settings-dlg" aria-label="Settings">
+    <div class="settings-head">
+      <span class="settings-title">SETTINGS</span>
+      <button type="button" class="settings-close" id="settingsClose" aria-label="Close">✕</button>
+    </div>
+    <div class="settings-tabs" role="tablist">
+      <button type="button" role="tab" data-tab="page" aria-selected="true">Page</button>
+      <button type="button" role="tab" data-tab="audio">Audio</button>
+      <button type="button" role="tab" data-tab="ft8">FT8 / decoders</button>
+      <button type="button" role="tab" data-tab="tx">TX / mic</button>
+      <button type="button" role="tab" data-tab="about">About</button>
+    </div>
+    <div class="settings-pane" data-pane="page" role="tabpanel"></div>
+    <div class="settings-pane" data-pane="audio" role="tabpanel" hidden></div>
+    <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden></div>
+    <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
+      <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
+    </div>
+    <div class="settings-pane" data-pane="about" role="tabpanel" hidden>
+      <dl id="settingsAbout" class="settings-about"></dl>
+      <a class="settings-link" href="/status" target="_blank" rel="noopener">Full /status (JSON)</a>
+    </div>
+  </dialog>
 
   <!-- 3-Column Chassis Body -->
   <div class="rig-body-grid">
@@ -946,6 +972,7 @@
 <!-- #include js/rtty.js -->
 <!-- #include js/decoders.js -->
 <!-- #include js/qsolog.js -->
+<!-- #include js/settings.js -->
 <!-- #include js/hamnoise.js -->
 </script>
 <script type="text/plain" id="ft8-worker-src">

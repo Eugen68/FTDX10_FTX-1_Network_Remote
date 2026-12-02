@@ -444,6 +444,22 @@ lights up whenever the radio transmits on SUB, also when split was set on the ra
 **SPLIT +1k** copies MAIN to SUB, puts SUB 1 kHz up and turns split on. Neither button keys the
 radio, and the change is refused while the radio transmits.
 
+### Settings (⚙ SETTINGS)
+
+The controls you set once and rarely change are in the **⚙ SETTINGS** dialog (header), out of the way of the
+radio's controls. They keep saving as before (in this browser, or on the board through `/prefs`):
+
+- **Page:** the VFO display font, **Reset UI settings**.
+- **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
+- **FT8 / decoders:** your call and grid for FT8, your call for CW / RTTY.
+- **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
+- **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams,
+  NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
+  the full JSON.
+
+The TX password, TX limit, SWR limit, Wi-Fi and the network servers stay in the serial menu. On a phone the
+dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
+
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
 The receiver boxes **AF GAIN / SQL**, **MANUAL NOTCH**, **FRONT END**, **NOISE / DNR / DNF** and **WIDTH / IF SHIFT**
