@@ -427,6 +427,13 @@ Enter Host name without ".local" [Current: trx-remote] (a-z, 0-9, '-'; DEFAULT t
 
 ## Usage
 
+### S-meter
+
+The S-meter reads the radio's own meter over CAT (`RM0;` / `RM1;`, every 100 ms; the board holds the recent peak
+between the page's reads). 0-120 is S0-S9 (60 % of the arc), 120-255 is S9 to S9+60 dB. A faint red **peak needle**
+follows the needle up, holds the highest point for 1.5 s, then falls back to it; the reading then adds the peak
+(`S5 · pk S9+35dB`). Double-click a meter to hide or show the peak needle (remembered in this browser).
+
 ### Split
 
 **SPLIT** (beside SWAP and A→B) turns split on or off: receive on MAIN, transmit on SUB. It
