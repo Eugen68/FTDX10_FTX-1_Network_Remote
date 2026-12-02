@@ -150,7 +150,20 @@ const char *ft8_tx_arm(uint32_t owner, const char *message, unsigned hz, bool od
     const char *error = "";
     const int64_t now = esp_timer_get_time();
     if (!s_pcm) error = "FT8 PSRAM unavailable";
-    else if (s_job.owner || s_rendering) error = "FT8 busy";
+    else if (s_job.owner == owner && !s_job.started && !s_job.finishing && !s_rendering &&
+             tx_get_state().phase == TX_ARMED && tx_get_state().owner == owner) {
+        // The same page replaces its armed message before the frame (the automatic QSO's next message):
+        // keep the transmitter acquired, render the new frame and schedule it again. Releasing and
+        // acquiring instead waits for the radio's receive confirmation and could miss the next slot.
+        s_job.odd = odd;
+        s_job.hz = hz;
+        s_job.ready = false;
+        s_job.slot = 0;
+        s_job.heartbeat = now;
+        s_job.reason = "Preparing FT8";
+        atomic_store(&s_gain_q15, level_gain(dbfs));
+        for (unsigned i = 0; i < FT8_TX_SYMBOLS; ++i) s_job.tones[i] = tones[i];
+    } else if (s_job.owner || s_rendering) error = "FT8 busy";
     else if (!clock_locked(owner, now).sampled_us) error = "Waiting for a fresh FT8 clock";
     else if (!tx_acquire(owner)) error = "TX busy or unavailable";
     else {

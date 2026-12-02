@@ -221,6 +221,19 @@ ft8Tx.Arm.addEventListener('click', () => {
   ft8ArmMessage(message);
 });
 
+// Replace the armed message with the automatic QSO's next one (the board keeps TX acquired, see ft8_tx_arm).
+// A refusal (the board still rendering the previous frame) comes back as an error and is retried.
+function ft8ReplaceArmed(message) {
+  ft8Pending = true;
+  ft8SentLevel = ft8Tx.Level.valueAsNumber;
+  sendTx({t: 'ft8_arm', msg: message, hz: ft8Tx.Hz.valueAsNumber, odd: ft8Tx.Slot.value === 'odd', dbfs: ft8SentLevel});
+  ft8ArmedMessage = message;
+  ft8HaltWhy = '';
+  ft8AutoQuietSince = 0;
+  ft8LogTransmitted(message, ft8Tx.Hz.valueAsNumber);
+  updateTxControls();
+}
+
 // The automatic QSO, on each TX state message: arm the waiting message once the board is free, and end the
 // QSO when it has gone quiet.
 function ft8AutoTick() {
@@ -231,6 +244,14 @@ function ft8AutoTick() {
     const next = ft8AutoNext;
     ft8AutoNext = '';
     ft8ArmMessage(next, true).then((ok) => { if (!ok && ft8Auto && !ft8AutoNext) ft8AutoNext = next; });
+    return;
+  }
+  // Our older message is armed and its frame is not on the air: the board replaces it in place (no release
+  // and new arming, which waited for the radio's receive confirmation and could miss the next slot)
+  if (ft8AutoNext && ft8Armed && !ft8Pending && !ft8FrameActive && !ft8HaltAfterFrame && !txHeld) {
+    const next = ft8AutoNext;
+    ft8AutoNext = '';
+    ft8ReplaceArmed(next);
     return;
   }
   if (!busy && !ft8AutoNext) {
@@ -428,7 +449,7 @@ function ft8AutoSequence(q, msg) {
   ft8Tx.Message.value = next;
   if (ft8Auto) {
     ft8AutoNext = next;
-    if (armed) haltFt8AfterFrame('Auto seq: next message');
+    if (armed && ft8FrameActive) haltFt8AfterFrame('Auto seq: next message');   // otherwise replaced in place
     showFt8Next(next);
     ft8AutoTick();   // at once: after a quick-pass reply the board has about a second to prepare the frame
     return;
