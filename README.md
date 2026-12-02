@@ -1208,6 +1208,13 @@ Use the authenticated TX panel to enable FT8. Select USB with the station’s US
 or DATA-USB with USB modulation confirmed by CAT. On FTDX10 set **DATA MOD SOURCE = REAR** and
 **REAR SELECT = USB** in MODE PSK/DATA. On FTX-1 set **MODE DATA → MOD SOURCE = USB**.
 Set a TX time limit of at least 15 seconds.
+**Late start (as WSJT-X):** armed after your slot has begun, the frame still goes out in that slot, shifted by
+up to 2.5 s (keyed at once, audio 0.8 s later on the FTDX10, 1.0 s on the FTX-1). With the ~0.3 s the board
+takes to prepare the frame, **Enable TX up to about 1.9 s into the slot** (FTDX10; FTX-1 1.7 s) still transmits
+in it; the other station sees a DT up to +2.5 s. Later, the info line says "Waiting for FT8 slot: armed too
+late in this one" and it goes in the next slot of that parity. A late
+frame **stops at the end of its slot** (14.85 s), as in WSJT-X: at most the tail of the last sync block is cut,
+the message itself has gone out.
 Enter a message, audio frequency, level and the even/odd UTC slot. **Enable TX** sends the message
 in every slot of that parity until **Halt** (there is no repeat limit; the info line counts the frames
 sent; with Auto seq see "Automatic FT8 QSO"). Each frame is still keyed separately, inside the radio TX

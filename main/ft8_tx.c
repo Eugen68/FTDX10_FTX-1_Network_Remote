@@ -27,6 +27,15 @@
 #define PREPARE_LEAD_US 300000LL
 #define FTX1_PREPARE_LEAD_US 500000LL
 #define PREPARE_LATE_US 50000LL
+// Armed after the slot's start (as WSJT-X allows): the frame still goes out in that slot, shifted by up to this
+// much (keying at once, audio prepare_lead + 0.5 s later, as on time), and is cut at the slot's end (14.85 s):
+// its data symbols end by 0.5 + 2.5 + 11.52 = 14.52 s, so only part of the last Costas block can be lost. The
+// other station decodes it with a DT of up to +2.5 s, the edge of what WSJT-X searches. With the ~0.3 s the
+// board takes to prepare the frame, Enable TX up to about 1.9 s into the slot (FTDX10; FTX-1 1.7 s) still
+// transmits in it.
+#define FT8_LATE_START_MAX_US 2500000LL
+// A late frame is cut this long before the slot ends, so the radio is back in receive for the next slot
+#define FT8_SLOT_END_MARGIN_US 150000LL
 
 typedef struct {
     int64_t offset_us, sampled_us;
@@ -40,6 +49,7 @@ typedef struct {
     unsigned hz, sent, prepare_ms;   // sent: frames keyed since this arming (no limit: Halt or Auto seq stops it)
     bool slot_uses_browser;
     int64_t heartbeat, slot, offset_us, end_us;
+    int64_t late_us;                 // a late start into the slot (0 = on time), see FT8_LATE_START_MAX_US
     uint8_t tones[FT8_TX_SYMBOLS];
     const char *reason;
 } ft8_job_t;
@@ -287,7 +297,12 @@ static void ft8_tick(void)
             stop_locked(state.reason[0] ? state.reason : "FT8 TX stopped");
         }
     } else if (s_job.started) {
-        if (now >= s_job.end_us) {
+        if (s_job.late_us && now >= s_job.slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US) {
+            // A late frame stops at the end of its slot, as in WSJT-X: only the tail (part of the last
+            // Costas block) is lost, the data symbols have gone out, and the other station's slot stays free
+            tx_release(s_job.owner, "FT8 frame complete (cut at the slot end)");
+            s_job.finishing = true;
+        } else if (now >= s_job.end_us) {
             if (usb_audio_ft8_complete()) {
                 tx_release(s_job.owner, "FT8 frame complete");
                 s_job.finishing = true;
@@ -304,15 +319,26 @@ static void ft8_tick(void)
             s_job.offset_us = clock.offset_us;
             s_job.slot_uses_browser = clock.owner != 0;
             s_job.slot = ft8_next_slot(now + clock.offset_us, s_job.odd, prepare_lead) - clock.offset_us;
+            s_job.late_us = 0;
+            // Our slot has already begun: start late in it when the frame still fits
+            const int64_t current = s_job.slot - 2 * FT8_TX_SLOT_US;
+            // Shift the whole schedule (keying, then audio prepare_lead + 0.5 s later) to start now
+            const int64_t late = now + prepare_lead - current;
             s_job.reason = "Waiting for FT8 slot";
+            if (late > 0 && late <= FT8_LATE_START_MAX_US) {
+                s_job.slot = current;
+                s_job.late_us = late;
+            } else if (late > 0 && late < FT8_TX_SLOT_US) {
+                s_job.reason = "Waiting for FT8 slot: armed too late in this one";
+            }
         }
-        const int64_t prepare = s_job.slot - prepare_lead;
+        const int64_t prepare = s_job.slot + s_job.late_us - prepare_lead;
         if (now < prepare) return;
         if (now > prepare + PREPARE_LATE_US) {
             s_job.slot = 0;
             return;
         }
-        const int64_t audio_at = s_job.slot + FT8_TX_AUDIO_US;
+        const int64_t audio_at = s_job.slot + FT8_TX_AUDIO_US + s_job.late_us;
         const int64_t feed_at = audio_at - audio_lead_ms(radio.rig) * 1000LL;
         log_tx_schedule(radio.rig, &clock, audio_at, feed_at);
         if (!tx_key_ft8(s_job.owner, feed_at, s_job.offset_us)) {
