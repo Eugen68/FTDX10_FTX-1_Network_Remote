@@ -1316,6 +1316,17 @@ are in NVS). **ADIF log (n)** downloads the whole log as `network_remote_ft8.adi
 into Log4OM or any other logger. The log holds up to 1 MB (about 4000 QSOs); beyond that **Log QSO**
 reports that it is full.
 
+**Log4OM over UDP** (off by default). The board can also send each logged QSO to Log4OM on a PC, as
+GridTracker or JTAlert do. Set it in the serial menu with **l**: the PC's IPv4 address (CLEAR turns it
+off), then the port (default 2241), then save with 6. In Log4OM: Settings → Program configuration →
+Software integration → Connections, add an inbound connection of type **UDP INBOUND**, service
+**ADIF_MESSAGE**, port 2241 (the "ADIF from GT / JTAlert" preset, with its port changed), and save. When
+**Log QSO** stores a QSO on the board, the board sends its ADIF record to that address as one UDP datagram
+and Log4OM adds it to its log. It is send-only: the board opens no listening port, and a QSO that Log4OM
+did not receive (PC off, firewall) stays in the board's log, to import later from **ADIF log**. Edits and
+deletions in the FT8 LOG panel are not sent. Give the PC a fixed address in your router; let UDP port
+2241 through the PC's firewall.
+
 The **FT8 LOG** section under the FT8 decoder lists the last 100 QSOs on the board, newest on top
 (date, UTC, call, grid, country, band, MHz, reports sent / received). It opens and closes like the other
 sections and remembers its state; it reloads when opened and after each **Log QSO**. On a phone each
