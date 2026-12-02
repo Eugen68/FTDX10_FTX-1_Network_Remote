@@ -12,10 +12,14 @@ async function main() {
   const page = await browser.newPage();
   page.on('pageerror', e => errors.push(e.message));
   const posts = [];
-  let count = 3;
+  let count = 3, busy = 0, refused = 0;
   await page.route('**/*', async route => {
     const req = route.request(), url = new URL(req.url());
     if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    if (url.pathname === '/log' && req.method() === 'POST' && busy > 0) {
+      --busy; ++refused;
+      return route.fulfill({ status: 503, body: 'Transmitting: try again after the frame' });
+    }
     if (url.pathname === '/log' && req.method() === 'POST') {
       posts.push({ body: JSON.parse(req.postData()), headers: req.headers() });
       ++count;
@@ -64,11 +68,18 @@ async function main() {
   assert.ok(b.off >= b.on);
   assert.deepEqual(await page.evaluate(() => [ft8Log.Download.textContent, ft8Log.Call.value]), ['ADIF log (4)', '']);
 
+  // The board refuses flash writes while transmitting (503): the page logs after the frame
+  busy = 1;
+  await page.evaluate(() => { ft8Log.Call.value = 'DL1ABC'; ft8Log.Grid.value = 'JO62'; ft8Log.Sent.value = '-03'; ft8Log.Rcvd.value = '-07'; ft8Log.Save.click(); });
+  await page.waitForFunction(() => /Logged DL1ABC/.test(ft8Log.Info.textContent), null, { timeout: 15000 });
+  assert.equal(posts.length, 2);
+  assert.equal(refused, 1);
+
   // Invalid fields are refused on the page, nothing is posted.
   await page.evaluate(() => { ft8Log.Call.value = 'X'; ft8Log.Sent.value = '-10'; ft8Log.Rcvd.value = '-10'; });
   await page.evaluate(() => ft8Log.Save.click());   // shown with an FT8 decoder chosen (dec-any-ft8)
   assert.match(await page.evaluate(() => ft8Log.Info.textContent), /Check the call/);
-  assert.equal(posts.length, 1);
+  assert.equal(posts.length, 2);
 
   assert.deepEqual(errors, []);
   await browser.close();

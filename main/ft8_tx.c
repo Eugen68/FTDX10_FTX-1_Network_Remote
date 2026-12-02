@@ -168,6 +168,16 @@ static unsigned audio_lead_ms(cat_rig_t rig)
     return rig == CAT_RIG_FTX1 ? CONFIG_FT8_FTX1_AUDIO_LEAD_MS : CONFIG_FT8_FTDX10_AUDIO_LEAD_MS;
 }
 
+bool ft8_tx_frame_near(int64_t within_us)
+{
+    if (!s_lock) return false;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const int64_t now = esp_timer_get_time();
+    const bool near = s_job.owner && (s_job.started || (s_job.slot && s_job.slot - now < within_us));
+    xSemaphoreGive(s_lock);
+    return near;
+}
+
 ft8_tx_status_t ft8_tx_status(uint32_t owner)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
