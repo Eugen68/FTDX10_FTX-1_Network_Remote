@@ -29,10 +29,11 @@
 #define PREPARE_LATE_US 50000LL
 // Armed after the slot's start (as WSJT-X allows): the frame still goes out in that slot, shifted by up to this
 // much (keying at once, audio prepare_lead + 0.5 s later, as on time), and is cut at the slot's end (14.85 s):
-// its data symbols end by 0.5 + 2.0 + 11.52 = 14.02 s, so only part of the last Costas block can be lost. The
-// other station decodes it with a DT of up to +2.0 s. An FTDX10 can still start when armed up to 1.7 s into its
-// slot, an FTX-1 1.5 s.
-#define FT8_LATE_START_MAX_US 2000000LL
+// its data symbols end by 0.5 + 2.5 + 11.52 = 14.52 s, so only part of the last Costas block can be lost. The
+// other station decodes it with a DT of up to +2.5 s, the edge of what WSJT-X searches. With the ~0.3 s the
+// board takes to prepare the frame, Enable TX up to about 1.9 s into the slot (FTDX10; FTX-1 1.7 s) still
+// transmits in it.
+#define FT8_LATE_START_MAX_US 2500000LL
 // A late frame is cut this long before the slot ends, so the radio is back in receive for the next slot
 #define FT8_SLOT_END_MARGIN_US 150000LL
 
@@ -323,11 +324,13 @@ static void ft8_tick(void)
             const int64_t current = s_job.slot - 2 * FT8_TX_SLOT_US;
             // Shift the whole schedule (keying, then audio prepare_lead + 0.5 s later) to start now
             const int64_t late = now + prepare_lead - current;
+            s_job.reason = "Waiting for FT8 slot";
             if (late > 0 && late <= FT8_LATE_START_MAX_US) {
                 s_job.slot = current;
                 s_job.late_us = late;
+            } else if (late > 0 && late < FT8_TX_SLOT_US) {
+                s_job.reason = "Waiting for FT8 slot: armed too late in this one";
             }
-            s_job.reason = "Waiting for FT8 slot";
         }
         const int64_t prepare = s_job.slot + s_job.late_us - prepare_lead;
         if (now < prepare) return;

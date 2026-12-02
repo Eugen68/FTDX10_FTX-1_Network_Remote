@@ -218,7 +218,9 @@ ft8Tx.Arm.addEventListener('click', () => {
   ft8AutoNext = '';
   ft8NoReply = 0;
   showFt8Next('');
-  ft8ArmMessage(message);
+  // Inside our own slot already (a late start): do not wait for the CAT poll, every 0.1 s counts
+  const slotOdd = Math.floor(Date.now() / 15000) % 2 === 1;
+  ft8ArmMessage(message, slotOdd === (ft8Tx.Slot.value === 'odd'));
 });
 
 // Replace the armed message with the automatic QSO's next one (the board keeps TX acquired, see ft8_tx_arm).
