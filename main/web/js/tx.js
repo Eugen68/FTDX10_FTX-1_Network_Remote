@@ -305,7 +305,15 @@ function ft8AutoLog(q) {
 // POST /log; true when the board stored it
 async function ft8PostLog(body) {
   try {
-    const res = await fetch('/log', {method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body)});
+    let res;
+    // 503: the board does not write to flash while a frame is on the air or due (it would cut the USB
+    // audio); try again after it, for up to a minute
+    for (let attempt = 0; ; ++attempt) {
+      res = await fetch('/log', {method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body)});
+      if (res.status !== 503 || attempt >= 20) break;
+      ft8Log.Info.textContent = `Logging ${body.call} after the transmission…`;
+      await new Promise((done) => setTimeout(done, 3000));
+    }
     if (!res.ok) {
       ft8Log.Info.textContent = `Not logged: ${(await res.text()).trim() || res.status}`;
       return false;
