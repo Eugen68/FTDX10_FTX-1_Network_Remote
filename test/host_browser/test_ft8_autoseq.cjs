@@ -204,12 +204,12 @@ async function main() {
     await settle();
     ft8Armed = true; ft8Pending = false;                         // the board took it
     const out = {cq: arms(), auto: ft8Auto};
-    // answer decoded while our CQ is on the air: CQ stops after its frame, then the report is armed
+    // answer decoded while our CQ is on the air: the report goes to the board at once, which restarts the
+    // frame with it late in the slot (or sends it in the next one); no halt, nothing waiting
     ft8FrameActive = true;
     __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
-    out.during = [arms().length, ft8AutoNext];
-    ft8FrameActive = false; haltFt8(ft8HaltAfterFrame, true);    // frame over (as the TX socket handler)
-    ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
+    out.during = [arms().length, ft8AutoNext, ft8HaltAfterFrame, __sent.filter(m => m.t === 'ft8_halt').length];
+    ft8Pending = false; ft8FrameActive = false;                  // the board took it; frame over
     out.report = arms().slice(-1)[0];
     __decode('12:00:45', -5, 'YO9VA DL1ABC R-10');
     ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
@@ -220,7 +220,7 @@ async function main() {
   });
   assert.deepEqual(s.cq, ['CQ YO9VA KN35']);
   assert.equal(s.auto, true);
-  assert.deepEqual(s.during, [1, 'DL1ABC YO9VA -03'], 'nothing armed while our CQ frame is on the air');
+  assert.deepEqual(s.during, [2, '', '', 0], 'the report replaces the CQ on the air');
   assert.equal(s.report, 'DL1ABC YO9VA -03');
   assert.equal(s.rr73, 'DL1ABC YO9VA RR73');
   assert.deepEqual(s.end, [false, 'Auto seq: QSO complete']);
@@ -346,7 +346,7 @@ async function main() {
     return out;
   });
   assert.deepEqual(s, { off: null, ownSlot: null, early: null, cq: { maxCand: 40, depth: 2 },
-                        partner: { fMin: 1420, fMax: 1580, maxCand: 6 }, late: null });
+                        partner: { fMin: 1350, fMax: 1650, maxCand: 12 }, late: null });
 
   // 17b. A partner we answered, heard before on the band: the quick pass listens on its frequency
   s = await page.evaluate(() => {
@@ -355,7 +355,34 @@ async function main() {
     ft8Qso = null; ft8QsoWith('DL6LAL');
     return ft8QuickPass(new Date(Date.UTC(2026, 11, 1, 12, 0, 15, 0)), 13.1);   // 12.02 + 0.9 + 0.15 = 13.07
   });
-  assert.deepEqual(s, { fMin: 2679, fMax: 2839, maxCand: 6 });
+  assert.deepEqual(s, { fMin: 2609, fMax: 2909, maxCand: 12 });
+
+  // 17c. No reply in the first quick pass: one more, 0.4 s later and wider, not after 13.8 s nor after a find
+  s = await page.evaluate(() => {
+    __reset(); ft8Auto = true; ft8Tx.Slot.value = 'even';
+    const q = ft8QsoWith('DL1ABC'); q.dxHz = 1500; q.dxDt = 0.3;
+    const f = { quickRuns: 1, quickRetryAt: 0, quickFound: false };
+    const odd = new Date(Date.UTC(2026, 11, 1, 12, 0, 15, 0));
+    ft8QuickRetry(f, false, 12.6);
+    const out = { at: f.quickRetryAt, second: ft8QuickPass(odd, 13.0, 1), tooLate: ft8QuickPass(odd, 14.0, 1) };
+    const g = { quickRuns: 1, quickRetryAt: 0 };
+    ft8QuickRetry(g, false, 13.5);
+    out.capped = g.quickRetryAt;
+    const h = { quickRuns: 1, quickRetryAt: 0 };
+    ft8QuickRetry(h, false, 13.81);
+    out.none = h.quickRetryAt;
+    const k = { quickRuns: 2, quickRetryAt: 0 };
+    ft8QuickRetry(k, false, 13.0);
+    out.third = k.quickRetryAt;
+    const m = { quickRuns: 1, quickRetryAt: 0 };
+    ft8QuickRetry(m, true, 12.6);
+    out.found = [m.quickFound, m.quickRetryAt];
+    ft8Qso = null;
+    out.cqSecond = ft8QuickPass(odd, 13.0, 1);
+    return out;
+  });
+  assert.deepEqual(s, { at: 13, second: { fMin: 1200, fMax: 1800, maxCand: 24 }, tooLate: null, capped: 13.8,
+                        none: 0, third: 0, found: [true, 0], cqSecond: { maxCand: 60, depth: 2 } });
 
   // 18. A reply found by the quick pass arms our next message at once (not after the next TX status)
   s = await page.evaluate(async () => {

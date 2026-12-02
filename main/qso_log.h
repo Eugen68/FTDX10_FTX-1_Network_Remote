@@ -8,6 +8,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <stdint.h>
 #include <stdio.h>
 #include "esp_err.h"
 
@@ -21,6 +22,12 @@ bool qso_log_ready(void);
 
 /** Append one formatted ADIF record. ESP_ERR_NO_MEM when the log is full. */
 esp_err_t qso_log_append(const char *record);
+
+/** Replace the record at byte `offset` (CRC-32 `crc` of the line without its newline, as /log.json gave it) with
+ *  `record`, or delete it when `record` is NULL. The file is rewritten to a temporary copy first, so a power cut
+ *  leaves either the old or the new log. ESP_ERR_NOT_FOUND when that record is not there any more,
+ *  ESP_ERR_NO_MEM when the log would be too big. */
+esp_err_t qso_log_replace(long offset, uint32_t crc, const char *record);
 
 /** Number of stored QSOs and the size of the record file. */
 void qso_log_stats(unsigned *count, size_t *bytes);

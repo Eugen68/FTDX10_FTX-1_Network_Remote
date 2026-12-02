@@ -41,6 +41,16 @@ void tx_release(uint32_t owner, const char *reason)
     if (state.owner == owner) state = (tx_state_t){.reason = reason};
 }
 void tx_heartbeat(uint32_t owner) { assert(owner == 1); }
+static unsigned restarts;
+static int64_t restart_feed;
+bool tx_ft8_restart(uint32_t owner, int64_t feed, int64_t utc_offset)
+{
+    (void)utc_offset;
+    if (state.owner != owner || state.phase != TX_KEYED || g_now_us >= feed) return false;
+    restart_feed = feed;
+    ++restarts;
+    return true;
+}
 tx_state_t tx_get_state(void) { return state; }
 bool usb_audio_ft8_complete(void) { return complete; }
 
@@ -154,7 +164,8 @@ int main(void)
     assert((feed_at + feed_offset) % FT8_TX_SLOT_US == 480000);
     int gain = 0;
     int16_t pcm[8];
-    for (unsigned i = 0; i < 8; ++i) s_pcm[i] = 32767;
+    atomic_store(&s_play, 0);
+    for (unsigned i = 0; i < 8; ++i) s_bufs[0][i] = 32767;
     ft8_tx_copy(pcm, 0, 4, 2, &gain);
     assert(gain == level_gain(-24) && pcm[0] == pcm[7]);
     ft8_tx_set_level(2, -50);
@@ -187,7 +198,79 @@ int main(void)
     s_rendering = false;
     kick();
     assert(state.phase == TX_KEYED);
-    assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));   // the frame has started: not replaced
+    // The frame is keyed (0.3 s before its slot): the new message is rendered into the other buffer while the
+    // old one may play, and the frame restarts with it, here still on time (its audio had not begun)
+    {
+        const int64_t slot = s_job.slot;
+        const int64_t on_time = feed_at;
+        const unsigned played = s_job.buf;
+        assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, false, -24));   // the frame on the air is in odd slots
+        assert(!*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));
+        assert(s_job.restart && !s_job.ready && s_job.started && state.phase == TX_KEYED);
+        assert(*ft8_tx_arm(1, "K1ABC YO9VA 73", 1500, true, -24));       // one change at a time
+        ft8_tick();
+        assert(restarts == 0);                                             // not rendered yet
+        s_job.ready = true;
+        s_job.buf = (uint8_t)(played ^ 1);
+        advance_with_heartbeats(g_now_us + 100000);
+        ft8_tick();
+        assert(restarts == 1 && restart_feed == on_time && s_job.late_us == 0 && !s_job.restart);
+        assert(atomic_load(&s_play) == (int)(played ^ 1) && state.phase == TX_KEYED && s_job.slot == slot);
+        // 1.2 s into the slot: the audio has begun, the new frame restarts as soon as it is rendered, late
+        advance_with_heartbeats(slot + 1200000);
+        assert(!*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1600, true, -24));
+        s_job.ready = true;
+        s_job.buf = (uint8_t)(atomic_load(&s_play) ^ 1);
+        advance_with_heartbeats(g_now_us + 300000);
+        ft8_tick();
+        assert(restarts == 2 && restart_feed == g_now_us + RESTART_FEED_LEAD_US);
+        assert(s_job.late_us == g_now_us + RESTART_FEED_LEAD_US + 45000 - (slot + FT8_TX_AUDIO_US));
+        assert(s_job.end_us == restart_feed + 45000 + FT8_TX_FRAME_US + 30000);
+        // ... and stops at the slot's end like any late frame
+        advance_with_heartbeats(slot + FT8_TX_SLOT_US - FT8_SLOT_END_MARGIN_US);
+        ft8_tick();
+        assert(state.phase == TX_IDLE && s_job.finishing);
+        assert(strcmp(state.reason, "FT8 frame complete (cut at the slot end)") == 0);
+    }
+    ft8_tx_halt(1, "Done");
+    // Too late in the slot (2.6 s): the old frame goes on, the new message goes in the next slot
+    state = (tx_state_t){0};
+    complete = true;
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, true, -24));
+    {
+        const int64_t slot = kick();
+        advance_with_heartbeats(slot + 2600000);
+        // Not refused: rendered meanwhile into the other buffer, it goes in the next slot; the frame on the air
+        // is reported stale (the page then does not count it as the new message sent)
+        assert(!*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));
+        assert(!s_job.restart && !s_job.ready && s_job.stale && ft8_tx_status(1).stale && state.phase == TX_KEYED);
+        s_job.ready = true;
+        s_job.buf = (uint8_t)(atomic_load(&s_play) ^ 1);
+        const uint8_t next_buf = s_job.buf;
+        ft8_tick();
+        assert(state.phase == TX_KEYED && atomic_load(&s_play) != next_buf);   // the old frame plays on
+        advance_with_heartbeats(s_job.end_us);
+        ft8_tick();
+        assert(state.phase == TX_IDLE && s_job.finishing && !s_job.stale);
+        ft8_tick();                                                             // acquired again
+        const int64_t next = kick();
+        assert(state.phase == TX_KEYED && atomic_load(&s_play) == next_buf && next > slot);
+        ft8_tx_halt(1, "Done");
+        state = (tx_state_t){0};
+        assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1500, true, -24));
+    }
+    {
+        const int64_t slot = kick();
+        // Accepted 2.0 s in (rendering measured at 100 ms), but rendered only at 3.0 s: not restarted
+        s_job.prepare_ms = 100;
+        advance_with_heartbeats(slot + 2000000);
+        assert(!*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));
+        s_job.ready = true;
+        advance_with_heartbeats(slot + 3000000);
+        const unsigned before_restarts = restarts;
+        ft8_tick();
+        assert(restarts == before_restarts && !s_job.restart && s_job.ready && s_job.stale && state.phase == TX_KEYED);
+    }
     ft8_tx_halt(1, "Done");
 
     // Late start: armed 1.0 s into our own slot, the frame still goes out in it, shifted
@@ -234,6 +317,7 @@ int main(void)
     assert(strcmp(s_job.reason, "Waiting for FT8 slot: armed too late in this one") == 0);
     assert(s_job.slot + s_ntp.offset_us == even + 6 * FT8_TX_SLOT_US);
     ft8_tx_halt(1, "Done");
-    free(s_pcm);
+    free(s_bufs[0]);
+    free(s_bufs[1]);
     puts("FT8 clock selection, ownership, no repeat limit, message replacement, late start, late schedule and fail-safe stops passed");
 }

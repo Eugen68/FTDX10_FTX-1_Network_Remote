@@ -19,7 +19,13 @@ wfSourceSel.addEventListener('change', () => {
 });
 
 function accAvailable() { return document.body.classList.contains('has-acc'); }
-function accWanted() { return !rebooting && accAvailable() && wfSourceSel.value !== 'audio' && document.visibilityState === 'visible'; }
+// On a computer the stream stays open while the page is hidden: Chrome on Windows reports the page hidden as soon
+// as another window covers it, and reopening the stream waits while we transmit (txNetworkQuiet), so the
+// waterfall stood still for up to a whole frame after returning. Phones (BG_AUDIO) still close it in the background.
+function accWanted() {
+  return !rebooting && accAvailable() && wfSourceSel.value !== 'audio' &&
+    (!BG_AUDIO || document.visibilityState === 'visible');
+}
 function accFresh() { return accState.row && performance.now() - accState.lastMs < 2000; }
 function accShouldDraw() {
   if (!accAvailable()) return false;

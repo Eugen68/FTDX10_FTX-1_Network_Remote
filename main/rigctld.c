@@ -217,18 +217,21 @@ static void expire_send(client_t *client)
     close_client(client, true);
 }
 
+/* Try to send the pending reply; it times out only when the socket itself made no progress for
+ * SEND_TIMEOUT_MS. A stall of this task (a flash write stops both cores, e.g. when a QSO is logged)
+ * must not count: the reply is tried once more after it before the client is dropped. */
 static void send_reply(client_t *client)
 {
-    if (esp_timer_get_time() >= client->send_deadline) {
-        expire_send(client);
-        return;
-    }
     const ssize_t n = send(client->fd, client->output + client->output_sent,
                            client->output_len - client->output_sent, MSG_DONTWAIT);
     if (n > 0) {
         client->output_sent += (size_t)n;
-        if (client->output_sent == client->output_len) client->send_deadline = 0;
-    } else if (!n || !socket_retry()) {
+        // Progress: the next part gets its own time
+        client->send_deadline = client->output_sent == client->output_len ? 0 :
+                                esp_timer_get_time() + SEND_TIMEOUT_MS * 1000;
+    } else if (n < 0 && socket_retry()) {
+        if (esp_timer_get_time() >= client->send_deadline) expire_send(client);
+    } else {
         atomic_fetch_add(&s_send_errors, 1);
         close_client(client, true);
     }
@@ -277,11 +280,7 @@ static void serve(int listener, bool restricted, uint32_t allowed)
             if (c->output_sent < c->output_len) {
                 const int64_t now = esp_timer_get_time();
                 if (!c->send_deadline) c->send_deadline = now + SEND_TIMEOUT_MS * 1000;
-                if (now >= c->send_deadline) {
-                    expire_send(c);
-                    continue;
-                }
-                if (c->send_deadline < next_wake) next_wake = c->send_deadline;
+                if (c->send_deadline < next_wake) next_wake = c->send_deadline;   // in the past: no wait
                 FD_SET(c->fd, &writes);
             } else {
                 FD_SET(c->fd, &reads);
@@ -314,6 +313,14 @@ static void serve(int listener, bool restricted, uint32_t allowed)
                 }
             }
             if (FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
+        }
+        // A reply whose socket stayed unwritable past its deadline: try it once, then drop the client
+        for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
+            client_t *c = &clients[i];
+            if (c->fd >= 0 && c->output_sent < c->output_len && !c->cat_deadline && c->send_deadline &&
+                esp_timer_get_time() >= c->send_deadline && !(ready > 0 && FD_ISSET(c->fd, &writes))) {
+                send_reply(c);
+            }
         }
         // A continuously readable socket must still leave time for idle and other work.
         vTaskDelay(1);
