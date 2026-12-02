@@ -120,8 +120,9 @@ function ft8FeedAudio(f, samples, inRate) {
   }
 }
 
-// FT8 Sync & Period Tracking (15s UTC Interval)
-setInterval(() => {
+// FT8 Sync & Period Tracking (15s UTC Interval). Paced by pageInterval (audio.js), which keeps running with the
+// page in the background: the quick pass has to start within about a second of its time.
+pageInterval(() => {
   const now = new Date();
   const sec = now.getUTCSeconds() + now.getUTCMilliseconds() / 1000;
   const periodSec = sec % FT8_PERIOD_SEC;
