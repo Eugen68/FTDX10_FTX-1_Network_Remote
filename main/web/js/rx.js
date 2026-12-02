@@ -617,7 +617,6 @@ if (btnRigOff) {
 }
 
 // High-End S-Meter SVG Component
-const SM_S9_RAW = 120;
 const SM_S9_FRAC = 0.6;
 const SM_ARC_DEG = 28.7;
 const SM_TAU_UP = 0.1, SM_TAU_DOWN = 0.45;   // needle time constants, seconds
@@ -625,18 +624,39 @@ const SM_CX = 150, SM_CY = 286, SM_R = 250;   // pivot sits far below the face, 
 const SM_NEEDLE = SM_R + 6;
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
-function smFrac(raw) {
+// The radio's S-meter (CAT RM, 0-255) in dB relative to S9, by linear interpolation between calibration
+// points, as Hamlib does. The tables are Hamlib's (github.com/Hamlib/Hamlib, commit 49d0aeb): FTX1_STR_CAL in
+// rigs/yaesu/ftx1/ftx1.h for the FTX-1; the FTDX10 has none there and uses yaesu_default_str_cal in
+// rigs/yaesu/newcat.c. Both put S9 at 130 (it was 120 here before).
+const SM_CAL = {
+  'FTX-1': [[0, -54], [12, -48], [27, -42], [40, -36], [55, -30], [65, -24], [80, -18], [95, -12], [112, -6],
+            [130, 0], [150, 10], [172, 20], [190, 30], [220, 40], [240, 50], [255, 60]],
+  default: [[0, -54], [26, -42], [51, -30], [81, -18], [105, -9], [130, 0], [157, 12], [186, 25], [203, 35],
+            [237, 50], [255, 60]],
+};
+let smCal = SM_CAL.default;
+function smSetRig(rig) { smCal = SM_CAL[rig] || SM_CAL.default; }
+
+function smDb(raw) {
   const v = Math.max(0, Math.min(255, raw));
-  return v <= SM_S9_RAW ? SM_S9_FRAC * v / SM_S9_RAW
-                        : SM_S9_FRAC + (1 - SM_S9_FRAC) * (v - SM_S9_RAW) / (255 - SM_S9_RAW);
+  for (let i = 1; i < smCal.length; i++) {
+    const [r0, d0] = smCal[i - 1], [r1, d1] = smCal[i];
+    if (v <= r1) return d0 + (d1 - d0) * (v - r0) / (r1 - r0);
+  }
+  return smCal[smCal.length - 1][1];
 }
 
-// Inverse of smFrac: the raw value (0-255) at a position of the scale
-function smRaw(frac) {
-  const f = Math.max(0, Math.min(1, frac));
-  return f <= SM_S9_FRAC ? f / SM_S9_FRAC * SM_S9_RAW
-                         : SM_S9_RAW + (f - SM_S9_FRAC) / (1 - SM_S9_FRAC) * (255 - SM_S9_RAW);
+// Where a level sits on the face: S0-S9 (-54 to 0 dB, 6 dB per S unit) on 60 % of the arc, S9 to S9+60 dB on
+// the rest. The face itself is unchanged; only the needle and the reading follow the calibration.
+function smFracDb(db) {
+  const d = Math.max(-54, Math.min(60, db));
+  return d <= 0 ? SM_S9_FRAC * (d + 54) / 54 : SM_S9_FRAC + (1 - SM_S9_FRAC) * d / 60;
 }
+function smDbFrac(frac) {
+  const f = Math.max(0, Math.min(1, frac));
+  return f <= SM_S9_FRAC ? f / SM_S9_FRAC * 54 - 54 : (f - SM_S9_FRAC) / (1 - SM_S9_FRAC) * 60;
+}
+const smFrac = (raw) => smFracDb(smDb(raw));
 
 // Peak needle ("ghost"): a faint red needle that jumps to each new peak, holds it, then falls back to the
 // needle. Double-click a meter to show / hide it (both meters, remembered in this browser).
@@ -646,10 +666,11 @@ const SM_PEAK_KEY = 'ftx1.smPeak';
 let smPeakOn = true;
 try { smPeakOn = localStorage.getItem(SM_PEAK_KEY) !== '0'; } catch (e) {}
 
-function smText(raw) {
-  if (raw <= SM_S9_RAW) return 'S' + Math.min(9, Math.round(raw / SM_S9_RAW * 9));
-  return 'S9+' + Math.round((raw - SM_S9_RAW) / (255 - SM_S9_RAW) * 60) + 'dB';
+function smTextDb(db) {
+  if (db <= 0) return 'S' + Math.max(0, Math.min(9, Math.round((db + 54) / 6)));
+  return 'S9+' + Math.round(db) + 'dB';
 }
+const smText = (raw) => smTextDb(smDb(raw));
 
 function svgEl(name, attrs, parent, text) {
   const e = document.createElementNS(SVG_NS, name);
@@ -788,7 +809,7 @@ function makeSMeter(host, title) {
   const m = { cur: 0, target: 0, shown: null, raw: null, peak: 0, peakAt: 0, peakShown: null, text: '' };
   const showReading = () => {
     let text = m.raw === null ? '--' : smText(m.raw);
-    if (smPeakOn && m.raw !== null && m.peak - m.cur > 0.01) text += ' · pk ' + smText(smRaw(m.peak));
+    if (smPeakOn && m.raw !== null && m.peak - m.cur > 0.01) text += ' · pk ' + smTextDb(smDbFrac(m.peak));
     if (text !== m.text) { reading.textContent = text; m.text = text; }
   };
   m.set = (raw) => {

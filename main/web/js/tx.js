@@ -1425,6 +1425,7 @@ async function smPoll() {
       ledCat.classList.add('on-green');
       radioBusy = !!d.busy;
       ledBusy.classList.toggle('on-amber', d.busy);
+      smSetRig(d.rig);   // the S-meter calibration of this radio
       smMeters[0].set(d.s_main);
       smMeters[1].set(d.s_sub);
 
