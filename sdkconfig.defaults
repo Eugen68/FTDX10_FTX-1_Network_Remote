@@ -46,6 +46,11 @@ CONFIG_ESP_MAIN_TASK_STACK_SIZE=8192
 # buffers only while data is in flight instead of for the whole lifetime of every open connection.
 # The server certificate and key must stay loaded, so the "free config data" options stay off.
 CONFIG_MBEDTLS_DYNAMIC_BUFFER=y
+# mbedTLS allocates from PSRAM, not internal RAM. With the default (internal) each connection's 16 KB RX / 4 KB TX
+# record buffers and every handshake's ECDH / certificate contexts came out of the ~50 KB of internal heap:
+# during FT8 transmissions it fell to under 3 KB, new HTTPS connections failed (the ACC scope stream could
+# not reconnect, its waterfall froze) and the NET rigctl replies to Log4OM could not be sent.
+CONFIG_MBEDTLS_EXTERNAL_MEM_ALLOC=y
 # CONFIG_MBEDTLS_DYNAMIC_FREE_CONFIG_DATA is not set
 # CONFIG_MBEDTLS_DYNAMIC_FREE_CA_CERT is not set
 # TLS session tickets: a browser that reconnects (the scope stream after a tab switch, the audio stream, the
