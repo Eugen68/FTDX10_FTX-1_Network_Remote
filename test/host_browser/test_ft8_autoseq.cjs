@@ -204,12 +204,12 @@ async function main() {
     await settle();
     ft8Armed = true; ft8Pending = false;                         // the board took it
     const out = {cq: arms(), auto: ft8Auto};
-    // answer decoded while our CQ is on the air: CQ stops after its frame, then the report is armed
+    // answer decoded while our CQ is on the air: the report goes to the board at once, which restarts the
+    // frame with it late in the slot (or sends it in the next one); no halt, nothing waiting
     ft8FrameActive = true;
     __decode('12:00:15', -3, 'YO9VA DL1ABC JO62');
-    out.during = [arms().length, ft8AutoNext];
-    ft8FrameActive = false; haltFt8(ft8HaltAfterFrame, true);    // frame over (as the TX socket handler)
-    ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
+    out.during = [arms().length, ft8AutoNext, ft8HaltAfterFrame, __sent.filter(m => m.t === 'ft8_halt').length];
+    ft8Pending = false; ft8FrameActive = false;                  // the board took it; frame over
     out.report = arms().slice(-1)[0];
     __decode('12:00:45', -5, 'YO9VA DL1ABC R-10');
     ft8AutoTick(); await settle(); ft8Armed = true; ft8Pending = false;
@@ -220,7 +220,7 @@ async function main() {
   });
   assert.deepEqual(s.cq, ['CQ YO9VA KN35']);
   assert.equal(s.auto, true);
-  assert.deepEqual(s.during, [1, 'DL1ABC YO9VA -03'], 'nothing armed while our CQ frame is on the air');
+  assert.deepEqual(s.during, [2, '', '', 0], 'the report replaces the CQ on the air');
   assert.equal(s.report, 'DL1ABC YO9VA -03');
   assert.equal(s.rr73, 'DL1ABC YO9VA RR73');
   assert.deepEqual(s.end, [false, 'Auto seq: QSO complete']);

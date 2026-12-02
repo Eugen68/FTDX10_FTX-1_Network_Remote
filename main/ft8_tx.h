@@ -7,6 +7,7 @@ typedef struct {
     bool armed;
     bool owned;
     bool preparing;
+    bool stale;      // the frame on the air still carries the message before the last change
     const char *reason;
     const char *clock;
     int64_t age_ms;
