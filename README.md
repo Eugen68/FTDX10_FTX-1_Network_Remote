@@ -515,7 +515,9 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
-| `/log.adi` | The FT8 QSO log as an ADIF file |
+| `/log.adi` | The FT8 QSO log as an ADIF file (503 while transmitting) |
+| `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `c` = CRC-32 of the record, `a` = the ADIF record); 503 while transmitting |
+| `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
@@ -1271,8 +1273,13 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 | `73` | nothing: the QSO is over |
 
 - **Slot** is set opposite to the other station.
-- A frame already on the air is never cut. A message armed but not yet on the air is replaced in place on the board (the transmitter
-  stays acquired), so the next message is ready for your very next slot.
+- A message armed but not yet on the air is replaced in place on the board (the transmitter stays acquired),
+  so the next message is ready for your very next slot.
+- **Reply decoded after your frame was keyed:** as WSJT-X, the board restarts that frame with the new message,
+  late in the same slot (the new frame is prepared in a second buffer while the old one plays; the radio stays
+  keyed), when it can still start within 2.5 s of the normal audio start, about 1.9 s into the slot. The other
+  station decodes it with a later DT. Later than that, the old frame finishes and the new message goes in the
+  next slot; the page then does not take the old frame for the new one (an RR73 still goes out once).
 - **Quick decode, as WSJT-X:** in the other station's slots the page decodes its frequency (± 80 Hz; while
   your CQ waits, the whole band with fewer candidates) as soon as its last data symbol has arrived, about
   12.2 s + the audio delay (its DT), instead of waiting for the full decode at 14 s. The reply is then known
@@ -1294,6 +1301,9 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 
 FT8 does not need the page in front: it keeps going while another window (a logger) has the focus or the
 page is hidden. Closing the page, losing the connection (heartbeat) or a TX safety stop still halts it.
+Browsers slow a hidden page's timers (to once a second, in Chrome after a few minutes to once a minute), so
+the FT8 slot clock (quick pass and decode) and the TX heartbeat are paced by a small worker, which keeps its
+pace in the background.
 
 ### FT8 QSO log (ADIF)
 
@@ -1315,6 +1325,35 @@ first boot with this firmware formats that partition (it was unused; Wi-Fi and p
 are in NVS). **ADIF log (n)** downloads the whole log as `network_remote_ft8.adi`, ready to import
 into Log4OM or any other logger. The log holds up to 1 MB (about 4000 QSOs); beyond that **Log QSO**
 reports that it is full.
+
+**Log4OM over UDP** (off by default). The board can also send each logged QSO to Log4OM on a PC, as
+GridTracker or JTAlert do. Set it in the serial menu with **l**: the PC's IPv4 address (CLEAR turns it
+off), then the port (default 2241), then save with 6. In Log4OM: Settings → Program configuration →
+Software integration → Connections, add an inbound connection of type **UDP INBOUND**, service
+**ADIF_MESSAGE**, port 2241 (the "ADIF from GT / JTAlert" preset, with its port changed), and save. When
+**Log QSO** stores a QSO on the board, the board sends its ADIF record to that address as one UDP datagram
+and Log4OM adds it to its log. It is send-only: the board opens no listening port, and a QSO that Log4OM
+did not receive (PC off, firewall) stays in the board's log, to import later from **ADIF log**. Edits and
+deletions in the FT8 LOG panel are not sent. Give the PC a fixed address in your router; let UDP port
+2241 through the PC's firewall.
+
+The **FT8 LOG** section under the FT8 decoder lists the last 100 QSOs on the board, newest on top
+(date, UTC, call, grid, country, band, MHz, reports sent / received). It opens and closes like the other
+sections and remembers its state; it reloads when opened and after each **Log QSO**. On a phone each
+QSO takes two short lines. While the radio transmits the board does not read the log (flash access
+would interrupt the USB audio), so the list fills in a few seconds later.
+
+**Worked today.** In the FT8 decode list, a station you have logged a QSO with today (UTC day) on the same
+band is greyed out and struck through, as in WSJT-X. Only logged (completed) QSOs count, and only on that
+band: the same call on another band, or worked on an earlier day, is shown normally. The page reads the
+board's newest 200 QSOs a few seconds after it loads (even with the FT8 LOG section closed) and marks a QSO
+as soon as **Log QSO** stores it.
+
+After **Authorize TX** a tap on a QSO opens a card under it: correct the call, locator or reports and press
+**Save**, or press **Delete** and then tap it again within 4 s to delete the QSO. The board rewrites the log
+to a temporary file and swaps it in only when it is complete, so a reset during an edit leaves the old or
+the new log, never a broken one. If the log changed meanwhile (another browser), the edit is refused and
+the list reloads.
 
 
 ## Input validation and build settings

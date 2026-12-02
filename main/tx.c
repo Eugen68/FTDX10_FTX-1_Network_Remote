@@ -211,6 +211,20 @@ bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset)
     return key_audio(owner, TX_TONE_FT8, TX_TONE_DEFAULT_DBFS, feed_at, utc_offset);
 }
 
+bool tx_ft8_restart(uint32_t owner, int64_t feed_at, int64_t utc_offset)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool ok = s_state.phase == TX_KEYED && s_state.owner == owner && s_tone == TX_TONE_FT8 && !s_stopping &&
+                    esp_timer_get_time() < feed_at;
+    if (ok) {
+        s_ft8_feed_at = feed_at;
+        s_ft8_utc_offset = utc_offset;
+        usb_audio_tx_request(TX_TONE_FT8, TX_TONE_DEFAULT_DBFS);   // a new request: the audio task starts over
+    }
+    xSemaphoreGive(s_lock);
+    return ok;
+}
+
 // Type 3 carries 16-bit PCM, type 4 one mono ADPCM block (a quarter of the data).
 static bool voice_packet_valid(const uint8_t *frame, size_t length, adpcm_state_t *adpcm, size_t *frames)
 {

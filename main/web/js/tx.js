@@ -137,6 +137,8 @@ let ft8HaltWhy = '';
 // Auto seq halts an obsolete message only after the frame on the air: the decode that makes it obsolete
 // arrives about 0.5-1 s into our slot, and cutting that frame looked like a fault ("goes on air, stops").
 let ft8HaltAfterFrame = '', ft8FrameActive = false;
+// The frame on the air still carries the message before the last change (board: ft8_stale)
+let ft8FrameStale = false;
 // Automatic QSO (Auto seq, as WSJT-X): one Enable TX (or a click on a CQ) starts it; from then on the page
 // arms each next message itself, until the QSO ends, no reply comes, or the operator halts. Any halt that
 // is not the sequence's own (Halt, page hidden / unfocused / closed, decoder off) ends it.
@@ -344,6 +346,8 @@ async function ft8PostLog(body) {
     }
     const d = await ft8LogStats(res);
     ft8Log.Info.textContent = `Logged ${body.call}` + (d ? ` (${d.count} QSOs)` : '');
+    qsoWorkedLogged(body);   // its call is now worked today on this band
+    qsoLogLoad();   // the FT8 LOG panel
     return true;
   } catch (e) {
     ft8Log.Info.textContent = 'Not logged: no connection to the board';
@@ -450,8 +454,15 @@ function ft8AutoSequence(q, msg) {
   if (q.dxOdd !== undefined) ft8Tx.Slot.value = q.dxOdd ? 'even' : 'odd';
   ft8Tx.Message.value = next;
   if (ft8Auto) {
+    if (armed && ft8FrameActive && !ft8Pending && !ft8HaltAfterFrame) {
+      // Our older message is already keyed: the board restarts the frame with the new one, late in this slot
+      // (up to about 2 s in, as WSJT-X), or sends it in the next slot when that is too late
+      ft8AutoNext = '';
+      ft8ReplaceArmed(next);
+      showFt8Next(next);
+      return;
+    }
     ft8AutoNext = next;
-    if (armed && ft8FrameActive) haltFt8AfterFrame('Auto seq: next message');   // otherwise replaced in place
     showFt8Next(next);
     ft8AutoTick();   // at once: after a quick-pass reply the board has about a second to prepare the frame
     return;
@@ -557,6 +568,9 @@ function updateTxControls() {
   txPower.disabled = !txAuthenticated || txStopping;
   ft8Tx.Controls.hidden = !txAuthenticated;
   ft8Log.Entry.hidden = !txAuthenticated;
+  // FT8 LOG: QSOs can be edited only while TX is authorized (qsolog.js comes later in the page: no consts here)
+  document.getElementById('qsoLogSec').classList.toggle('qso-editable', txAuthenticated);
+  if (!txAuthenticated) document.querySelectorAll('#qsoLogBody tr.qso-edit').forEach((row) => row.remove());
   ft8Tx.Arm.disabled = !txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping || ft8Clock === 'none';
   ft8Tx.Halt.disabled = !ft8Pending && !ft8Armed;
   ft8Tx.Level.disabled = !txAuthenticated;
@@ -908,7 +922,13 @@ txConnect.addEventListener('click', () => {
     const onAir = state.on_air === true;
     // Our FT8 frame has gone on the air: show it in the decode list, in red (as WSJT-X shows its Tx)
     if (!ft8WasOnAir && onAir && ft8Armed) ft8ShowOwnTx(ft8ArmedMessage, ft8Tx.Hz.valueAsNumber);
-    if (ft8WasOnAir && !onAir && ft8Armed) {
+    // The frame restarted with the changed message: show it too
+    else if (ft8WasOnAir && onAir && ft8Armed && ft8FrameStale && state.ft8_stale === false) {
+      ft8ShowOwnTx(ft8ArmedMessage, ft8Tx.Hz.valueAsNumber);
+    }
+    if (ft8WasOnAir && !onAir && ft8Armed && ft8FrameStale) {
+      // That frame carried our previous message (the change came too late for it): the new one goes next
+    } else if (ft8WasOnAir && !onAir && ft8Armed) {
       // One of our frames has left the air. A final RR73 / 73 goes out once; after RR73 an automatic QSO
       // waits for the partner's 73 (or a repeat of its report), after our 73 it is over.
       if (/ (RR)?73$/.test(ft8ArmedMessage)) {
@@ -920,6 +940,8 @@ txConnect.addEventListener('click', () => {
       }
     }
     ft8WasOnAir = onAir && ft8Armed;
+    if (onAir) ft8FrameStale = state.ft8_stale === true;
+    else if (!ft8Armed || state.ft8_stale !== true) ft8FrameStale = false;
     ft8FrameActive = ft8Armed && (onAir || (state.state === 'KEYED' && state.owner === true));
     if (ft8HaltAfterFrame && !ft8FrameActive) haltFt8(ft8HaltAfterFrame, true);
     // The board refused an automatic arming (TX still busy just after a frame): try again, a few times
@@ -956,7 +978,8 @@ txConnect.addEventListener('click', () => {
     if (!state.auth) {
       socket.close();
     } else if (!txHeartbeat) {
-      txHeartbeat = setInterval(() => {
+      // pageInterval (audio.js): the heartbeat keeps its pace with the page in the background
+      txHeartbeat = pageInterval(() => {
         sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
         if (ft8Armed && !txStopping && level !== ft8SentLevel) {
@@ -974,7 +997,7 @@ txConnect.addEventListener('click', () => {
     txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
   });
   socket.addEventListener('close', () => {
-    clearInterval(txHeartbeat);
+    clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;
     pass = '';

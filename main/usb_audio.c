@@ -783,8 +783,11 @@ bool usb_audio_rx_paused(void)
 bool usb_audio_ft8_complete(void)
 {
     if (!atomic_load(&s_ft8_complete)) return false;
+    // Every transfer of the frame has come back. Not only the packets that went through: a short glitch the
+    // TX task rode through (FT8_MAX_GLITCHES) leaves failed packets behind, and requiring none made such a
+    // frame end with "FT8 playback missed its deadline". A loss beyond that limit already stops the frame.
     const usb_tx_transfer_stats_t stats = usb_audio_tx_transfer_stats();
-    return !stats.failed_packets && stats.completed_bytes >= atomic_load(&s_tx_written_bytes);
+    return stats.attempted_bytes >= atomic_load(&s_tx_written_bytes);
 }
 
 void usb_audio_tx_request(tx_tone_t tone, int dbfs)
@@ -878,7 +881,9 @@ static void tx_audio_task(void *arg)
                 ft8_glitches = 0;
                 portENTER_CRITICAL(&s_ft8_stats_mux);
                 s_ft8_stats = (ft8_audio_stats_t){0};
-                s_ft8_expected_bytes = FT8_TX_SAMPLES * s_tx_format.channels * sizeof(pcm[0]);
+                // After a restart (the message changed on the air) the bytes of the first frame count too
+                s_ft8_expected_bytes = atomic_load(&s_tx_written_bytes) +
+                                       FT8_TX_SAMPLES * s_tx_format.channels * sizeof(pcm[0]);
                 portEXIT_CRITICAL(&s_ft8_stats_mux);
                 if (s_tx_play_rate != FT8_TX_RATE) error = "FT8 requires 48 kHz USB TX";
             } else {
