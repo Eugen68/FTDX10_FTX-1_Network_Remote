@@ -548,6 +548,15 @@
         <div class="cw-text dec-cw" id="cwTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
         <div class="cw-text dec-rtty" id="rttyTextSub"><span class="cw-done"></span><span class="cw-pending"></span></div>
       </div>
+      <details class="rx-sec qso-log-sec" data-sec="qsoLog" id="qsoLogSec" open>
+        <summary class="button-group-label rx-sec-sum">FT8 LOG <span id="qsoLogCount" class="qso-log-count"></span></summary>
+        <div class="qso-log-wrap">
+          <table class="ft8-table qso-table">
+            <thead><tr><th>Date</th><th>UTC</th><th>Call</th><th>Grid</th><th>Country</th><th>Band</th><th>MHz</th><th>Sent</th><th>Rcvd</th></tr></thead>
+            <tbody id="qsoLogBody"><tr class="ft8-placeholder"><td colspan="9">No QSOs logged yet</td></tr></tbody>
+          </table>
+        </div>
+      </details>
     </div>
 
     <!-- RIGHT: SUB Controls Card -->
@@ -936,6 +945,7 @@
 <!-- #include js/cw.js -->
 <!-- #include js/rtty.js -->
 <!-- #include js/decoders.js -->
+<!-- #include js/qsolog.js -->
 <!-- #include js/hamnoise.js -->
 </script>
 <script type="text/plain" id="ft8-worker-src">

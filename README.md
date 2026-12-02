@@ -515,7 +515,8 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
-| `/log.adi` | The FT8 QSO log as an ADIF file |
+| `/log.adi` | The FT8 QSO log as an ADIF file (503 while transmitting) |
+| `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `a` = the ADIF record); 503 while transmitting |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
@@ -1313,6 +1314,12 @@ first boot with this firmware formats that partition (it was unused; Wi-Fi and p
 are in NVS). **ADIF log (n)** downloads the whole log as `network_remote_ft8.adi`, ready to import
 into Log4OM or any other logger. The log holds up to 1 MB (about 4000 QSOs); beyond that **Log QSO**
 reports that it is full.
+
+The **FT8 LOG** section under the FT8 decoder lists the last 100 QSOs on the board, newest on top
+(date, UTC, call, grid, country, band, MHz, reports sent / received). It opens and closes like the other
+sections and remembers its state; it reloads when opened and after each **Log QSO**. On a phone each
+QSO takes two short lines. While the radio transmits the board does not read the log (flash access
+would interrupt the USB audio), so the list fills in a few seconds later.
 
 
 ## Input validation and build settings

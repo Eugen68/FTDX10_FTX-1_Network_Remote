@@ -1972,6 +1972,7 @@ static esp_err_t log_adi_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
     web_auth_set_common_headers(req);
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);   // reading the FAT stops the caches too
     char buf[512];
     const int n = qso_adif_header(FTX1_VERSION, buf, sizeof(buf));
     if (n < 0) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Internal error");
@@ -1987,6 +1988,70 @@ static esp_err_t log_adi_handler(httpd_req_t *req)
         }
         fclose(f);
     }
+    return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
+}
+
+typedef struct {
+    httpd_req_t *req;
+    char *json;
+    size_t size;
+    esp_err_t err;
+    bool first;
+} log_json_ctx_t;
+
+static bool log_json_emit(long offset, const char *line, void *arg)
+{
+    log_json_ctx_t *ctx = arg;
+    const int head = snprintf(ctx->json, 32, "%s{\"o\":%ld,\"a\":\"", ctx->first ? "" : ",", offset);
+    json_escape(line, ctx->json + head, ctx->size - head - 3);
+    strcat(ctx->json, "\"}");
+    ctx->err = httpd_resp_send_chunk(ctx->req, ctx->json, strlen(ctx->json));
+    ctx->first = false;
+    return ctx->err == ESP_OK;
+}
+
+/* GET /log.json?last=N (1-200, default 100): the newest N QSOs of the log, each as its ADIF record and its byte
+ * offset in the file (the key for editing it later). Only the end of the file is read, so it stays quick with
+ * thousands of QSOs: {"count":total,"records":[{"o":offset,"a":"<CALL:5>..."}, ...]}, oldest first. */
+static esp_err_t log_json_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);
+    unsigned last = 100;
+    char query[32], value[8];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "last", value, sizeof(value)) == ESP_OK) {
+        char *end;
+        const unsigned long v = strtoul(value, &end, 10);
+        if (*end || v < 1 || v > 200) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "last must be 1-200");
+        last = (unsigned)v;
+    }
+    unsigned count;
+    size_t bytes;
+    qso_log_stats(&count, &bytes);
+    // Lines and their JSON form in PSRAM, not on the server task's stack
+    char *line = heap_caps_malloc(QSO_ADIF_RECORD_BYTES + 2, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char *json = heap_caps_malloc(2 * QSO_ADIF_RECORD_BYTES + 48, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!line || !json) {
+        free(line);
+        free(json);
+        return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    }
+    httpd_resp_set_type(req, "application/json");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    int n = snprintf(json, 48, "{\"count\":%u,\"records\":[", count);
+    esp_err_t err = httpd_resp_send_chunk(req, json, n);
+    log_json_ctx_t ctx = {.req = req, .json = json, .size = 2 * QSO_ADIF_RECORD_BYTES + 48, .err = err, .first = true};
+    FILE *f = err == ESP_OK ? qso_log_open() : NULL;
+    if (f) {
+        qso_adif_tail(f, bytes, last, line, QSO_ADIF_RECORD_BYTES + 2, log_json_emit, &ctx);
+        fclose(f);
+    }
+    err = ctx.err;
+    free(line);
+    free(json);
+    if (err == ESP_OK) err = httpd_resp_send_chunk(req, "]}", 2);
     return err == ESP_OK ? httpd_resp_send_chunk(req, NULL, 0) : err;
 }
 
@@ -2414,6 +2479,7 @@ esp_err_t web_server_start(void)
         {.uri = "/log",        .method = HTTP_GET,  .handler = log_get_handler},
         {.uri = "/log",        .method = HTTP_POST, .handler = log_post_handler},
         {.uri = "/log.adi",    .method = HTTP_GET,  .handler = log_adi_handler},
+        {.uri = "/log.json",   .method = HTTP_GET,  .handler = log_json_handler},
         {.uri = "/tune",       .method = HTTP_POST, .handler = tune_post_handler},
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
