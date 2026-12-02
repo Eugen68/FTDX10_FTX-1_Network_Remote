@@ -45,12 +45,26 @@ function wfColour(val) {
   return [r, g, b];
 }
 
+// While we transmit the radio's scope shows our own signal and a raised floor across the whole span: those
+// rows would draw a bright band over the waterfall and pull its scale. They are left out (as WSJT-X shows no own
+// Tx), and the scale is not changed, until shortly after the transmission.
+const ACC_TX_TAIL_MS = 400;
+let accTxUntil = 0;
+function accNoteTx(onAir) {
+  if (onAir) accTxUntil = Infinity;
+  else if (accTxUntil === Infinity) accTxUntil = performance.now() + ACC_TX_TAIL_MS;
+}
+
 function accOnRecord(dv, off, points) {
   const rec = {
     placement: dv.getUint8(off + 2), mode: dv.getUint8(off + 3),
     seq: dv.getUint32(off + 4, true), vfo: dv.getUint32(off + 8, true),
     center: dv.getUint32(off + 12, true), span: dv.getUint32(off + 16, true), marker: dv.getUint32(off + 20, true),
   };
+  if (performance.now() < accTxUntil && accState.row) {
+    accState.lastMs = performance.now();   // still fresh: Auto keeps the ACC source
+    return;
+  }
   const lv = new Uint8Array(dv.buffer, dv.byteOffset + off + 28, points).slice();
   // Refine: a short average per point over the last few frames (25 a second), so the noise, which jumps
   // by about +-13 steps from frame to frame, settles and weak signals stand out. Trace and waterfall use it.

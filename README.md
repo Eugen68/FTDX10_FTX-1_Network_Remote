@@ -660,6 +660,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
   On a computer the stream stays open while the page is hidden or covered by another window, so the waterfall
   goes on at once when you come back (on a phone it closes in the background).
+
+  While you transmit from the page the ACC waterfall pauses (the radio's scope then shows your own signal and a
+  raised floor across the span, which drew a bright band and pulled the scale), as WSJT-X shows no own Tx.
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
