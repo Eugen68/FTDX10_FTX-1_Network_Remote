@@ -961,7 +961,8 @@ txConnect.addEventListener('click', () => {
     if (!state.auth) {
       socket.close();
     } else if (!txHeartbeat) {
-      txHeartbeat = setInterval(() => {
+      // pageInterval (audio.js): the heartbeat keeps its pace with the page in the background
+      txHeartbeat = pageInterval(() => {
         sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
         if (ft8Armed && !txStopping && level !== ft8SentLevel) {
@@ -979,7 +980,7 @@ txConnect.addEventListener('click', () => {
     txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
   });
   socket.addEventListener('close', () => {
-    clearInterval(txHeartbeat);
+    clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;
     pass = '';

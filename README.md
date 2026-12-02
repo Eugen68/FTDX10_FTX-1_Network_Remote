@@ -1294,6 +1294,9 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 
 FT8 does not need the page in front: it keeps going while another window (a logger) has the focus or the
 page is hidden. Closing the page, losing the connection (heartbeat) or a TX safety stop still halts it.
+Browsers slow a hidden page's timers (to once a second, in Chrome after a few minutes to once a minute), so
+the FT8 slot clock (quick pass and decode) and the TX heartbeat are paced by a small worker, which keeps its
+pace in the background.
 
 ### FT8 QSO log (ADIF)
 
