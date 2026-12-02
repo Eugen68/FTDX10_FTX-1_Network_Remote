@@ -25,7 +25,7 @@ const rec = (call, grid, date, time, band, freq, sent, rcvd) =>
     if (url.pathname === '/log.json') {
       ++gets;
       if (busy > 0) { --busy; return route.fulfill({ status: 503, body: 'Transmitting' }); }
-      assert.equal(url.searchParams.get('last'), '100');
+      assert.equal(url.searchParams.get('last'), '200');
       return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ count: records.length, records }) });
     }
     if (url.pathname.startsWith('/stream') || url.pathname === '/ft8.wasm') return route.fulfill({ status: 404, body: '' });

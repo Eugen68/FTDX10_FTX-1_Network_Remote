@@ -1322,6 +1322,12 @@ sections and remembers its state; it reloads when opened and after each **Log QS
 QSO takes two short lines. While the radio transmits the board does not read the log (flash access
 would interrupt the USB audio), so the list fills in a few seconds later.
 
+**Worked today.** In the FT8 decode list, a station you have logged a QSO with today (UTC day) on the same
+band is greyed out and struck through, as in WSJT-X. Only logged (completed) QSOs count, and only on that
+band: the same call on another band, or worked on an earlier day, is shown normally. The page reads the
+board's newest 200 QSOs a few seconds after it loads (even with the FT8 LOG section closed) and marks a QSO
+as soon as **Log QSO** stores it.
+
 After **Authorize TX** a tap on a QSO opens a card under it: correct the call, locator or reports and press
 **Save**, or press **Delete** and then tap it again within 4 s to delete the QSO. The board rewrites the log
 to a temporary file and swaps it in only when it is complete, so a reset during an edit leaves the old or
