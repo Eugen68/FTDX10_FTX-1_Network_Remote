@@ -333,8 +333,17 @@ async function main() {
     out.late = ft8QuickPass(odd, 14.1);                             // the full decode runs then
     return out;
   });
-  assert.deepEqual(s, { off: null, ownSlot: null, early: null, cq: { maxCand: 40 },
+  assert.deepEqual(s, { off: null, ownSlot: null, early: null, cq: { maxCand: 40, depth: 2 },
                         partner: { fMin: 1420, fMax: 1580, maxCand: 6 }, late: null });
+
+  // 17b. A partner we answered, heard before on the band: the quick pass listens on its frequency
+  s = await page.evaluate(() => {
+    __reset(); ft8Auto = true; ft8Tx.Slot.value = 'even';
+    ft8NoteHeard('DL6LAL', 2759, 0.9);
+    ft8Qso = null; ft8QsoWith('DL6LAL');
+    return ft8QuickPass(new Date(Date.UTC(2026, 11, 1, 12, 0, 15, 0)), 13.1);   // 12.02 + 0.9 + 0.15 = 13.07
+  });
+  assert.deepEqual(s, { fMin: 2679, fMax: 2839, maxCand: 6 });
 
   // 18. A reply found by the quick pass arms our next message at once (not after the next TX status)
   s = await page.evaluate(async () => {

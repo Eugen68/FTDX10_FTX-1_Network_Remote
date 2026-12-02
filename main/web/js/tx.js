@@ -183,7 +183,7 @@ ft8Tx.Level.addEventListener('input', () => {
 });
 ft8Tx.Halt.addEventListener('click', () => haltFt8('Halt pressed'));
 // Arm one FT8 message (Enable TX, a click on a CQ, or the automatic QSO). The page must be in front.
-async function ft8ArmMessage(message) {
+async function ft8ArmMessage(message, automatic = false) {
   if (!txAuthenticated || ft8Pending || ft8Armed || txHeld || txKeyed || txStopping ||
       ft8Clock === 'none' || !message || !ft8Tx.Hz.validity.valid || !ft8Tx.Level.validity.valid) return false;
   const socket = txSocket;
@@ -191,8 +191,9 @@ async function ft8ArmMessage(message) {
   ft8Tx.Info.textContent = "Preparing FT8…";
   updateTxControls();
   // As for PTT: wait for the poll in flight at most PTT_POLL_WAIT_MS. On a slow link (VPN, 48 kHz audio)
-  // a poll can take seconds, and FT8 could then miss its slot.
-  await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
+  // a poll can take seconds, and FT8 could then miss its slot. The automatic QSO does not wait: its next
+  // message is decided about a second before the board has to prepare the frame.
+  if (!automatic) await Promise.race([devicePoll, new Promise((done) => setTimeout(done, PTT_POLL_WAIT_MS))]);
   if (!ft8Pending || socket !== txSocket) {
     ft8Pending = false;
     txNetworkQuiet = txKeyed || txStopping;
@@ -229,7 +230,7 @@ function ft8AutoTick() {
   if (ft8AutoNext && !busy) {
     const next = ft8AutoNext;
     ft8AutoNext = '';
-    ft8ArmMessage(next).then((ok) => { if (!ok && ft8Auto && !ft8AutoNext) ft8AutoNext = next; });
+    ft8ArmMessage(next, true).then((ok) => { if (!ok && ft8Auto && !ft8AutoNext) ft8AutoNext = next; });
     return;
   }
   if (!busy && !ft8AutoNext) {
