@@ -53,6 +53,7 @@ typedef struct {
 
 typedef struct {
     unsigned completed_bytes, completed_packets, failed_packets, pcm_peak;
+    unsigned attempted_bytes;   // bytes of every transfer that came back, sent or lost
     esp_err_t submit_error;
 } usb_tx_transfer_stats_t;
 

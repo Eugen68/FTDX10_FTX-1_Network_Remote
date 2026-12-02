@@ -21,6 +21,39 @@ function pollDeviceJson(uri) {
 // Headers for every state changing request. The firmware refuses POST /cat without the marker header:
 // a browser adds a custom header to a cross-site request only after a CORS preflight, which the
 // firmware never allows, so other web sites cannot drive the radio through this page's login.
+// Timers that keep their pace with the page in the background. Browsers slow a hidden page's own timers to
+// once a second (and Chrome, after a few minutes, to once a minute), which made the FT8 quick pass run too late
+// and the next message miss its slot. A dedicated worker's timer is not slowed: its ticks drive these.
+const pageTicks = new Set();
+let pageTickWorker = null;
+function pageTickRun() {
+  const now = performance.now();
+  for (const t of [...pageTicks]) {
+    if (now < t.next || !pageTicks.has(t)) continue;
+    t.next += t.ms;
+    if (t.next <= now) t.next = now + t.ms;   // after a stall: one call, not a burst
+    try { t.fn(); } catch (e) { console.error(e); }
+  }
+}
+function pageInterval(fn, ms) {
+  const t = { fn, ms, next: performance.now() + ms };
+  pageTicks.add(t);
+  if (pageTickWorker === null) {
+    try {
+      pageTickWorker = new Worker(URL.createObjectURL(new Blob(['setInterval(() => postMessage(0), 25);'],
+                                                               { type: 'text/javascript' })));
+      pageTickWorker.onmessage = pageTickRun;
+    } catch (e) {
+      pageTickWorker = false;
+      setInterval(pageTickRun, 25);   // no workers: the page's own timer, slowed in the background
+    }
+  }
+  return t;
+}
+function clearPageInterval(t) {
+  if (t) pageTicks.delete(t);
+}
+
 const CAT_POST_HEADERS = { 'Content-Type': 'application/json', 'X-Requested-With': 'ftx1' };
 
 
