@@ -43,6 +43,7 @@ esp_err_t app_config_load(app_config_t *cfg)
     cfg->rigctl_debug = true;
     cfg->rigctl_port = RIGCTL_DEFAULT_PORT;
     cfg->yaesu_port = YAESU_CAT_DEFAULT_PORT;
+    cfg->log_udp_port = LOG_UDP_DEFAULT_PORT;
     cfg->tx_max_seconds = TX_DEFAULT_SECONDS;
     cfg->swr_max = TX_SWR_DEFAULT;
 
@@ -106,6 +107,10 @@ esp_err_t app_config_load(app_config_t *cfg)
         uint8_t cat_console = 0;     // absent key: off
         nvs_get_u8(handle, "cat_console", &cat_console);
         cfg->cat_console = cat_console != 0;
+        size_t udp_ip_size = sizeof(cfg->log_udp_ip);   // absent or unreadable key: off
+        if (nvs_get_str(handle, "log_udp_ip", cfg->log_udp_ip, &udp_ip_size) != ESP_OK) cfg->log_udp_ip[0] = '\0';
+        nvs_get_u16(handle, "log_udp_port", &cfg->log_udp_port);
+        if (!cfg->log_udp_port) cfg->log_udp_port = LOG_UDP_DEFAULT_PORT;
         nvs_close(handle);
     } else {
         // NVS namespace not created yet; fall back to defaults
@@ -157,6 +162,8 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_trace", cfg->yaesu_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "yaesu_port", cfg->yaesu_port);
     if (err == ESP_OK) err = nvs_set_u8(handle, "cat_console", cfg->cat_console);
+    if (err == ESP_OK) err = nvs_set_str(handle, "log_udp_ip", cfg->log_udp_ip);
+    if (err == ESP_OK) err = nvs_set_u16(handle, "log_udp_port", cfg->log_udp_port);
 
     if (err == ESP_OK) {
         err = nvs_commit(handle);
