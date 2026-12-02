@@ -491,7 +491,7 @@ function scheduleUiPrefs(delay = 1000) {
 async function postUiPrefs(body) {
   const res = await fetch('/prefs', { method: 'POST', headers: CAT_POST_HEADERS,
     body: JSON.stringify(body), signal: AbortSignal.timeout(5000) });
-  if (!res.ok) throw new Error('HTTP ' + res.status);
+  if (!res.ok) throw Object.assign(new Error('HTTP ' + res.status), { status: res.status });
 }
 
 function flushUiPrefs() {
@@ -508,12 +508,13 @@ function flushUiPrefs() {
       try { localStorage.removeItem(wfSourceLegacy); } catch (e) {}
     }
     if (!uiPrefsResetting) uiPrefsMessage('');
-  }).catch(() => {
+  }).catch((error) => {
     for (const [key, value] of Object.entries(patch)) {
       if (!Object.hasOwn(uiPrefPending, key)) uiPrefPending[key] = value;
     }
-    delay = 5000;
-    if (!uiPrefsResetting) uiPrefsMessage('UI settings not saved · retrying');
+    // 503: transmitting, the board writes after the frame (no message for that)
+    delay = error?.status === 503 ? 3000 : 5000;
+    if (!uiPrefsResetting && error?.status !== 503) uiPrefsMessage('UI settings not saved · retrying');
   }).finally(() => {
     uiPrefsWrite = null;
     if (!uiPrefsResetting && Object.keys(uiPrefPending).length) scheduleUiPrefs(delay);

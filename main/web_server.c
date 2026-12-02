@@ -1855,6 +1855,23 @@ static esp_err_t prefs_get_handler(httpd_req_t *req)
     return send_json(req, json, n, sizeof(json));
 }
 
+/* A write to flash (NVS, the QSO log) stops the CPU caches for tens of milliseconds: during a transmission
+ * that cut the USB audio to the radio ("FT8 USB playback interrupted", 6 failed ISO packets, a 65 ms gap).
+ * While the radio transmits, or an FT8 frame is due within 2 s, such writes are refused with 503 and the
+ * page tries again after the frame. */
+static bool flash_write_would_disturb_tx(void)
+{
+    const tx_state_t tx = tx_get_state();
+    return tx.phase == TX_KEYED || tx.stopping || ft8_tx_frame_near(2000000);
+}
+
+static esp_err_t send_tx_busy(httpd_req_t *req)
+{
+    httpd_resp_set_status(req, "503 Service Unavailable");
+    httpd_resp_set_hdr(req, "Retry-After", "3");
+    return httpd_resp_sendstr(req, "Transmitting: try again after the frame");
+}
+
 static esp_err_t prefs_post_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
@@ -1873,6 +1890,7 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
     if (!ui_prefs_parse(json, &patch, &reset)) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid UI preference");
     }
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);
 
     // The HTTP server serializes these handlers. Merge only the fields changed by this client.
     esp_err_t err = reset ? ESP_OK : prefs_load(&settings, json, sizeof(json));
@@ -1929,6 +1947,7 @@ static esp_err_t log_post_handler(httpd_req_t *req)
     if (!qso_adif_parse(json, &qso) || qso_adif_format(&qso, record, sizeof(record)) < 0) {
         return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid QSO");
     }
+    if (flash_write_would_disturb_tx()) return send_tx_busy(req);
     const esp_err_t err = qso_log_append(record);
     if (err == ESP_ERR_NO_MEM) {
         httpd_resp_set_status(req, "507 Insufficient Storage");
