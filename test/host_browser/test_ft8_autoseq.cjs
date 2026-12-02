@@ -30,7 +30,7 @@ async function main() {
       __sent.length = 0;
       txAuthenticated = true; ft8Armed = ft8Pending = false; ft8ArmedMessage = ''; ft8WasOnAir = false;
       ft8FrameActive = false; ft8HaltAfterFrame = ''; ft8HaltWhy = '';
-      ft8Auto = false; ft8AutoNext = ''; ft8NoReply = 0; ft8AutoQuietSince = 0; ft8AutoRetries = 0;
+      ft8Auto = false; ft8AutoNext = ''; ft8NoReply = 0; ft8AutoQuietSince = 0; ft8AutoRetries = 0; ft8LastTryAt = 0;
       ft8Clock = 'sntp'; txKeyed = txStopping = txHeld = false;
       ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35'; ft8Tx.Auto.checked = true;
       ft8Tx.Message.value = ''; ft8Qso = null; showFt8Next(''); showFt8Qso();
@@ -233,9 +233,21 @@ async function main() {
     for (let i = 0; i < 4; ++i) ft8AutoFrameSent();
     const after4 = [ft8Armed, ft8Auto];
     ft8AutoFrameSent();
-    return [after4, ft8Armed, ft8Auto, ft8HaltWhy];
+    const after5 = [ft8Armed, ft8Auto, ft8HaltWhy, ft8Tx.Next.textContent];
+    // Its answer to the last try, decoded just after it: the QSO goes on
+    __decode('12:00:45', -5, 'YO9VA DL1ABC R-10');
+    const answered = [ft8AutoNext || ft8ArmedMessage, ft8NoReply];
+    ft8AutoTick();
+    // No answer at all: the automatic QSO ends after the other station's slot
+    __reset(); ft8Auto = true;
+    ft8Tx.Message.value = 'DL1ABC YO9VA -03'; __arm();
+    for (let i = 0; i < 5; ++i) ft8AutoFrameSent();
+    ft8LastTryAt = Date.now() - FT8_LAST_REPLY_MS - 1;
+    ft8AutoTick();
+    return [after4, after5, answered, ft8LastTryAt, ft8Auto, ft8Tx.Next.textContent];
   });
-  assert.deepEqual(s, [[true, true], false, false, 'no answer from DL1ABC after 5 tries']);
+  assert.deepEqual(s, [[true, true], [false, true, 'no answer from DL1ABC after 5 tries', 'Waiting for a last answer from DL1ABC…'],
+                       ['DL1ABC YO9VA RR73', 0], 0, false, 'FT8 halted: no answer from DL1ABC after 5 tries']);
 
   // 10. A CQ is not limited: it repeats until answered or halted
   s = await page.evaluate(() => {
