@@ -359,7 +359,8 @@ async function main() {
     return [__sent.filter(m => m.t === 'ft8_halt').length, __sent.filter(m => m.t === 'ft8_arm').map(m => m.msg),
             ft8Qso.dxHz, rows === ft8Chans[0].msgBody.querySelectorAll('tr').length];
   });
-  assert.deepEqual(s, [1, ['DL1ABC YO9VA -03'], 1500, true]);
+  // replaced in place on the board: no halt, one arming with the new message
+  assert.deepEqual(s, [0, ['DL1ABC YO9VA -03'], 1500, true]);
 
   assert.deepEqual(errors, []);
   await browser.close();
