@@ -631,6 +631,21 @@ function smFrac(raw) {
                         : SM_S9_FRAC + (1 - SM_S9_FRAC) * (v - SM_S9_RAW) / (255 - SM_S9_RAW);
 }
 
+// Inverse of smFrac: the raw value (0-255) at a position of the scale
+function smRaw(frac) {
+  const f = Math.max(0, Math.min(1, frac));
+  return f <= SM_S9_FRAC ? f / SM_S9_FRAC * SM_S9_RAW
+                         : SM_S9_RAW + (f - SM_S9_FRAC) / (1 - SM_S9_FRAC) * (255 - SM_S9_RAW);
+}
+
+// Peak needle ("ghost"): a faint red needle that jumps to each new peak, holds it, then falls back to the
+// needle. Double-click a meter to show / hide it (both meters, remembered in this browser).
+const SM_PEAK_HOLD_MS = 1500;
+const SM_PEAK_FALL = 0.15;          // of the scale per second (about one S unit in 0.45 s, 15-20 dB/s)
+const SM_PEAK_KEY = 'ftx1.smPeak';
+let smPeakOn = true;
+try { smPeakOn = localStorage.getItem(SM_PEAK_KEY) !== '0'; } catch (e) {}
+
 function smText(raw) {
   if (raw <= SM_S9_RAW) return 'S' + Math.min(9, Math.round(raw / SM_S9_RAW * 9));
   return 'S9+' + Math.round((raw - SM_S9_RAW) / (255 - SM_S9_RAW) * 60) + 'dB';
@@ -747,6 +762,10 @@ function makeSMeter(host, title) {
   const reading = svgEl('text', { x: W - 10, y: 16, 'text-anchor': 'end', 'font-size': 11, 'font-family': 'Arial, Helvetica, sans-serif',
                                   'font-weight': 'bold', fill: INK }, svg, '--');
 
+  // The peak needle, under the main one
+  const peakNeedle = svgEl('line', { x1: SM_CX, y1: SM_CY - 120, x2: SM_CX, y2: SM_CY - SM_NEEDLE, stroke: '#b91c1c',
+                                     'stroke-width': 1.6, 'stroke-linecap': 'round', opacity: 0.45, class: 'sm-peak' }, svg);
+  peakNeedle.style.display = 'none';
   // Needle with a soft shadow; both rotate about the (off-face) pivot.
   const needle = svgEl('g', {}, svg);
   svgEl('line', { x1: SM_CX + 2.6, y1: SM_CY - 120 + 2.6, x2: SM_CX + 2.6, y2: SM_CY - SM_NEEDLE + 2.6, stroke: 'rgba(60,35,0,.14)',
@@ -766,13 +785,25 @@ function makeSMeter(host, title) {
   svgEl('circle', { cx: SM_CX, cy: H + 4, r: 14, fill: '#9c9a82' }, svg);
   svgEl('circle', { cx: SM_CX, cy: H - 4, r: 3.2, fill: '#2f6f46' }, svg);
 
-  const m = { cur: 0, target: 0, shown: null };
+  const m = { cur: 0, target: 0, shown: null, raw: null, peak: 0, peakAt: 0, peakShown: null, text: '' };
+  const showReading = () => {
+    let text = m.raw === null ? '--' : smText(m.raw);
+    if (smPeakOn && m.raw !== null && m.peak - m.cur > 0.01) text += ' · pk ' + smText(smRaw(m.peak));
+    if (text !== m.text) { reading.textContent = text; m.text = text; }
+  };
   m.set = (raw) => {
     svg.setAttribute('class', raw === null ? 'smeter-svg off' : 'smeter-svg');
+    m.raw = raw;
     m.target = raw === null ? 0 : smFrac(raw);
-    reading.textContent = raw === null ? '--' : smText(raw);
+    if (raw === null) m.peak = 0;
     reading.setAttribute('fill', INK);
+    showReading();
   };
+  svg.addEventListener('dblclick', () => {
+    smPeakOn = !smPeakOn;
+    try { localStorage.setItem(SM_PEAK_KEY, smPeakOn ? '1' : '0'); } catch (e) {}
+  });
+  svg.appendChild(svgEl('title', {}, null, 'Double-click: peak needle on / off'));
   let lastT = 0;
   m.draw = (t) => {
     // Time-based ballistics (independent of the screen's frame rate): rises in about 0.1 s, falls in about
@@ -786,6 +817,17 @@ function makeSMeter(host, title) {
       needle.setAttribute('transform', 'rotate(' + n2((m.cur * 2 - 1) * SM_ARC_DEG) + ' ' + SM_CX + ' ' + SM_CY + ')');
       m.shown = m.cur;
     }
+    // Peak: follows the needle up (so it never runs ahead of it), held SM_PEAK_HOLD_MS at the highest point,
+    // then falls back to the needle; hidden when it sits on it or is switched off
+    if (m.cur >= m.peak) { m.peak = m.cur; m.peakAt = t; }
+    else if (t - m.peakAt > SM_PEAK_HOLD_MS) m.peak = Math.max(m.cur, m.peak - SM_PEAK_FALL * dt);
+    const visible = smPeakOn && m.raw !== null && m.peak - m.cur > 0.004;
+    peakNeedle.style.display = visible ? '' : 'none';
+    if (visible && m.peak !== m.peakShown) {
+      peakNeedle.setAttribute('transform', 'rotate(' + n2((m.peak * 2 - 1) * SM_ARC_DEG) + ' ' + SM_CX + ' ' + SM_CY + ')');
+      m.peakShown = m.peak;
+    }
+    showReading();
   };
   m.draw(performance.now());
   return m;
