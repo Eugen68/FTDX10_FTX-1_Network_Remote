@@ -231,6 +231,7 @@ int main(void)
     s_job.ready = true;
     ft8_tick();
     assert(state.phase == TX_ARMED && !s_job.started && s_job.late_us == 0);
+    assert(strcmp(s_job.reason, "Waiting for FT8 slot: armed too late in this one") == 0);
     assert(s_job.slot + s_ntp.offset_us == even + 6 * FT8_TX_SLOT_US);
     ft8_tx_halt(1, "Done");
     free(s_pcm);
