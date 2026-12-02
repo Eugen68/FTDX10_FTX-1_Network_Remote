@@ -46,6 +46,7 @@
 #include "ui_prefs.h"
 #include "qso_adif.h"
 #include "qso_log.h"
+#include "log_udp.h"
 #include "nvs.h"
 #include "web_server.h"
 
@@ -1964,6 +1965,7 @@ static esp_err_t log_post_handler(httpd_req_t *req)
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "The QSO could not be stored");
     }
     ESP_LOGI(TAG, "QSO logged: %s %s", qso.call, qso_adif_band(qso.freq_hz));
+    log_udp_send(record);   // to Log4OM, when its PC is set in the serial menu
     return send_log_stats(req);
 }
 
