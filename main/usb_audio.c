@@ -783,8 +783,11 @@ bool usb_audio_rx_paused(void)
 bool usb_audio_ft8_complete(void)
 {
     if (!atomic_load(&s_ft8_complete)) return false;
+    // Every transfer of the frame has come back. Not only the packets that went through: a short glitch the
+    // TX task rode through (FT8_MAX_GLITCHES) leaves failed packets behind, and requiring none made such a
+    // frame end with "FT8 playback missed its deadline". A loss beyond that limit already stops the frame.
     const usb_tx_transfer_stats_t stats = usb_audio_tx_transfer_stats();
-    return !stats.failed_packets && stats.completed_bytes >= atomic_load(&s_tx_written_bytes);
+    return stats.attempted_bytes >= atomic_load(&s_tx_written_bytes);
 }
 
 void usb_audio_tx_request(tx_tone_t tone, int dbfs)

@@ -303,6 +303,8 @@ static void send_output(client_t *client)
         if (client->output_sent == client->output_len) {
             client->output_len = client->output_sent = 0;
             client->send_deadline = 0;
+        } else {
+            client->send_deadline = esp_timer_get_time() + SEND_TIMEOUT_US;   // progress: more time
         }
     } else if (!n || !socket_retry()) {
         atomic_fetch_add(&s_send_errors, 1);
@@ -327,12 +329,18 @@ static void serve(int listener, bool restricted, uint32_t allowed)
             push_changes(c);
             if (c->output_len > c->output_sent) {
                 if (now >= c->send_deadline) {
+                    // Try once first: this task may itself have stalled (a flash write stops both cores),
+                    // which is no reason to drop a client that reads its replies
+                    send_output(c);
+                    if (c->fd < 0) continue;
+                }
+                if (c->output_len > c->output_sent && now >= c->send_deadline) {
                     atomic_fetch_add(&s_send_errors, 1);
                     ESP_LOGI(TAG, "%s did not read its replies, closing", c->ip);
                     close_client(c, true);
                     continue;
                 }
-                FD_SET(c->fd, &writes);
+                if (c->output_len > c->output_sent) FD_SET(c->fd, &writes);
             }
             FD_SET(c->fd, &reads);
             if (c->fd > max_fd) max_fd = c->fd;
