@@ -1339,6 +1339,12 @@ did not receive (PC off, firewall) stays in the board's log, to import later fro
 deletions in the FT8 LOG panel are not sent. Give the PC a fixed address in your router; let UDP port
 2241 through the PC's firewall.
 
+**Worked today.** In the FT8 decode list, a station you have logged a QSO with today (UTC day) on the same
+band is greyed out and struck through, as in WSJT-X. Only logged (completed) QSOs count, and only on that
+band: the same call on another band, or worked on an earlier day, is shown normally. The page reads the
+board's newest 200 QSOs a few seconds after it loads (even with the FT8 LOG section closed) and marks a QSO
+as soon as **Log QSO** stores it.
+
 
 ## Input validation and build settings
 

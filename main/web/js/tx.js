@@ -344,6 +344,7 @@ async function ft8PostLog(body) {
     }
     const d = await ft8LogStats(res);
     ft8Log.Info.textContent = `Logged ${body.call}` + (d ? ` (${d.count} QSOs)` : '');
+    qsoWorkedLogged(body);   // its call is now worked today on this band
     qsoLogLoad();   // the FT8 LOG panel
     return true;
   } catch (e) {
