@@ -100,6 +100,7 @@ usb_tx_transfer_stats_t usb_audio_tx_transfer_stats(void)
         .completed_packets = atomic_load(&s_completed_packets),
         .failed_packets = atomic_load(&s_failed_packets),
         .pcm_peak = atomic_load(&s_pcm_peak),
+        .attempted_bytes = atomic_load(&s_attempted_bytes),
         .submit_error = atomic_load(&s_submit_error),
     };
 }
