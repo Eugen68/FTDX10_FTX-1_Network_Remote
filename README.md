@@ -1252,7 +1252,8 @@ CQ, or click a decoded CQ (that answers at once), and the page then arms each ne
 | `73` | nothing: the QSO is over |
 
 - **Slot** is set opposite to the other station.
-- A frame already on the air is never cut.
+- A frame already on the air is never cut. A message armed but not yet on the air is replaced in place on the board (the transmitter
+  stays acquired), so the next message is ready for your very next slot.
 - **Quick decode, as WSJT-X:** in the other station's slots the page decodes its frequency (± 80 Hz; while
   your CQ waits, the whole band with fewer candidates) as soon as its last data symbol has arrived, about
   12.2 s + the audio delay (its DT), instead of waiting for the full decode at 14 s. The reply is then known

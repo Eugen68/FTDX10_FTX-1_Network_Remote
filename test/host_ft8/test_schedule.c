@@ -154,6 +154,29 @@ int main(void)
     assert(pcm[0] == pcm[1] && pcm[0] > pcm[2] && pcm[2] > pcm[6]);
     assert(pcm[6] >= gain - 2 && pcm[6] == pcm[7]);
     ft8_tx_halt(1, "Done");
+
+    // The automatic QSO replaces its armed message before the frame: the transmitter stays acquired
+    // (no release / receive confirmation), the new tones are rendered and scheduled again.
+    model = CAT_RIG_FTDX10;
+    setup_delay_us = 0;
+    state = (tx_state_t){0};
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA KN23", 1500, false, -24));
+    s_job.ready = true;
+    ft8_tick();
+    assert(s_job.slot && state.phase == TX_ARMED);
+    uint8_t before[FT8_TX_SYMBOLS];
+    memcpy(before, s_job.tones, sizeof(before));
+    assert(!*ft8_tx_arm(1, "K1ABC YO9VA R-08", 1700, true, -30));
+    assert(s_job.owner == 1 && state.phase == TX_ARMED && !s_job.ready && !s_job.slot && s_job.odd && s_job.hz == 1700);
+    assert(memcmp(before, s_job.tones, sizeof(before)) != 0);
+    assert(*ft8_tx_arm(2, "K1ABC YO9VA RR73", 1500, true, -24));   // another page: busy
+    s_rendering = true;
+    assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));   // while rendering: busy
+    s_rendering = false;
+    kick();
+    assert(state.phase == TX_KEYED);
+    assert(*ft8_tx_arm(1, "K1ABC YO9VA RR73", 1500, true, -24));   // the frame has started: not replaced
+    ft8_tx_halt(1, "Done");
     free(s_pcm);
-    puts("FT8 clock selection, ownership, no repeat limit, late schedule and fail-safe stops passed");
+    puts("FT8 clock selection, ownership, no repeat limit, message replacement, late schedule and fail-safe stops passed");
 }
