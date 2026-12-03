@@ -1270,11 +1270,13 @@
   .settings-pane .settings-item { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .settings-note { color: #94a3b8; font-size: .8rem; margin: .25rem 0 0; }
   .settings-intro { margin: 0; font-size: .85rem; color: #cbd5e1; }
+  .settings-row { display: flex; flex-wrap: wrap; align-items: center; gap: .6rem 1.2rem; }
   /* One look for the moved controls, whatever their place on the page gave them */
   .settings-pane, .settings-pane label, .settings-pane .audio-device-title { font-size: .85rem; color: #e2e8f0; font-family: inherit; }
   .settings-pane select, .settings-pane input:not([type="checkbox"]), .settings-pane button {
     font-size: .85rem; min-height: 30px; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; }
   .settings-pane #audioOutPanel { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
+  .settings-pane .audio-device-title { text-align: left; width: auto; }
   .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }

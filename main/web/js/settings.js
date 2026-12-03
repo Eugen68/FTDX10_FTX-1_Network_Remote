@@ -26,6 +26,16 @@ function settingsMove() {
       pane.insertBefore(el, pane.querySelector('.settings-note'));
     }
   }
+  // Audio: LATENCY on the same line as the stream rate and codec, Audio out below them
+  const audioPane = settingsDlg.querySelector('[data-pane="audio"]');
+  const rate = document.getElementById('streamRateSel')?.closest('label');
+  const latency = document.getElementById('latencySel')?.closest('label');
+  if (rate && latency) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    audioPane.prepend(row);
+    row.append(rate, latency);
+  }
   // Labels that read better here
   const ft8Grid = document.getElementById('ft8TxGrid')?.closest('label');
   if (ft8Grid?.firstChild?.nodeType === Node.TEXT_NODE) ft8Grid.firstChild.textContent = 'My grid ';

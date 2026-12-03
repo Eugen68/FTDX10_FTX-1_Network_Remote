@@ -53,6 +53,10 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
   assert.equal(await page.isVisible('#vfoFontSelect'), true);
   await page.click('.settings-tabs [data-tab="audio"]');
   assert.equal(await page.isVisible('#latencySel'), true);
+  // LATENCY on the line of the stream rate and codec
+  const tops = await page.evaluate(() => ['streamCodecSel', 'latencySel', 'audioOutSel']
+    .map((id) => Math.round(document.getElementById(id).getBoundingClientRect().top)));
+  assert.ok(Math.abs(tops[0] - tops[1]) < 6 && tops[2] > tops[1] + 10, `rate, latency, then audio out: ${tops}`);
   assert.equal(await page.isVisible('#vfoFontSelect'), false);
   await page.selectOption('#latencySel', 'safe');                     // still saved as before
   assert.equal(await page.evaluate(() => localStorage.getItem('ftx1.latency')), 'safe');
