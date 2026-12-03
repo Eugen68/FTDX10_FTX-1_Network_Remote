@@ -712,6 +712,11 @@ function hamCallEnsureData() {
 const DEC_CALL_KEY = 'ftx1.mycall';
 const decCallState = [{from:0},{from:0}];
 const decMyCallInput = document.getElementById('decMyCall');
+// Your call for the CW / RTTY call scores: the one My call (FT8, kept on the board); the older field of this
+// browser only while that is empty
+function decMyCall() {
+  return (ft8Tx.Call.value || decMyCallInput.value || '').trim().toUpperCase();
+}
 try { decMyCallInput.value = localStorage.getItem(DEC_CALL_KEY) || ''; } catch(e) {}
 function decResetCall(idx, confirmedText) {
   decCallState[idx].from = String(confirmedText || '').length;
@@ -722,7 +727,7 @@ function decFindCalls(text) {
   const lines = String(text || '').toUpperCase().split(/[\r\n]+/);
   lines.forEach((line, lineNo) => {
     const tokens = line.match(/\S+/g) || [];
-    const parsed = tokens.map((t) => hamCallRecognize(t, decMyCallInput.value, hamCallData));
+    const parsed = tokens.map((t) => hamCallRecognize(t, decMyCall(), hamCallData));
     let cqContext = -1;
     for (let i = 0; i < tokens.length; i++) {
       const bareTrim = hamCallTrim(tokens[i]);
@@ -755,7 +760,7 @@ function decRenderConfirmed(el, confirmedText, idx) {
   const text = String(confirmedText || '');
   const scoreStart = Math.max(decCallState[idx].from, text.length - 400);
   const sender = decFindCalls(text.slice(scoreStart)).sender;
-  const parts = hamCallSplitText(text, decMyCallInput.value, hamCallData);
+  const parts = hamCallSplitText(text, decMyCall(), hamCallData);
   const fragment = document.createDocumentFragment();
   let renderedAt = 0;
   parts.forEach((part) => {

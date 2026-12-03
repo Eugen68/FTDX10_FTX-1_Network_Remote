@@ -235,21 +235,22 @@ async function qsoLogLoad() {
   clearTimeout(qsoLogRetry);
   qsoLogRetry = null;
   // Read while the panel is open, and once for the worked-today marks even when it is closed
-  if (!qsoLogSec.open && qsoWorkedLoaded) return;
+  const shown = qsoLogSec.open && !qsoLogSec.hidden;
+  if (!shown && qsoWorkedLoaded) return;
   try {
     // The newest 200 QSOs (the board's maximum) cover a day of FT8; the panel shows the last 100 of them
     const res = await fetch('/log.json?last=200', { cache: 'no-store', signal: AbortSignal.timeout(8000) });
     if (res.status === 503) {
       // Transmitting: the board does not read flash now. Try again after the frame, not during the next one
-      qsoLogRetry = setTimeout(qsoLogLoad, qsoLogSec.open ? 3000 : 15000);
+      qsoLogRetry = setTimeout(qsoLogLoad, shown ? 3000 : 15000);
       return;
     }
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
     qsoWorkedFromRecords(d.records);
-    if (qsoLogSec.open) qsoLogRender({ count: d.count, records: (d.records || []).slice(-QSO_LOG_SHOWN) });
+    if (shown) qsoLogRender({ count: d.count, records: (d.records || []).slice(-QSO_LOG_SHOWN) });
   } catch (e) {
-    if (qsoLogSec.open) qsoLogCount.textContent = '· log unavailable';
+    if (shown) qsoLogCount.textContent = '· log unavailable';
   }
 }
 
