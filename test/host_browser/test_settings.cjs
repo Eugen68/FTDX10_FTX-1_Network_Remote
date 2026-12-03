@@ -6,7 +6,7 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const html = require('../page.cjs');
 
-const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720, rssi: -61, int_free: 74455, int_min: 40088,
+const status = { ip: '192.168.1.42', version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720, rssi: -61, int_free: 74455, int_min: 40088,
   int_block: 31732, heap_free: 5769299, conn_opened: 21, conn_closed: 17, tls_handshake_errors: 3,
   stream: { active: true, rate: 16000 }, acc: { enabled: true, fps: 25, clients: 1 },
   rigctld: { enabled: true, clients: 1, port: 4532 }, yaesu_cat: { enabled: false, clients: 0, port: 4533 },
@@ -92,6 +92,7 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
   assert.match(about, /Internal RAM72\.7 KB free, lowest 39\.1 KB, largest block 31\.0 KB/);
   assert.match(about, /NET rigctlon, 1 client, TCP 4532/);
   assert.match(about, /Yaesu CAToff/);
+  assert.match(about, /ACC scope25 fps, 1 clientIP192\.168\.1\.42 \(localhost\)/);
   assert.match(about, /Up1 h 2 min/);
   await page.click('#settingsClose');
   assert.equal(await page.evaluate(() => settingsDlg.open), false);
