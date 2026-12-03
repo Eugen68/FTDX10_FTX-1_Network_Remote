@@ -11,8 +11,7 @@ const SETTINGS_ITEMS = {
   page: [() => document.querySelector('.vfo-font-select-wrap'), () => document.getElementById('resetUiPrefs')],
   audio: [() => document.getElementById('streamRateSel')?.closest('label'), () => document.getElementById('audioOutPanel'),
           () => document.getElementById('latencySel')?.closest('label')],
-  ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label'),
-        () => document.getElementById('decMyCall')?.closest('label')],
+  ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label')],
   tx: [() => document.getElementById('micInSel')?.closest('label'), () => document.getElementById('txPttKey')?.closest('label'),
        () => document.getElementById('txMicAdpcm')?.closest('label'), () => document.getElementById('txMicOptions')],
 };
@@ -23,19 +22,45 @@ function settingsMove() {
     for (const get of items) {
       const el = get();
       if (!el) continue;
-      el.classList.remove('dec-any-text');   // the decoders' call: shown whichever decoder is chosen
       el.classList.add('settings-item');
       pane.insertBefore(el, pane.querySelector('.settings-note'));
     }
   }
   // Labels that read better here
-  const decCall = document.getElementById('decMyCall')?.closest('label');
-  if (decCall?.firstChild?.nodeType === Node.TEXT_NODE) decCall.firstChild.textContent = 'My call (CW / RTTY) ';
-  const ft8Call = document.getElementById('ft8TxCall')?.closest('label');
-  if (ft8Call?.firstChild?.nodeType === Node.TEXT_NODE) ft8Call.firstChild.textContent = 'FT8 my call ';
   const ft8Grid = document.getElementById('ft8TxGrid')?.closest('label');
-  if (ft8Grid?.firstChild?.nodeType === Node.TEXT_NODE) ft8Grid.firstChild.textContent = 'FT8 grid ';
+  if (ft8Grid?.firstChild?.nodeType === Node.TEXT_NODE) ft8Grid.firstChild.textContent = 'My grid ';
+  // One My call for all decoders (rtty.js decMyCall()): the CW / RTTY field of the decoder row goes
+  const decCall = document.getElementById('decMyCall')?.closest('label');
+  if (decCall) decCall.hidden = true;
 }
+
+// ---- Decoders offered in the DECODER selectors (UI pref "decoders": bit 0 FT8, 1 CW, 2 RTTY; all by default).
+// One turned off disappears from both selectors and stops on a receiver that uses it.
+const DEC_BITS = { ft8: 1, cw: 2, rtty: 4 };
+const decBoxes = [...settingsDlg.querySelectorAll('[data-dec-kind]')];
+let decOffered = 7;
+
+function decOffer(mask) {
+  decOffered = mask;
+  decBoxes.forEach((box) => { box.checked = !!(mask & DEC_BITS[box.dataset.decKind]); });
+  decSels.forEach((sel) => {
+    for (const opt of sel.options) {
+      const off = opt.value !== 'off' && !(mask & DEC_BITS[opt.value]);
+      opt.hidden = opt.disabled = off;
+    }
+  });
+  [0, 1].forEach((idx) => {
+    const kind = decCurrent(idx);
+    if (kind !== 'off' && !(mask & DEC_BITS[kind])) decChoose(idx, 'off');
+  });
+}
+
+uiPrefsFields.decoders = { valid: (v) => Number.isInteger(v) && v >= 0 && v <= 7, apply: decOffer };
+decBoxes.forEach((box) => box.addEventListener('change', () => {
+  const mask = decBoxes.reduce((m, b) => (b.checked ? m | DEC_BITS[b.dataset.decKind] : m), 0);
+  decOffer(mask);
+  queueUiPref('decoders', mask);
+}));
 
 function settingsShowTab(tab) {
   settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));

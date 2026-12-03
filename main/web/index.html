@@ -55,13 +55,23 @@
     <div class="settings-tabs" role="tablist">
       <button type="button" role="tab" data-tab="page" aria-selected="true">Page</button>
       <button type="button" role="tab" data-tab="audio">Audio</button>
-      <button type="button" role="tab" data-tab="ft8">FT8 / decoders</button>
+      <button type="button" role="tab" data-tab="ft8">FT8</button>
+      <button type="button" role="tab" data-tab="decoders">Decoders</button>
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
     <div class="settings-pane" data-pane="page" role="tabpanel"></div>
     <div class="settings-pane" data-pane="audio" role="tabpanel" hidden></div>
-    <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden></div>
+    <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden>
+      <p class="settings-note">My call is also used by the CW and RTTY decoders. Kept on the board.</p>
+    </div>
+    <div class="settings-pane" data-pane="decoders" role="tabpanel" hidden>
+      <p class="settings-intro">Decoders offered in the receivers' DECODER selector (kept on the board):</p>
+      <label class="settings-item"><input type="checkbox" data-dec-kind="ft8" checked> FT8</label>
+      <label class="settings-item"><input type="checkbox" data-dec-kind="cw" checked> CW (AI model, downloaded on first use)</label>
+      <label class="settings-item"><input type="checkbox" data-dec-kind="rtty" checked> RTTY (DeepRTTY, downloaded on first use)</label>
+      <p class="settings-note">A decoder turned off here stops if a receiver uses it.</p>
+    </div>
     <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
       <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
     </div>

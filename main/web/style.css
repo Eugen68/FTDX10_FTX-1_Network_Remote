@@ -1269,6 +1269,7 @@
   .settings-pane[hidden] { display: none; }
   .settings-pane .settings-item { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .settings-note { color: #94a3b8; font-size: .8rem; margin: .25rem 0 0; }
+  .settings-intro { margin: 0; font-size: .85rem; color: #cbd5e1; }
   /* One look for the moved controls, whatever their place on the page gave them */
   .settings-pane, .settings-pane label, .settings-pane .audio-device-title { font-size: .85rem; color: #e2e8f0; font-family: inherit; }
   .settings-pane select, .settings-pane input:not([type="checkbox"]), .settings-pane button {

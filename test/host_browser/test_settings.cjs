@@ -15,11 +15,17 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const errors = [];
+  const prefPosts = [];
   const page = await browser.newPage({ viewport: { width: 1300, height: 900 } });
   page.on('pageerror', e => errors.push(e.message));
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    if (url.pathname === '/prefs' && route.request().method() === 'POST') {
+      prefPosts.push(JSON.parse(route.request().postData()));
+      return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
+    }
+    if (url.pathname === '/prefs') return route.fulfill({ status: 200, contentType: 'application/json', body: '{"decoders":5}' });
     if (url.pathname === '/status') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(status) });
     if (url.pathname.startsWith('/stream') || url.pathname === '/ft8.wasm' || url.pathname === '/scope.bin') {
       return route.fulfill({ status: 404, body: '' });
@@ -27,13 +33,17 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   await page.goto('http://localhost/');
+  // Decoders offered: from the board's prefs (5 = FT8 and RTTY), CW hidden in both selectors
+  await page.waitForFunction(() => decOffered === 5);
+  const offered = () => page.evaluate(() => decSels.map((sel) => [...sel.options].filter((o) => !o.hidden).map((o) => o.value)));
+  assert.deepEqual(await offered(), [['off', 'ft8', 'rtty'], ['off', 'ft8', 'rtty']]);
   // Moved, with their ids
   const where = await page.evaluate(() => Object.fromEntries(
     ['vfoFontSelect', 'resetUiPrefs', 'streamRateSel', 'streamCodecSel', 'audioOutSel', 'latencySel', 'ft8TxCall', 'ft8TxGrid',
-     'decMyCall', 'micInSel', 'txPttKey', 'txMicAdpcm', 'txMicProc', 'txMicMon']
+     'micInSel', 'txPttKey', 'txMicAdpcm', 'txMicProc', 'txMicMon']
       .map((id) => [id, document.getElementById(id).closest('.settings-pane')?.dataset.pane || 'page body'])));
   assert.deepEqual(where, { vfoFontSelect: 'page', resetUiPrefs: 'page', streamRateSel: 'audio', streamCodecSel: 'audio',
-    audioOutSel: 'audio', latencySel: 'audio', ft8TxCall: 'ft8', ft8TxGrid: 'ft8', decMyCall: 'ft8', micInSel: 'tx',
+    audioOutSel: 'audio', latencySel: 'audio', ft8TxCall: 'ft8', ft8TxGrid: 'ft8', micInSel: 'tx',
     txPttKey: 'tx', txMicAdpcm: 'tx', txMicProc: 'tx', txMicMon: 'tx' });
   // Not visible until opened; the radio's controls (Hold to talk, mic gain) stay on the page
   assert.equal(await page.isVisible('#latencySel'), false);
@@ -48,7 +58,21 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
   assert.equal(await page.evaluate(() => localStorage.getItem('ftx1.latency')), 'safe');
   await page.click('.settings-tabs [data-tab="ft8"]');
   await page.fill('#ft8TxCall', 'YO9VA');
-  assert.equal(await page.isVisible('#decMyCall'), true);              // whichever decoder is chosen
+  // One My call for every decoder: the CW / RTTY field is gone, the decoders use the FT8 one
+  assert.equal(await page.evaluate(() => document.getElementById('decMyCall').closest('label').hidden), true);
+  assert.equal(await page.evaluate(() => decMyCall()), 'YO9VA');
+  // Decoders tab: RTTY in use on MAIN, then turned off here: it stops, and the choice goes to the board
+  await page.evaluate(() => { hamCallLoadState = 'loading'; decChoose(0, 'rtty'); });
+  await page.click('.settings-tabs [data-tab="decoders"]');
+  assert.deepEqual(await page.evaluate(() => decBoxes.map((b) => b.checked)), [true, false, true]);
+  await page.click('[data-dec-kind="rtty"]');
+  assert.equal(await page.evaluate(() => decCurrent(0)), 'off');
+  assert.deepEqual(await offered(), [['off', 'ft8'], ['off', 'ft8']]);
+  await page.click('[data-dec-kind="cw"]');
+  assert.deepEqual(await offered(), [['off', 'ft8', 'cw'], ['off', 'ft8', 'cw']]);
+  await page.waitForFunction(() => true);
+  for (let i = 0; i < 40 && !prefPosts.some((p) => p.decoders === 3); ++i) await page.waitForTimeout(100);
+  assert.ok(prefPosts.some((p) => p.decoders === 3), 'the choice is saved on the board');
   await page.click('.settings-tabs [data-tab="about"]');
   await page.waitForFunction(() => /1\.9\.150-yo9va/.test(document.getElementById('settingsAbout').textContent));
   const about = await page.textContent('#settingsAbout');
