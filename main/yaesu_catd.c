@@ -186,7 +186,12 @@ static void handle_command(client_t *client, const char *cmd)
     cat_state_t cat;
     current_state(&cat);
     char reply[YAESU_CAT_REPLY_MAX];
-    const yaesu_reply_t r = yaesu_cat_command(cmd, &cat, &client->session, apply, client, reply);
+    // Full access: transmit writes (TX0 / TX1 / TX2) always go to the radio. The server alone accepts TX0 without
+    // effect, so a program that keyed the radio with TX1 could not unkey it.
+    const bool tx_write = (cmd[0] == 'T' || cmd[0] == 't') && (cmd[1] == 'X' || cmd[1] == 'x') && cmd[2] && !cmd[3];
+    const yaesu_reply_t r = tx_write && app_config_yaesu_full()
+        ? (yaesu_reply_t){.rejected = true, .write = true}
+        : yaesu_cat_command(cmd, &cat, &client->session, apply, client, reply);
     atomic_fetch_add(&s_commands, 1);
     if (r.rejected && cat.connected && app_config_yaesu_full()) {
         // Full access: what the server does not answer itself goes to the radio as it is

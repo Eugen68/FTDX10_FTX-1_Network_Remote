@@ -648,7 +648,8 @@ How the board answers:
 command the board does not answer itself (above) goes to the radio as it is, without the allow-list, and
 the radio's answer goes back to the program: other reads, settings, memories, menus (`EX`), power (`PS0;`)
 and **transmit** (`TX1;` / `TX2;`, CW keying `KY`, tuner `AC`). A program on the allowed IPv4 address can
-then make the radio transmit, without the TX password or the page's SWR protection. The board keeps two
+then make the radio transmit, without the TX password or the page's SWR protection. `TX0;`, `TX1;` and `TX2;`
+always go to the radio in this mode (a program that keys with `TX1;` unkeys with `TX0;`). The board keeps two
 stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
 program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
