@@ -419,7 +419,7 @@ Enter Host name without ".local" [Current: trx-remote] (a-z, 0-9, '-'; DEFAULT t
 
 ### Notes
 
-- **Certificate names**: a newly generated device certificate covers `trx-remote.local`, `trx-remote` and the board’s IPv4 address at generation time. A custom host name can show a name-mismatch warning.
+- **Certificate names**: the device certificate covers `<host name>.local`, `<host name>` and the board’s IPv4 address at generation time. After you change the host name, the next boot makes a new certificate for it (the browser asks to accept it once more; a certificate installed as trusted has to be installed again). `/status` shows `cert_covers_host`.
 - **Duplicate names**: if another device with the same name is on the LAN, mDNS may automatically rename this one, for example `trx-remote-2.local`. When you use several units, give each a different host name.
 - **Browser state**: a new host name is a different site for the browser, so you have to log in (Basic authentication) and accept the certificate again.
 - macOS, iOS, Windows 10 and later, and recent Linux (avahi) resolve `.local` out of the box.
@@ -953,8 +953,11 @@ The `X-Requested-With: ftx1` header is required as CSRF protection (without it t
 
 On the first successful Wi-Fi boot, the board creates an EC P-256 key and a self-signed certificate.
 It saves the pair in NVS and reuses it after power cycles, OTA and serial updates that preserve settings.
-A newly generated certificate covers `trx-remote.local`, `trx-remote` and the station IPv4 address
-assigned by DHCP at generation time. It is valid for ten years from the firmware build date in UTC.
+A newly generated certificate covers `<host name>.local`, `<host name>` (the name set with `h` in the serial
+menu, `trx-remote` by default) and the station IPv4 address assigned by DHCP at generation time. With two
+boards, give each its own name (for example `ftdx10-remote` and `ftx1-remote`): each then has a certificate
+with its own name. A stored certificate made for another name (an older one always said `trx-remote`) is
+replaced at boot by one for the current name. It is valid for ten years from the firmware build date in UTC.
 
 Reserve the board’s IPv4 address in your router. A DHCP change or a firmware update leaves the
 stored certificate in place, including older certificates without an IP entry. The startup log
