@@ -638,11 +638,23 @@ How the board answers:
 - Fast frequency changes (a program following a tuning knob) are combined: at most one per VFO
   every 100 ms reaches the radio, always the latest. Reads report the requested frequency until
   the radio confirms it.
-- `TX1;` and `TX2;` are refused, as are power, menu, memory and keyer writes. `TX0;` is accepted
-  without effect. `AI1;` from a program is kept for that program: the board sends it `FA`, `FB`,
+- Without full access (below), `TX1;` and `TX2;` are refused, as are power, menu, memory and keyer
+  writes. `TX0;` is accepted without effect. `AI1;` from a program is kept for that program: the board sends it `FA`, `FB`,
   `MD0` and `MD1` changes, while the radio's own auto information stays on for the board.
 - While no radio answers CAT (off or still starting), the board does not answer at all, so
   OmniRig shows the radio as offline.
+
+**Full access (serial menu `f`, off by default; the owner's decision, 2026-12-03).** With it on, every
+command the board does not answer itself (above) goes to the radio as it is, without the allow-list, and
+the radio's answer goes back to the program: other reads, settings, memories, menus (`EX`), power (`PS0;`)
+and **transmit** (`TX1;` / `TX2;`, CW keying `KY`, tuner `AC`). A program on the allowed IPv4 address can
+then make the radio transmit, without the TX password or the page's SWR protection. `TX0;`, `TX1;` and `TX2;`
+always go to the radio in this mode (a program that keys with `TX1;` unkeys with `TX0;`). The board keeps two
+stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
+program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
+(except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
+counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed client IPv4 set
+(`i`) on a trusted network.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.

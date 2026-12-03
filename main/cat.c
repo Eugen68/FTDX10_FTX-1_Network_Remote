@@ -178,6 +178,14 @@ static int64_t s_last_set_notch_us[2];       // [MAIN, SUB]: last local BP write
 static int64_t s_last_set_main_vol_us;
 static int64_t s_last_set_sub_vol_us;
 static atomic_uint s_rigctl_results[2];  // one completion slot per TCP client
+// Yaesu CAT full access: one command at a time goes to the radio as is; its answer waits here for the server
+static portMUX_TYPE s_pass_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    unsigned ticket;
+    int state;                          // 0 waiting, 1 done, -1 not sent
+    char reply[CAT_PASS_REPLY_MAX];
+} s_pass;
+static unsigned s_pass_next;
 static QueueHandle_t s_cmd_queue;      // queued commands to send over CAT
 
 /* The writes that are allowed only from one authenticated web action. A command needing one is queued with
@@ -190,6 +198,7 @@ typedef enum {
     CAT_AUTH_TUNE,      // AC tuner start (TUNE), with TX enabled
     CAT_AUTH_ANT,       // FTX-1 OPTIMA HF ANT SELECT (EX030704 0/1)
     CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
+    CAT_AUTH_PASSTHROUGH,   // Yaesu CAT full access (serial menu f): any command, as the network program sent it
 } cat_auth_t;
 
 typedef struct {
@@ -200,6 +209,7 @@ typedef struct {
     int64_t expires_us;
     bool sub;
     bool require_active;
+    bool passthrough;   // Yaesu CAT full access: send as is, keep the radio's answer (cat_passthrough)
     cat_rig_t rig;
 } cat_cmd_item_t;
 
@@ -341,7 +351,7 @@ static size_t s_rx_len;
 static portMUX_TYPE s_query_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef enum { QUERY_TIMEOUT, QUERY_ANSWER, QUERY_REJECTED, QUERY_FAILED } query_result_t;
 static struct {
-    char command[13];
+    char command[33];
     char answer[RX_BUF_BYTES];
     query_result_t result;
     bool waiting;
@@ -563,6 +573,8 @@ static bool cat_usb_ready(void)
 #define CAT_TX_MAX_BYTES    64      // matches out_buffer_size of the CDC port
 #define CAT_CMD_MAX_BYTES   12      // longest allowed command: "FA" + 9 digits + ";"
 #define CAT_TX_MAX_CMDS     16      // commands in one internal batch
+#define CAT_PASS_CMD_MAX    31      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
+#define PASS_ANSWER_MS      250     // a command that answers nothing in this time was a write
 #define USB_OUT_LEVEL_MAX   100U    // P4 of the EX item = 000 - 100
 // Audio level sent to the PC, applied whenever a receiver is in DATA-USB. 100 gives the FT8 decoder the
 // full-scale audio the radio can deliver (the decoder normalises the level itself).
@@ -659,6 +671,15 @@ static bool scope_level_valid(const char *s)
 /** One complete command: two upper-case letters, its parameters and the closing ';' (len includes it) */
 static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
 {
+    if (auth == CAT_AUTH_PASSTHROUGH) {
+        // Yaesu CAT full access (the owner's decision, 2026-12-03; off by default): any well-formed command
+        if (!app_config_yaesu_full() || len < 3 || len > CAT_PASS_CMD_MAX || c[len - 1] != ';' ||
+            !isupper((unsigned char)c[0]) || !isupper((unsigned char)c[1])) return false;
+        for (size_t i = 2; i + 1 < len; ++i) {
+            if (c[i] < ' ' || c[i] > '~' || c[i] == ';') return false;
+        }
+        return true;
+    }
     if (len < 3 || len > CAT_CMD_MAX_BYTES || c[len - 1] != ';') {
         return false;
     }
@@ -1092,8 +1113,8 @@ static void update_poll_rejections(const char *cmd, query_result_t result, bool 
 }
 
 /** One outstanding read at a time; consume only its matching response or a rejection. */
-static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
-                            unsigned wait_ms, bool keyed)
+static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
+                                 unsigned wait_ms, bool keyed, cat_auth_t auth)
 {
     taskENTER_CRITICAL(&s_query_mux);
     strlcpy(s_query.command, cmd, sizeof(s_query.command));
@@ -1102,7 +1123,7 @@ static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, s
     s_query.waiting = true;
     taskEXIT_CRITICAL(&s_query_mux);
     ulTaskNotifyTake(pdTRUE, 0);
-    const bool sent = cat_tx_kind(dev, cmd, CAT_LOG_POLL, keyed, CAT_AUTH_NONE) == ESP_OK;
+    const bool sent = cat_tx_kind(dev, cmd, auth == CAT_AUTH_PASSTHROUGH ? CAT_LOG_CMD : CAT_LOG_POLL, keyed, auth) == ESP_OK;
     if (sent) {
         const int64_t deadline = esp_timer_get_time() + wait_ms * 1000LL;
         for (;;) {
@@ -1120,8 +1141,30 @@ static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, s
     const bool transient = s_query.transition_reject;
     s_query.waiting = false;
     taskEXIT_CRITICAL(&s_query_mux);
-    update_poll_rejections(cmd, result, transient);
+    if (auth != CAT_AUTH_PASSTHROUGH) update_poll_rejections(cmd, result, transient);
     return result;
+}
+
+static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
+                            unsigned wait_ms, bool keyed)
+{
+    return query_auth(dev, cmd, out, out_size, wait_ms, keyed, CAT_AUTH_NONE);
+}
+
+/* Yaesu CAT full access: send one command as is and keep what the radio answers (nothing for a write) */
+static void run_passthrough(cdc_acm_dev_hdl_t dev, const cat_cmd_item_t *item)
+{
+    char answer[RX_BUF_BYTES];
+    const query_result_t result = query_auth(dev, item->cmd, answer, sizeof(answer), PASS_ANSWER_MS, false,
+                                             CAT_AUTH_PASSTHROUGH);
+    taskENTER_CRITICAL(&s_pass_mux);
+    if (s_pass.ticket == item->ticket) {
+        s_pass.state = result == QUERY_FAILED ? -1 : 1;
+        if (result == QUERY_ANSWER) strlcpy(s_pass.reply, answer, sizeof(s_pass.reply));
+        else if (result == QUERY_REJECTED) strlcpy(s_pass.reply, "?;", sizeof(s_pass.reply));
+        else s_pass.reply[0] = '\0';   // a write: the radio answers nothing
+    }
+    taskEXIT_CRITICAL(&s_pass_mux);
 }
 
 static void publish(bool connected, int busy, int s_main, int s_sub,
@@ -2077,6 +2120,10 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
         cat_cmd_item_t item;
         while (s_cmd_queue && !cat_tx_requested() && xQueueReceive(s_cmd_queue, &item, 0) == pdTRUE) {
             if (item.session != atomic_load(&s_cat_session)) continue;
+            if (item.passthrough) {
+                run_passthrough(dev, &item);
+                break;   // leave room for normal CAT polling
+            }
             if (item.ticket) {
                 const unsigned result = run_rigctl_write(dev, item) ? 1u : 2u;
                 atomic_store(&s_rigctl_results[item.ticket & 1u], (item.ticket << 2) | result);
@@ -2957,6 +3004,42 @@ int cat_rigctl_result(unsigned ticket)
 {
     const unsigned result = atomic_load(&s_rigctl_results[ticket & 1u]);
     return (result >> 2) == ticket ? ((result & 3u) == 1u ? 1 : -1) : 0;
+}
+
+esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
+{
+    const size_t len = cmd ? strlen(cmd) : 0;
+    if (!app_config_yaesu_full()) return ESP_ERR_NOT_SUPPORTED;
+    if (len >= sizeof(((cat_cmd_item_t *)0)->cmd) || !cat_cmds_allowed(cmd, 1, CAT_AUTH_PASSTHROUGH)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    if (!s_cmd_queue || atomic_load(&s_link_starting) || s_disconnected || cat_tx_requested()) {
+        return ESP_ERR_INVALID_STATE;
+    }
+    taskENTER_CRITICAL(&s_pass_mux);
+    if (++s_pass_next == 0) ++s_pass_next;
+    s_pass.ticket = s_pass_next;
+    s_pass.state = 0;
+    s_pass.reply[0] = '\0';
+    const unsigned t = s_pass.ticket;
+    taskEXIT_CRITICAL(&s_pass_mux);
+    cat_cmd_item_t item = {.auth = CAT_AUTH_PASSTHROUGH, .ticket = t, .passthrough = true,
+                           .session = atomic_load(&s_cat_session), .expires_us = esp_timer_get_time() + 2000000,
+                           .rig = s_rig->rig};
+    strlcpy(item.cmd, cmd, sizeof(item.cmd));
+    if (xQueueSend(s_cmd_queue, &item, pdMS_TO_TICKS(50)) != pdTRUE) return ESP_ERR_TIMEOUT;
+    if (s_task) xTaskNotifyGive(s_task);
+    *ticket = t;
+    return ESP_OK;
+}
+
+int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
+{
+    taskENTER_CRITICAL(&s_pass_mux);
+    const int state = s_pass.ticket == ticket ? s_pass.state : -1;
+    if (state == 1 && reply) strlcpy(reply, s_pass.reply, size);
+    taskEXIT_CRITICAL(&s_pass_mux);
+    return state;
 }
 
 esp_err_t cat_send_console(const char *line, char *why, size_t why_size)

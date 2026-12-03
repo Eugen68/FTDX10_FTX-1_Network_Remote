@@ -104,6 +104,9 @@ esp_err_t app_config_load(app_config_t *cfg)
         cfg->yaesu_debug = yaesu_debug != 0;
         nvs_get_u16(handle, "yaesu_port", &cfg->yaesu_port);
         if (!cfg->yaesu_port) cfg->yaesu_port = YAESU_CAT_DEFAULT_PORT;
+        uint8_t yaesu_full = 0;      // absent key: off
+        nvs_get_u8(handle, "yaesu_full", &yaesu_full);
+        cfg->yaesu_full = yaesu_full != 0;
         uint8_t cat_console = 0;     // absent key: off
         nvs_get_u8(handle, "cat_console", &cat_console);
         cfg->cat_console = cat_console != 0;
@@ -162,6 +165,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_trace", cfg->yaesu_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "yaesu_port", cfg->yaesu_port);
     if (err == ESP_OK) err = nvs_set_u8(handle, "cat_console", cfg->cat_console);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_full", cfg->yaesu_full);
     if (err == ESP_OK) err = nvs_set_str(handle, "log_udp_ip", cfg->log_udp_ip);
     if (err == ESP_OK) err = nvs_set_u16(handle, "log_udp_port", cfg->log_udp_port);
 
@@ -240,6 +244,11 @@ bool app_config_rigctl_enabled(void)
 bool app_config_yaesu_enabled(void)
 {
     return s_active_config.yaesu_enabled;
+}
+
+bool app_config_yaesu_full(void)
+{
+    return s_active_config.yaesu_enabled && s_active_config.yaesu_full;
 }
 
 bool app_config_cat_console_enabled(void)
