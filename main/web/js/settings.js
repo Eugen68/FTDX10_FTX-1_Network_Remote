@@ -1,0 +1,153 @@
+// SPDX-License-Identifier: GPL-3.0-only
+// ---- Settings dialog: the controls that are set once and rarely changed, out of the way of the radio's controls.
+// They are moved in here at startup (with their ids and listeners, so nothing else changes) and keep saving as
+// before (this browser, or the board through /prefs). The About tab shows the board's state from /status.
+const settingsDlg = document.getElementById('settingsDlg');
+const settingsAbout = document.getElementById('settingsAbout');
+let settingsAboutTimer = null;
+
+// Each tab: the elements moved in (the label around a control, or a whole group)
+const SETTINGS_ITEMS = {
+  page: [() => document.querySelector('.vfo-font-select-wrap'), () => document.getElementById('resetUiPrefs')],
+  audio: [() => document.getElementById('streamRateSel')?.closest('label'), () => document.getElementById('audioOutPanel'),
+          () => document.getElementById('latencySel')?.closest('label')],
+  ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label')],
+  tx: [() => document.getElementById('micInSel')?.closest('label'), () => document.getElementById('txPttKey')?.closest('label'),
+       () => document.getElementById('txMicAdpcm')?.closest('label'), () => document.getElementById('txMicOptions')],
+};
+
+function settingsMove() {
+  for (const [tab, items] of Object.entries(SETTINGS_ITEMS)) {
+    const pane = settingsDlg.querySelector(`[data-pane="${tab}"]`);
+    for (const get of items) {
+      const el = get();
+      if (!el) continue;
+      el.classList.add('settings-item');
+      pane.insertBefore(el, pane.querySelector('.settings-note'));
+    }
+  }
+  // Audio: LATENCY on the same line as the stream rate and codec, Audio out below them
+  const audioPane = settingsDlg.querySelector('[data-pane="audio"]');
+  const rate = document.getElementById('streamRateSel')?.closest('label');
+  const latency = document.getElementById('latencySel')?.closest('label');
+  if (rate && latency) {
+    const row = document.createElement('div');
+    row.className = 'settings-row';
+    audioPane.prepend(row);
+    row.append(rate, latency);
+  }
+  // Labels that read better here
+  const ft8Grid = document.getElementById('ft8TxGrid')?.closest('label');
+  if (ft8Grid?.firstChild?.nodeType === Node.TEXT_NODE) ft8Grid.firstChild.textContent = 'My grid ';
+  // One My call for all decoders (rtty.js decMyCall()): the CW / RTTY field of the decoder row goes
+  const decCall = document.getElementById('decMyCall')?.closest('label');
+  if (decCall) decCall.hidden = true;
+}
+
+// ---- Decoders offered in the DECODER selectors (UI pref "decoders": bit 0 FT8, 1 CW, 2 RTTY; all by default).
+// One turned off disappears from both selectors and stops on a receiver that uses it. Bit 3 hides the FT8 LOG
+// table (a bit that hides, so the default, the pref absent or saved before, shows it).
+const DEC_BITS = { ft8: 1, cw: 2, rtty: 4 };
+const DEC_LOG_HIDDEN = 8;
+const decBoxes = [...settingsDlg.querySelectorAll('[data-dec-kind]')];
+const qsoLogShown = document.getElementById('qsoLogShown');
+let decOffered = 7;
+
+function decPrefValue() {
+  return decBoxes.reduce((m, b) => (b.checked ? m | DEC_BITS[b.dataset.decKind] : m), 0) |
+    (qsoLogShown.checked ? 0 : DEC_LOG_HIDDEN);
+}
+
+function decOffer(value) {
+  const mask = value & 7;
+  decOffered = mask;
+  qsoLogShown.checked = !(value & DEC_LOG_HIDDEN);
+  const wasHidden = qsoLogSec.hidden;
+  qsoLogSec.hidden = !qsoLogShown.checked;
+  if (wasHidden && !qsoLogSec.hidden) qsoLogLoad();   // shown again: read the log
+  decBoxes.forEach((box) => { box.checked = !!(mask & DEC_BITS[box.dataset.decKind]); });
+  decSels.forEach((sel) => {
+    for (const opt of sel.options) {
+      const off = opt.value !== 'off' && !(mask & DEC_BITS[opt.value]);
+      opt.hidden = opt.disabled = off;
+    }
+  });
+  [0, 1].forEach((idx) => {
+    const kind = decCurrent(idx);
+    if (kind !== 'off' && !(mask & DEC_BITS[kind])) decChoose(idx, 'off');
+  });
+}
+
+uiPrefsFields.decoders = { valid: (v) => Number.isInteger(v) && v >= 0 && v <= 15, apply: decOffer };
+[...decBoxes, qsoLogShown].forEach((box) => box.addEventListener('change', () => {
+  const value = decPrefValue();
+  decOffer(value);
+  queueUiPref('decoders', value);
+}));
+
+function settingsShowTab(tab) {
+  settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
+  settingsDlg.querySelectorAll('.settings-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
+  try { localStorage.setItem('ftx1.settingsTab', tab); } catch (e) {}
+  clearInterval(settingsAboutTimer);
+  settingsAboutTimer = null;
+  if (tab === 'about') {
+    settingsAboutLoad();
+    settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
+  }
+}
+
+// About: the board's state in a few lines (the full JSON is one click away)
+function settingsAboutRows(d) {
+  const kb = (b) => (b / 1024).toFixed(1) + ' KB';
+  const up = (s) => `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min`;
+  const onOff = (x) => (x && x.enabled ? `on, ${x.clients} client${x.clients === 1 ? '' : 's'}` : 'off');
+  return [
+    ['Firmware', `${d.version || '?'} (${d.build || '?'})`],
+    ['Up', d.uptime_s !== undefined ? up(d.uptime_s) : '?'],
+    ['Wi-Fi', d.rssi !== undefined ? `${d.rssi} dBm` : '?'],
+    ['Internal RAM', d.int_free !== undefined ? `${kb(d.int_free)} free, lowest ${kb(d.int_min)}, largest block ${kb(d.int_block)}` : '?'],
+    ['PSRAM heap', d.heap_free !== undefined ? `${(d.heap_free / 1048576).toFixed(1)} MB free` : '?'],
+    ['Audio stream', d.stream ? `${d.stream.active ? 'on' : 'off'}, ${d.stream.rate / 1000} kHz` : '?'],
+    ['ACC scope', d.acc ? (d.acc.enabled ? `${d.acc.fps} fps, ${d.acc.clients} client${d.acc.clients === 1 ? '' : 's'}` : 'off') : '?'],
+    ['IP', d.ip ? `${d.ip} (${location.hostname})` : location.hostname],
+    ['NET rigctl', d.rigctld ? `${onOff(d.rigctld)}${d.rigctld.enabled ? ', TCP ' + d.rigctld.port : ''}` : '?'],
+    ['Yaesu CAT', d.yaesu_cat ? `${onOff(d.yaesu_cat)}${d.yaesu_cat.enabled ? ', TCP ' + d.yaesu_cat.port : ''}` : '?'],
+    ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` : '?'],
+    ['TX', d.tx ? `${d.tx.state}${d.tx.reason ? ' · ' + d.tx.reason : ''}` : '?'],
+    ['FT8 clock', d.ft8_tx ? d.ft8_tx.clock : '?'],
+  ];
+}
+
+async function settingsAboutLoad() {
+  try {
+    const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const rows = settingsAboutRows(await res.json());
+    settingsAbout.replaceChildren(...rows.flatMap(([k, v]) => {
+      const dt = document.createElement('dt');
+      dt.textContent = k;
+      const dd = document.createElement('dd');
+      dd.textContent = v;
+      return [dt, dd];
+    }));
+  } catch (e) {
+    const dd = document.createElement('dd');
+    dd.textContent = 'Board state unavailable';
+    settingsAbout.replaceChildren(dd);
+  }
+}
+
+settingsMove();
+document.getElementById('btnSettings').addEventListener('click', () => {
+  let tab = 'page';
+  try { tab = localStorage.getItem('ftx1.settingsTab') || 'page'; } catch (e) {}
+  if (!settingsDlg.querySelector(`[data-pane="${tab}"]`)) tab = 'page';
+  settingsDlg.showModal();
+  settingsShowTab(tab);
+});
+document.getElementById('settingsClose').addEventListener('click', () => settingsDlg.close());
+settingsDlg.addEventListener('close', () => { clearInterval(settingsAboutTimer); settingsAboutTimer = null; });
+// A click on the backdrop (outside the dialog box) closes it
+settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
+settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
