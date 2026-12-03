@@ -35,13 +35,26 @@ function settingsMove() {
 }
 
 // ---- Decoders offered in the DECODER selectors (UI pref "decoders": bit 0 FT8, 1 CW, 2 RTTY; all by default).
-// One turned off disappears from both selectors and stops on a receiver that uses it.
+// One turned off disappears from both selectors and stops on a receiver that uses it. Bit 3 hides the FT8 LOG
+// table (a bit that hides, so the default, the pref absent or saved before, shows it).
 const DEC_BITS = { ft8: 1, cw: 2, rtty: 4 };
+const DEC_LOG_HIDDEN = 8;
 const decBoxes = [...settingsDlg.querySelectorAll('[data-dec-kind]')];
+const qsoLogShown = document.getElementById('qsoLogShown');
 let decOffered = 7;
 
-function decOffer(mask) {
+function decPrefValue() {
+  return decBoxes.reduce((m, b) => (b.checked ? m | DEC_BITS[b.dataset.decKind] : m), 0) |
+    (qsoLogShown.checked ? 0 : DEC_LOG_HIDDEN);
+}
+
+function decOffer(value) {
+  const mask = value & 7;
   decOffered = mask;
+  qsoLogShown.checked = !(value & DEC_LOG_HIDDEN);
+  const wasHidden = qsoLogSec.hidden;
+  qsoLogSec.hidden = !qsoLogShown.checked;
+  if (wasHidden && !qsoLogSec.hidden) qsoLogLoad();   // shown again: read the log
   decBoxes.forEach((box) => { box.checked = !!(mask & DEC_BITS[box.dataset.decKind]); });
   decSels.forEach((sel) => {
     for (const opt of sel.options) {
@@ -55,11 +68,11 @@ function decOffer(mask) {
   });
 }
 
-uiPrefsFields.decoders = { valid: (v) => Number.isInteger(v) && v >= 0 && v <= 7, apply: decOffer };
-decBoxes.forEach((box) => box.addEventListener('change', () => {
-  const mask = decBoxes.reduce((m, b) => (b.checked ? m | DEC_BITS[b.dataset.decKind] : m), 0);
-  decOffer(mask);
-  queueUiPref('decoders', mask);
+uiPrefsFields.decoders = { valid: (v) => Number.isInteger(v) && v >= 0 && v <= 15, apply: decOffer };
+[...decBoxes, qsoLogShown].forEach((box) => box.addEventListener('change', () => {
+  const value = decPrefValue();
+  decOffer(value);
+  queueUiPref('decoders', value);
 }));
 
 function settingsShowTab(tab) {

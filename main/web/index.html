@@ -56,7 +56,7 @@
       <button type="button" role="tab" data-tab="page" aria-selected="true">Page</button>
       <button type="button" role="tab" data-tab="audio">Audio</button>
       <button type="button" role="tab" data-tab="ft8">FT8</button>
-      <button type="button" role="tab" data-tab="decoders">Decoders</button>
+      <button type="button" role="tab" data-tab="decoders">Decoders &amp; Log</button>
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
@@ -71,6 +71,7 @@
       <label class="settings-item"><input type="checkbox" data-dec-kind="cw" checked> CW (AI model, downloaded on first use)</label>
       <label class="settings-item"><input type="checkbox" data-dec-kind="rtty" checked> RTTY (DeepRTTY, downloaded on first use)</label>
       <p class="settings-note">A decoder turned off here stops if a receiver uses it.</p>
+      <label class="settings-item"><input type="checkbox" id="qsoLogShown" checked> FT8 LOG table (under the decoders)</label>
     </div>
     <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
       <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>

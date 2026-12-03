@@ -30,7 +30,8 @@ static const struct {
     {.key = "wfSource", .type = TEXT, .choices = "|auto|audio|acc|"},
     {.key = "spanMain", .type = SPAN}, {.key = "spanSub", .type = SPAN}, {.key = "wfBaseMain", .type = NUMBER, .min = 0, .max = 200}, {.key = "wfBaseSub", .type = NUMBER, .min = 0, .max = 200},
     {.key = "font", .type = TEXT, .choices = "|font-chakra|font-chakra-italic|font-jetbrains|font-rajdhani|font-sharetech|font-system|"},
-    {.key = "decoders", .type = NUMBER, .min = 0, .max = 7},   // offered in the selector: bit 0 FT8, 1 CW, 2 RTTY
+    // Decoders offered in the selector: bit 0 FT8, 1 CW, 2 RTTY; bit 3 hides the FT8 LOG table
+    {.key = "decoders", .type = NUMBER, .min = 0, .max = 15},
 };
 _Static_assert(sizeof(fields) / sizeof(*fields) == UI_PREFS_FIELD_COUNT && UI_PREFS_FIELD_COUNT < 32,
                "preference schema size");

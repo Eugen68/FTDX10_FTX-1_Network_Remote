@@ -73,6 +73,15 @@ const status = { version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720,
   await page.waitForFunction(() => true);
   for (let i = 0; i < 40 && !prefPosts.some((p) => p.decoders === 3); ++i) await page.waitForTimeout(100);
   assert.ok(prefPosts.some((p) => p.decoders === 3), 'the choice is saved on the board');
+  // The FT8 LOG table: shown by default, hidden with its tick (bit 3 of the same pref), shown again
+  assert.equal(await page.evaluate(() => qsoLogSec.hidden), false);
+  await page.click('#qsoLogShown');
+  assert.equal(await page.evaluate(() => qsoLogSec.hidden), true);
+  for (let i = 0; i < 40 && !prefPosts.some((p) => p.decoders === 11); ++i) await page.waitForTimeout(100);
+  assert.ok(prefPosts.some((p) => p.decoders === 11), 'decoders FT8 + CW, log table hidden');
+  await page.click('#qsoLogShown');
+  assert.equal(await page.evaluate(() => qsoLogSec.hidden), false);
+  assert.equal(await page.textContent('.settings-tabs [data-tab="decoders"]'), 'Decoders & Log');
   await page.click('.settings-tabs [data-tab="about"]');
   await page.waitForFunction(() => /1\.9\.150-yo9va/.test(document.getElementById('settingsAbout').textContent));
   const about = await page.textContent('#settingsAbout');

@@ -455,8 +455,9 @@ link) and are kept in that browser:
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
 - **FT8:** My call and My grid (*board*). My call is also the one the CW and RTTY decoders leave out of their
   call scores (they had a field of their own before).
-- **Decoders:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
-  DECODER selectors and stops on a receiver that uses it.
+- **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
+  DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
+  under the decoders (*board*); hidden, the worked-today marks still work.
 - **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
