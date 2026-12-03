@@ -216,6 +216,17 @@ const char *cat_data_mode_error(void);
  */
 esp_err_t cat_send_console(const char *line, char *why, size_t why_size);
 
+#define CAT_PASS_REPLY_MAX 96
+/**
+ * @brief Yaesu CAT full access (serial menu f, off by default; the owner's decision, 2026-12-03): send one command
+ * from the network Yaesu CAT server to the radio as it is, without the allow-list (TX, PS and EX included).
+ * One at a time; the answer is collected with cat_passthrough_result(). ESP_ERR_NOT_SUPPORTED when full access
+ * is off. Refused while this board itself transmits (the web TX panel), except TX0.
+ */
+esp_err_t cat_passthrough(const char *cmd, unsigned *ticket);
+/** 0 still waiting, 1 done (reply: the radio's answer, empty for a write, "?;" if refused), -1 not sent */
+int cat_passthrough_result(unsigned ticket, char *reply, size_t size);
+
 /**
  * @brief Set the TX power (CAT "PC"): FTDX10 5-100 W; FTX-1 5-10 W (field head) or 5-100 W (SPA-1), as the radio
  * reports. Only with remote TX enabled, and called only from the authenticated TX panel. It never keys the radio.

@@ -46,6 +46,8 @@ bool usb_audio_recover_cat(unsigned attempt)
 }
 bool app_config_rigctl_enabled(void) { return false; }
 bool app_config_yaesu_enabled(void) { return false; }
+static bool yaesu_full;
+bool app_config_yaesu_full(void) { return yaesu_full; }
 bool app_config_tx_enabled(void) { return tx_enabled && tx_password; }
 
 static int fails = 0;
@@ -1762,6 +1764,20 @@ int main(void) {
     handle_cat_packet("EX0104150;");
     CHECK(cat_data_mode_error() != NULL, "FTDX10 DATA MIC cannot authorize FT8");
     CHECK(cat_cmds_allowed("EX010113;EX010114;EX010415;EX010416;", CAT_TX_MAX_CMDS, CAT_AUTH_NONE) && !ok("EX0104161;"), "FTDX10 DATA settings read only");
+    // Yaesu CAT full access (owner, 2026-12-03): only with the serial-menu setting, and only for that path
+    CHECK(!cat_cmds_allowed("TX1;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("PS0;", 1, CAT_AUTH_PASSTHROUGH),
+          "full access off: passthrough refused");
+    yaesu_full = true;
+    CHECK(cat_cmds_allowed("TX1;", 1, CAT_AUTH_PASSTHROUGH) && cat_cmds_allowed("EX0104161;", 1, CAT_AUTH_PASSTHROUGH) &&
+          cat_cmds_allowed("MW00001014074000+000000210000000;", 1, CAT_AUTH_PASSTHROUGH) == false &&
+          cat_cmds_allowed("MW0001014074000+00000021000000;", 1, CAT_AUTH_PASSTHROUGH),
+          "full access: any well-formed command up to 31 bytes");
+    CHECK(!cat_cmds_allowed("tx1;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("TX1", 1, CAT_AUTH_PASSTHROUGH) &&
+          !cat_cmds_allowed("TX1;TX0;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("T\x01;", 1, CAT_AUTH_PASSTHROUGH),
+          "full access: malformed commands still refused");
+    CHECK(!cat_cmds_allowed("TX2;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("EX0104161;", 1, CAT_AUTH_NONE),
+          "full access does not open the allow-list for anything else");
+    yaesu_full = false;
     test_startup();
     test_rejected_tx_read_after_unkey();
     test_hot_swap();

@@ -64,6 +64,7 @@ typedef struct {
     char rigctl_ip[16];      /* allowed client for NET rigctl and the Yaesu CAT server, "" = any */
     bool yaesu_enabled;      /* Yaesu CAT over TCP (OmniRig through a virtual COM port) */
     bool yaesu_debug;
+    bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
@@ -104,6 +105,8 @@ void app_config_get(app_config_t *cfg);
 bool app_config_tx_enabled(void);
 bool app_config_rigctl_enabled(void);
 bool app_config_yaesu_enabled(void);
+/** Yaesu CAT full access: commands the server does not answer itself go to the radio as they are. */
+bool app_config_yaesu_full(void);
 bool app_config_cat_console_enabled(void);
 
 /**

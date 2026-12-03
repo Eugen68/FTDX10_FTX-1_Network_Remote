@@ -25,6 +25,7 @@
 #define FREQ_FLUSH_US      100000LL   // send at most one frequency change per VFO every 100 ms
 #define FREQ_HOLD_US       1500000LL  // report a requested frequency until the radio confirms it
 #define POLL_US            50000LL    // auto information and pending frequency checks
+#define PASS_TIMEOUT_US    2000000LL  // full access: a command the radio has not taken in this time fails
 
 static const char *TAG = "yaesu_catd";
 static atomic_bool s_enabled, s_listening, s_debug;
@@ -44,7 +45,27 @@ typedef struct {
     yaesu_session_t session;
     cat_state_t reported;   // last state pushed with auto information
     char ip[INET_ADDRSTRLEN];
+    unsigned pass_ticket;   // full access: a command at the radio; this client's next commands wait for it
+    int64_t pass_deadline;
+    char pass_cmd[YAESU_CAT_CMD_MAX + 2];
 } client_t;
+
+/* Full access lets a network program key the radio. The board still sends TX0 after the TX limit of the serial
+ * menu and when that program disconnects, as it does for its own transmissions. */
+static struct {
+    bool keyed;
+    int fd;                 // the client that keyed
+    int64_t keyed_at;
+} s_net_tx = {.fd = -1};
+
+static void net_tx_off(const char *why)
+{
+    if (!s_net_tx.keyed) return;
+    unsigned ticket;
+    const esp_err_t err = cat_passthrough("TX0;", &ticket);
+    ESP_LOGW(TAG, "Network transmission ended by the board (%s): TX0 %s", why, err == ESP_OK ? "sent" : esp_err_to_name(err));
+    if (err == ESP_OK || err == ESP_ERR_NOT_SUPPORTED) s_net_tx = (typeof(s_net_tx)){.fd = -1};
+}
 
 /* Frequency writes are coalesced: a program that follows a tuning knob sends many. */
 typedef struct {
@@ -167,6 +188,22 @@ static void handle_command(client_t *client, const char *cmd)
     char reply[YAESU_CAT_REPLY_MAX];
     const yaesu_reply_t r = yaesu_cat_command(cmd, &cat, &client->session, apply, client, reply);
     atomic_fetch_add(&s_commands, 1);
+    if (r.rejected && cat.connected && app_config_yaesu_full()) {
+        // Full access: what the server does not answer itself goes to the radio as it is
+        char full[YAESU_CAT_CMD_MAX + 2];
+        snprintf(full, sizeof(full), "%s;", cmd);
+        for (char *c = full; *c; ++c) *c = (char)toupper((unsigned char)*c);
+        unsigned ticket;
+        const esp_err_t err = cat_passthrough(full, &ticket);
+        if (r.write) atomic_fetch_add(&s_writes, 1);
+        if (err == ESP_OK) {
+            client->pass_ticket = ticket;
+            client->pass_deadline = esp_timer_get_time() + PASS_TIMEOUT_US;
+            strlcpy(client->pass_cmd, full, sizeof(client->pass_cmd));
+            return;
+        }
+        ESP_LOGI(TAG, "%s full access: %s not sent (%s)", client->ip, full, esp_err_to_name(err));
+    }
     if (r.write) atomic_fetch_add(&s_writes, 1);
     if (r.rejected) {
         taskENTER_CRITICAL(&s_reject_lock);
@@ -185,6 +222,7 @@ static void handle_command(client_t *client, const char *cmd)
 
 static void process_input(client_t *client)
 {
+    if (client->pass_ticket) return;   // full access: waiting for the radio's answer to the previous command
     size_t start = 0;
     for (size_t i = 0; i < client->input_len; ++i) {
         const char ch = client->input[i];
@@ -211,6 +249,7 @@ static void process_input(client_t *client)
         }
         cmd[n] = '\0';
         handle_command(client, cmd);
+        if (client->pass_ticket) break;   // the next commands wait for the radio's answer
     }
     client->input_len -= start;
     memmove(client->input, client->input + start, client->input_len);
@@ -222,6 +261,48 @@ static void process_input(client_t *client)
         client->input_len = 0;
         client->discarding = true;
     }
+}
+
+/* Full access: the radio's answer to the command it was sent, then this client's next commands */
+static void finish_passthrough(client_t *client)
+{
+    char reply[CAT_PASS_REPLY_MAX];
+    const int state = cat_passthrough_result(client->pass_ticket, reply, sizeof(reply));
+    const bool expired = esp_timer_get_time() >= client->pass_deadline;
+    if (state == 0 && !expired) return;
+    const char *cmd = client->pass_cmd;
+    if (state == 1) {
+        queue_output(client, reply, strlen(reply));
+        // Its own transmissions: TX0 after the TX limit and when this client goes
+        if (!strcmp(cmd, "TX1;") || !strcmp(cmd, "TX2;")) {
+            if (!s_net_tx.keyed) s_net_tx.keyed_at = esp_timer_get_time();
+            s_net_tx.keyed = true;
+            s_net_tx.fd = client->fd;
+        } else if (!strcmp(cmd, "TX0;")) {
+            s_net_tx = (typeof(s_net_tx)){.fd = -1};
+        }
+    } else {
+        queue_output(client, "?;", 2);
+    }
+    if (state != 1 || strcmp(reply, "?;") == 0) {
+        atomic_fetch_add(&s_rejected, 1);
+        taskENTER_CRITICAL(&s_reject_lock);
+        strlcpy(s_last_rejected, cmd, sizeof(s_last_rejected));
+        taskEXIT_CRITICAL(&s_reject_lock);
+    }
+    if (atomic_load(&s_debug) || state != 1) {
+        ESP_LOGI(TAG, "%s full access [%s] -> [%s]", client->ip, cmd, state == 1 ? reply : expired ? "timeout" : "not sent");
+    }
+    client->pass_ticket = 0;
+    process_input(client);
+}
+
+static void watch_net_tx(void)
+{
+    if (!s_net_tx.keyed) return;
+    app_config_t cfg;
+    app_config_get(&cfg);
+    if (esp_timer_get_time() - s_net_tx.keyed_at >= (int64_t)cfg.tx_max_seconds * 1000000) net_tx_off("TX time limit");
 }
 
 static void push_changes(client_t *client)
@@ -237,6 +318,7 @@ static void push_changes(client_t *client)
 
 static void close_client(client_t *client, bool discard)
 {
+    if (s_net_tx.keyed && s_net_tx.fd == client->fd) net_tx_off("the program that keyed it disconnected");
     if (discard) {
         const struct linger reset = {.l_onoff = 1, .l_linger = 0};
         setsockopt(client->fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
@@ -317,6 +399,7 @@ static void serve(int listener, bool restricted, uint32_t allowed)
     client_t clients[MAX_CLIENTS] = {{.fd = -1}, {.fd = -1}};
     while (true) {
         flush_frequencies();
+        watch_net_tx();
         int max_fd = listener;
         fd_set reads, writes;
         FD_ZERO(&reads);
@@ -326,6 +409,7 @@ static void serve(int listener, bool restricted, uint32_t allowed)
         for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
             client_t *c = &clients[i];
             if (c->fd < 0) continue;
+            if (c->pass_ticket) finish_passthrough(c);
             push_changes(c);
             if (c->output_len > c->output_sent) {
                 if (now >= c->send_deadline) {

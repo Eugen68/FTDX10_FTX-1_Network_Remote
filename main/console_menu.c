@@ -243,6 +243,7 @@ static void print_config_summary(const app_config_t *cfg)
         " d) NET rigctl trace : %s\r\n"
         " y) Yaesu CAT (TCP)  : %s, TCP %u (same allowed IPv4)\r\n"
         " g) Yaesu CAT trace  : %s\r\n"
+        " f) Yaesu CAT access : %s\r\n"
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " h) Host name        : %s.local\r\n"
@@ -259,6 +260,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port,
         cfg->rigctl_ip[0] ? cfg->rigctl_ip : "any", cfg->rigctl_debug ? "on" : "off",
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
+        cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
         cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, cfg->hostname
     );
@@ -304,12 +306,14 @@ void console_menu_run(void)
             "  y: Toggle Yaesu CAT over TCP for OmniRig (trusted LAN/VPN only)\r\n"
             "  u: Set Yaesu CAT TCP port\r\n"
             "  g: Toggle tracing of all Yaesu CAT commands and replies\r\n"
+            "  f: Toggle Yaesu CAT full access: every command reaches the radio, including TX (transmit),\r\n"
+            "     PS (power) and EX (menus). A network program can then key the radio\r\n"
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, k, l): "
+            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l): "
         );
 
         char opt[8] = {0};
@@ -475,6 +479,13 @@ void console_menu_run(void)
             }
             case 'g':
                 cfg.yaesu_debug = !cfg.yaesu_debug;
+                break;
+            case 'f':
+                cfg.yaesu_full = !cfg.yaesu_full;
+                if (cfg.yaesu_full) {
+                    console_write_str("-> Yaesu CAT FULL access: a program on the allowed IPv4 can make the radio transmit.\r\n"
+                                      "   The board sends TX0 after the TX limit and when that program disconnects.\r\n");
+                }
                 break;
             case 'u': {
                 char value[12] = {0};

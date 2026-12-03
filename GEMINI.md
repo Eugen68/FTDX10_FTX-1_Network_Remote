@@ -11,6 +11,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    radio. Do not add `TX1`/`TX2`, PTT or any transmit path to them. Transmit is only allowed from
    the authenticated web TX panel, behind the TX password, the time limit and the heartbeat.
    Exception: AC tuner start is allowed only from the authenticated web page with TX enabled; approved by the owner (2026-11-29).
+   Exception (owner's decision, 2026-12-03): the Yaesu CAT server's "full access" (serial menu `f`, off by default)
+   passes every command to the radio, TX included. The board then still sends TX0 after the TX time limit and when
+   the client that keyed the radio disconnects. Keep it opt-in and off by default.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
@@ -18,6 +21,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
    Exception: allow FTX-1 OPTIMA HF ANT SELECT (`EX0307040;` / `EX0307041;`) only through its authenticated web action.
    Exception: allow FTX-1 tuner ON/OFF (`AC100;` / `AC101;`) only through its authenticated web action; all other EX/AC writes remain refused.
+   Exception (owner, 2026-12-03): with Yaesu CAT full access on, that server's commands bypass the allow-list
+   (`CAT_AUTH_PASSTHROUGH`); every other path keeps it.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
 5. Never commit passwords, keys, certificates or personal data.
