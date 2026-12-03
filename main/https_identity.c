@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "app_config.h"
 #include "esp_log.h"
 #include "esp_netif.h"
 #include "esp_timer.h"
@@ -36,7 +37,49 @@ static bool s_regenerate;
 static const char *s_source = "none";   // "device" (this board's own key) or "embedded fallback"
 // Published before the HTTPS task starts, immutable for the lifetime of that server.
 static esp_ip4_addr_t s_cert_ip;
+static bool s_cert_covers_host;
 static char s_cert_fingerprint[32 * 3];
+
+// The board's names, as the certificate must carry them: the host name set in the serial menu (h) and
+// <host name>.local. Two boards on one LAN then have their own names, not both "trx-remote".
+static void board_names(char host[APP_CONFIG_HOSTNAME_MAX_LEN + 1], char fqdn[APP_CONFIG_HOSTNAME_MAX_LEN + 7])
+{
+    app_config_t cfg;
+    app_config_get(&cfg);
+    strlcpy(host, app_config_hostname_is_valid(cfg.hostname) ? cfg.hostname : APP_CONFIG_DEFAULT_HOSTNAME,
+            APP_CONFIG_HOSTNAME_MAX_LEN + 1);
+    snprintf(fqdn, APP_CONFIG_HOSTNAME_MAX_LEN + 7, "%s.local", host);
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));   // it holds the passwords too
+}
+
+// True when the certificate names <host name>.local among its DNS names
+static bool cert_names_host(const mbedtls_x509_crt *cert)
+{
+    char host[APP_CONFIG_HOSTNAME_MAX_LEN + 1], fqdn[APP_CONFIG_HOSTNAME_MAX_LEN + 7];
+    board_names(host, fqdn);
+    for (const mbedtls_x509_sequence *name = &cert->subject_alt_names; name; name = name->next) {
+        const mbedtls_x509_buf *entry = &name->buf;
+        if (entry->tag == (MBEDTLS_ASN1_CONTEXT_SPECIFIC | MBEDTLS_X509_SAN_DNS_NAME) &&
+            entry->len == strlen(fqdn) && memcmp(entry->p, fqdn, entry->len) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool pair_names_host(const https_pair_t *pair)
+{
+    mbedtls_x509_crt cert;
+    mbedtls_x509_crt_init(&cert);
+    const bool ok = mbedtls_x509_crt_parse(&cert, pair->cert, pair->cert_len) == 0 && cert_names_host(&cert);
+    mbedtls_x509_crt_free(&cert);
+    return ok;
+}
+
+bool https_identity_covers_host(void)
+{
+    return s_cert_covers_host;
+}
 
 static esp_ip4_addr_t current_ipv4(void)
 {
@@ -75,7 +118,7 @@ static bool pair_valid(const https_pair_t *pair)
     mbedtls_pk_context key;
     mbedtls_x509_crt_init(&cert);
     mbedtls_pk_init(&key);
-    bool valid = mbedtls_x509_crt_parse_der(&cert, pair->cert, pair->cert_len) == 0 &&
+    bool valid = mbedtls_x509_crt_parse(&cert, pair->cert, pair->cert_len) == 0 &&
                  mbedtls_pk_parse_key(&key, pair->key, pair->key_len, NULL, 0) == 0 &&
                  mbedtls_pk_check_pair(&cert.pk, &key) == 0;
     mbedtls_pk_free(&key);
@@ -117,23 +160,24 @@ static esp_err_t save_pair(const https_pair_t *pair)
 
 static int generate_pair(https_pair_t *pair, esp_ip4_addr_t ip)
 {
-    static unsigned char fqdn[] = "trx-remote.local";
-    static unsigned char hostname[] = "trx-remote";
+    char hostname[APP_CONFIG_HOSTNAME_MAX_LEN + 1], fqdn[APP_CONFIG_HOSTNAME_MAX_LEN + 7];
+    board_names(hostname, fqdn);
     // ESP-IDF stores IPv4 addresses in network byte order. Mbed TLS expects
     // four raw octets for an iPAddress SAN.
     unsigned char ip_bytes[4];
     memcpy(ip_bytes, &ip.addr, sizeof(ip_bytes));
     mbedtls_x509_san_list names[] = {
         { .node = { .type = MBEDTLS_X509_SAN_DNS_NAME,
-                    .san.unstructured_name = { .p = fqdn, .len = sizeof(fqdn) - 1 } } },
+                    .san.unstructured_name = { .p = (unsigned char *)fqdn, .len = strlen(fqdn) } } },
         { .node = { .type = MBEDTLS_X509_SAN_DNS_NAME,
-                    .san.unstructured_name = { .p = hostname, .len = sizeof(hostname) - 1 } } },
+                    .san.unstructured_name = { .p = (unsigned char *)hostname, .len = strlen(hostname) } } },
         { .node = { .type = MBEDTLS_X509_SAN_IP_ADDRESS,
                     .san.unstructured_name = { .p = ip_bytes, .len = sizeof(ip_bytes) } } },
     };
     names[0].next = &names[1];
     names[1].next = &names[2];
-    const char *subject = "O=FTDX10 FTX-1 Network Remote,CN=trx-remote.local";
+    char subject[128];
+    snprintf(subject, sizeof(subject), "O=FTDX10 FTX-1 Network Remote,CN=%s", fqdn);
 
     psa_key_attributes_t attributes = PSA_KEY_ATTRIBUTES_INIT;
     psa_set_key_type(&attributes, PSA_KEY_TYPE_ECC_KEY_PAIR(PSA_ECC_FAMILY_SECP_R1));
@@ -264,8 +308,10 @@ static void record_certificate(const httpd_ssl_config_t *config)
     mbedtls_x509_crt cert;
     mbedtls_x509_crt_init(&cert);
     s_cert_ip.addr = 0;
+    s_cert_covers_host = false;
     s_cert_fingerprint[0] = '\0';
     if (mbedtls_x509_crt_parse(&cert, config->servercert, config->servercert_len) == 0) {
+        s_cert_covers_host = cert_names_host(&cert);
         uint8_t hash[32];
         size_t hash_len;
         if (psa_hash_compute(PSA_ALG_SHA_256, cert.raw.p, cert.raw.len,
@@ -320,7 +366,11 @@ esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *confi
             // A damaged stored pair: make a new one rather than fall back to the key every build shares
             ESP_LOGW(TAG, "Could not load HTTPS identity (%s); generating a new one", esp_err_to_name(err));
         }
-        if (err != ESP_OK || s_regenerate) {
+        // A certificate made for another host name (the old fixed "trx-remote", or before the name was changed
+        // in the serial menu): browsers reject it for this name, so this board makes a new one
+        const bool other_name = use_stored && !pair_names_host(pair);
+        if (other_name) ESP_LOGW(TAG, "HTTPS certificate is for another host name; generating one for this board's name");
+        if (err != ESP_OK || s_regenerate || other_name) {
             esp_ip4_addr_t ip = current_ipv4();
             if (ip.addr != 0) {
                 // Two tries: a failed key generation (memory, entropy) is rare and rarely repeats

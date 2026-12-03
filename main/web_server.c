@@ -853,7 +853,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         }
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
         n += snprintf(json + n, sizeof(json) - n,
-                      ",\"cert_covers_ip\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
+                      ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
@@ -865,7 +865,8 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"rej\":{\"length\":%lu,\"not_ftdx10\":%lu,\"vfo_copies\":%lu,\"vfo_range\":%lu,"
                       "\"span\":%lu,\"cat\":%lu},\"clients\":%lu,"
                       "\"lens\":[%lu,%lu,%lu,%lu,%lu,%lu,%lu,%lu],\"gap_ms\":[%lu,%lu],\"short_run\":%lu,\"resyncs\":%lu}",
-                      https_identity_covers_ip() ? "true" : "false", https_identity_fingerprint(), https_identity_source(),
+                      https_identity_covers_ip() ? "true" : "false", https_identity_covers_host() ? "true" : "false",
+                      https_identity_fingerprint(), https_identity_source(),
                       (unsigned long)s_boot_id, (unsigned long)(esp_timer_get_time() / 1000000),
                       (unsigned long)esp_get_free_heap_size(),
                       (unsigned long)esp_get_minimum_free_heap_size(),
