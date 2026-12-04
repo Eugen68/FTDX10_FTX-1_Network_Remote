@@ -36,6 +36,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/spi_slave.h"
+#include "app_config.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -231,7 +232,10 @@ esp_err_t acc_scope_init(void)
     if (s_lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
-    s_raw = heap_caps_malloc(ACC_SCOPE_RAW_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);   // NULL: no raw frames
+    // The frame as sent is kept only for the ACC Scope page (serial menu a): off, nothing is allocated or copied
+    app_config_t cfg;
+    app_config_get(&cfg);
+    if (cfg.acc_web_enabled) s_raw = heap_caps_malloc(ACC_SCOPE_RAW_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (xTaskCreatePinnedToCore(acc_task, "acc_scope", 4096, NULL, ACC_TASK_PRIO, NULL, ACC_TASK_CORE) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }

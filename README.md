@@ -700,7 +700,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   settings, **Pause** (Space), **Audio** (A) and **Peak** (P). It is meant for a tablet or a second screen:
   **plain HTTP and no password**, view only (it takes no commands), up to two viewers at 25 frames a second
   (about 78 kB/s each). The radio's frames go out as they came (the first 3102 bytes) on a WebSocket at `/ws`;
-  `/status` there is one line about the board. Use it only on a trusted network.
+  `/status` there is one line about the board (with its server's unused stack). Use it only on a trusted
+  network. Off, it costs nothing; on but not opened, its server takes about 4 KB of internal RAM (a 3 KB task
+  stack) and two sockets.
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.

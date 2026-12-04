@@ -12,6 +12,8 @@
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "esp_wifi.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 
 #define ACC_WEB_CLIENTS   4       // sockets: the page, its /status polls and the WebSockets
 #define ACC_WEB_VIEWERS   2       // WebSockets that get the frames (each about 78 kB/s at 25 frames a second)
@@ -19,6 +21,7 @@
 
 static const char *TAG = "acc_web";
 static httpd_handle_t s_server;
+static TaskHandle_t s_task;       // the server's task, for its stack watermark in /status
 static uint8_t *s_frame;          // the frame being sent (PSRAM), ACC_SCOPE_RAW_BYTES
 static atomic_bool s_sending;
 static uint32_t s_sent_seq;
@@ -86,11 +89,14 @@ static esp_err_t status_handler(httpd_req_t *req)
     wifi_ap_record_t ap;
     const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
     int fds[ACC_WEB_CLIENTS];
-    char line[192];
+    const unsigned viewers = (unsigned)ws_clients(fds);
+    if (!s_task) s_task = xTaskGetCurrentTaskHandle();
+    char line[224];
     snprintf(line, sizeof(line), "FTDX10 / FTX-1 Network Remote %s · ACC %s, %lu frames/s, %lu accepted · "
-             "%u viewer%s · wifi rssi %d",
+             "%u viewer%s · wifi rssi %d · stack free %u B",
              FTX1_VERSION, st.enabled ? "on" : "waiting for an FTDX10", (unsigned long)st.fps,
-             (unsigned long)st.accepted, (unsigned)ws_clients(fds), ws_clients(fds) == 1 ? "" : "s", rssi);
+             (unsigned long)st.accepted, viewers, viewers == 1 ? "" : "s", rssi,
+             (unsigned)uxTaskGetStackHighWaterMark(s_task));
     httpd_resp_set_type(req, "text/plain; charset=utf-8");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
     httpd_resp_set_hdr(req, "Connection", "close");
@@ -127,7 +133,7 @@ esp_err_t acc_web_start(void)
     config.max_uri_handlers = 3;
     config.lru_purge_enable = false;                  // a viewer's WebSocket is never pushed out by a page load
     config.send_wait_timeout = 1;                     // a viewer that stops reading is dropped, not waited for
-    config.stack_size = 4096;
+    config.stack_size = 3072;                         // internal RAM; /status reports how much is left unused
     config.core_id = 0;
     esp_err_t err = httpd_start(&s_server, &config);
     if (err != ESP_OK) {
