@@ -207,7 +207,7 @@
     background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.2), transparent);
   }
 
-  /* Recent frequencies left of the S-meter(s) (freqhist.js) */
+  /* Recent frequencies right of the S-meter(s) (freqhist.js) */
   .meter-row { display: flex; gap: .5rem; align-items: stretch; }
   .meter-row > .screen-meters { flex: 1 1 auto; min-width: 0; }
   .freq-hist { flex: 0 0 150px; display: flex; flex-direction: column; gap: 4px; padding: 6px;
@@ -1241,7 +1241,7 @@
       grid-template-columns: 1fr;
     }
     /* Phone: the recent frequencies under the meter, in a row */
-    .meter-row { flex-direction: column-reverse; }
+    .meter-row { flex-direction: column; }
     .freq-hist { flex: none; }
     .freq-hist-list { flex-direction: row; flex-wrap: wrap; }
     /* Phone layout: everything fits the screen width, nothing scrolls sideways */

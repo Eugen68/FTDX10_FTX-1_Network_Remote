@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: RECENT, left of the S-meter. A frequency counts once the receiver has stayed on it for
+// Browser regression test: RECENT, right of the S-meter. A frequency counts once the receiver has stayed on it for
 // 5 s (the mode does not matter); the last 5, newest on top, the same one again moves up; a click tunes there (the
 // frequency only); ✕ removes one; kept across a reload. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
@@ -23,7 +23,9 @@ const html = require('../page.cjs');
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   await page.goto('http://localhost/');
-  assert.equal(await page.evaluate(() => document.getElementById('freqHist').nextElementSibling.id), 'smeters');
+  assert.equal(await page.evaluate(() => document.getElementById('freqHist').previousElementSibling.id), 'smeters');
+  assert.equal(await page.evaluate(() => document.getElementById('freqHist').getBoundingClientRect().left >=
+    document.getElementById('smeters').getBoundingClientRect().right - 1), true, 'right of the meters');
   const visit = (hz, t0) => page.evaluate(([hz, t0]) => {
     curFreqMain = hz; fhNote(hz, t0); fhNote(hz, t0 + 2000); fhNote(hz, t0 + 5000);
   }, [hz, t0]);

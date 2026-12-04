@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ---- Recent frequencies, left of the S-meter: the last 5 frequencies the receiver stayed on (at least FH_DWELL_MS),
+// ---- Recent frequencies, right of the S-meter: the last 5 frequencies the receiver stayed on (at least FH_DWELL_MS),
 // newest on top. A click tunes there (the frequency only, the mode stays); ✕ removes one. Kept in this browser.
 const FH_MAX = 5, FH_DWELL_MS = 5000, FH_SAME_HZ = 1000, FH_KEY = 'ftx1.freqHistory';
 let fhList = [];
@@ -16,13 +16,13 @@ fhCard.className = 'freq-hist';
 fhCard.id = 'freqHist';
 fhCard.innerHTML = '<div class="freq-hist-title">RECENT</div><div class="freq-hist-list"></div>';
 const fhListEl = fhCard.querySelector('.freq-hist-list');
-// The S-meter row gets the card on its left: [recent | meters]
+// The S-meter row gets the card on its right: [meters | recent]
 (function fhPlace() {
   const meters = document.getElementById('smeters');
   const row = document.createElement('div');
   row.className = 'meter-row';
   meters.before(row);
-  row.append(fhCard, meters);
+  row.append(meters, fhCard);
 })();
 
 const fhFormat = (hz) => {
