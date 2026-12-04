@@ -1306,6 +1306,9 @@
   .net-form input[type="number"] { width: 6.5em; }
   .net-form input[type="text"] { width: 9.5em; }
   .net-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+  .board-log { max-height: 320px; overflow: auto; margin: 0; padding: .4rem .6rem; background: #020617;
+    border: 1px solid #1e293b; border-radius: 4px; color: #cbd5e1; font: .72rem/1.35 'JetBrains Mono', monospace;
+    white-space: pre-wrap; overflow-wrap: anywhere; }
   .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }

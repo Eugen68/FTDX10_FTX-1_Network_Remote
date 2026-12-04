@@ -1,0 +1,76 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#include "board_log.h"
+
+#include <stdarg.h>
+#include <stdio.h>
+#include <string.h>
+#include "app_config.h"
+#include "esp_heap_caps.h"
+#include "esp_log.h"
+#include "freertos/FreeRTOS.h"
+#include "freertos/semphr.h"
+
+#define RING_BYTES (32 * 1024)
+#define LINE_BYTES 256
+
+static char *s_ring;              // PSRAM
+static char *s_line;              // PSRAM: one formatted line, used under s_lock
+static uint32_t s_end;            // bytes written since boot; the ring holds the last RING_BYTES of them
+static SemaphoreHandle_t s_lock;
+static vprintf_like_t s_prev;     // the serial port's own output
+
+static int capture(const char *fmt, va_list args)
+{
+    va_list copy;
+    va_copy(copy, args);
+    // Never wait here (a log line can come from anywhere): a line that finds the ring busy is only printed
+    if (xSemaphoreTake(s_lock, 0) == pdTRUE) {
+        const int n = vsnprintf(s_line, LINE_BYTES, fmt, copy);
+        const size_t len = n < 0 ? 0 : (size_t)n < LINE_BYTES ? (size_t)n : LINE_BYTES - 1;
+        for (size_t i = 0; i < len; ++i) {
+            // Without the colour codes of the serial terminal
+            const char c = s_line[i];
+            if (c == '\033') {
+                while (i < len && s_line[i] != 'm') ++i;
+                continue;
+            }
+            s_ring[s_end++ % RING_BYTES] = c;
+        }
+        xSemaphoreGive(s_lock);
+    }
+    va_end(copy);
+    return s_prev ? s_prev(fmt, args) : 0;
+}
+
+esp_err_t board_log_init(void)
+{
+    app_config_t cfg;
+    app_config_get(&cfg);
+    if (!cfg.board_log) return ESP_OK;
+    s_ring = heap_caps_malloc(RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_line = heap_caps_malloc(LINE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    s_lock = xSemaphoreCreateMutex();
+    if (!s_ring || !s_line || !s_lock) return ESP_ERR_NO_MEM;
+    s_prev = esp_log_set_vprintf(capture);
+    ESP_LOGI("board_log", "Board log kept for the page (BOARD LOG)");
+    return ESP_OK;
+}
+
+bool board_log_enabled(void)
+{
+    return s_ring != NULL;
+}
+
+size_t board_log_read(uint32_t since, char *out, size_t size, uint32_t *next)
+{
+    *next = 0;
+    if (!s_ring || !size) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const uint32_t end = s_end, oldest = end > RING_BYTES ? end - RING_BYTES : 0;
+    uint32_t from = since < oldest || since > end ? oldest : since;
+    size_t n = 0;
+    while (from < end && n < size) out[n++] = s_ring[from++ % RING_BYTES];
+    xSemaphoreGive(s_lock);
+    *next = from;
+    return n;
+}
