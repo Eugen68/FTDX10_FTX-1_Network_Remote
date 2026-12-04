@@ -15,6 +15,8 @@
 #include "freertos/task.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
+#include "driver/uart.h"
+#include "driver/uart_vfs.h"
 #include "app_config.h"
 #include "cat.h"
 
@@ -45,6 +47,7 @@ typedef struct {
     yaesu_session_t session;
     cat_state_t reported;   // last state pushed with auto information
     char ip[INET_ADDRSTRLEN];
+    bool serial;            // the COM port (serial menu o), not a TCP client: never closed
     unsigned pass_ticket;   // full access: a command at the radio; this client's next commands wait for it
     int64_t pass_deadline;
     char pass_cmd[YAESU_CAT_CMD_MAX + 2];
@@ -323,6 +326,14 @@ static void push_changes(client_t *client)
 
 static void close_client(client_t *client, bool discard)
 {
+    if (client->serial) {
+        // The COM port stays open: only what was pending is dropped (a program closed it, or stopped reading)
+        if (s_net_tx.keyed && s_net_tx.fd == client->fd) net_tx_off("the COM port's program stopped reading");
+        client->input_len = client->output_len = client->output_sent = 0;
+        client->send_deadline = 0;
+        client->pass_ticket = 0;
+        return;
+    }
     if (s_net_tx.keyed && s_net_tx.fd == client->fd) net_tx_off("the program that keyed it disconnected");
     if (discard) {
         const struct linger reset = {.l_onoff = 1, .l_linger = 0};
@@ -383,8 +394,9 @@ static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool rest
 
 static void send_output(client_t *client)
 {
-    const ssize_t n = send(client->fd, client->output + client->output_sent,
-                           client->output_len - client->output_sent, MSG_DONTWAIT);
+    const ssize_t n = client->serial
+        ? write(client->fd, client->output + client->output_sent, client->output_len - client->output_sent)
+        : send(client->fd, client->output + client->output_sent, client->output_len - client->output_sent, MSG_DONTWAIT);
     if (n > 0) {
         client->output_sent += (size_t)n;
         if (client->output_sent == client->output_len) {
@@ -399,9 +411,11 @@ static void send_output(client_t *client)
     }
 }
 
-static void serve(int listener, bool restricted, uint32_t allowed)
+static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
 {
-    client_t clients[MAX_CLIENTS] = {{.fd = -1}, {.fd = -1}};
+    // TCP clients, and the COM port in the last slot (serial menu o)
+    client_t clients[MAX_CLIENTS + 1] = {{.fd = -1}, {.fd = -1}, {.fd = com_fd, .serial = true, .ip = "COM"}};
+    if (com_fd >= 0) current_state(&clients[MAX_CLIENTS].reported);
     while (true) {
         flush_frequencies();
         watch_net_tx();
@@ -409,9 +423,9 @@ static void serve(int listener, bool restricted, uint32_t allowed)
         fd_set reads, writes;
         FD_ZERO(&reads);
         FD_ZERO(&writes);
-        FD_SET(listener, &reads);
+        if (listener >= 0) FD_SET(listener, &reads);
         const int64_t now = esp_timer_get_time();
-        for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
+        for (unsigned i = 0; i <= MAX_CLIENTS; ++i) {
             client_t *c = &clients[i];
             if (c->fd < 0) continue;
             if (c->pass_ticket) finish_passthrough(c);
@@ -438,15 +452,21 @@ static void serve(int listener, bool restricted, uint32_t allowed)
         const int ready = select(max_fd + 1, &reads, &writes, NULL, &timeout);
         if (ready < 0 && !socket_retry()) break;
         if (ready > 0) {
-            for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
+            for (unsigned i = 0; i <= MAX_CLIENTS; ++i) {
                 client_t *c = &clients[i];
                 if (c->fd < 0) continue;
                 if (FD_ISSET(c->fd, &reads)) {
-                    const ssize_t n = recv(c->fd, c->input + c->input_len,
-                                           sizeof(c->input) - c->input_len, MSG_DONTWAIT);
+                    const size_t room = sizeof(c->input) - c->input_len;
+                    const ssize_t n = c->serial ? read(c->fd, c->input + c->input_len, room)
+                                                : recv(c->fd, c->input + c->input_len, room, MSG_DONTWAIT);
                     if (n > 0) {
                         c->input_len += (size_t)n;
                         process_input(c);
+                        // The answer goes out now, not after the next select()
+                        if (c->fd >= 0 && c->output_len > c->output_sent) send_output(c);
+                        if (c->fd < 0) continue;
+                    } else if (c->serial) {
+                        // Nothing to read yet on the COM port
                     } else if (!n || !socket_retry()) {
                         ESP_LOGI(TAG, "Client %s disconnected", c->ip);
                         close_client(c, n < 0);
@@ -455,7 +475,7 @@ static void serve(int listener, bool restricted, uint32_t allowed)
                 }
                 if (c->fd >= 0 && FD_ISSET(c->fd, &writes)) send_output(c);
             }
-            if (FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
+            if (listener >= 0 && FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
         }
         // A continuously readable socket must still leave time for idle and other work.
         vTaskDelay(1);
@@ -465,11 +485,41 @@ static void serve(int listener, bool restricted, uint32_t allowed)
     }
 }
 
+/* The COM port (UART0, the USB-serial socket) as a Yaesu CAT port: after the boot menu, at the chosen baud rate,
+ * through the UART driver so that select() sees it next to the TCP sockets. -1 if it cannot be opened. */
+static int com_open(uint32_t baud)
+{
+    if (!uart_is_driver_installed(UART_NUM_0) &&
+        uart_driver_install(UART_NUM_0, 1024, 1024, 0, NULL, 0) != ESP_OK) return -1;
+    uart_set_baudrate(UART_NUM_0, baud);
+    uart_vfs_dev_use_driver(UART_NUM_0);
+    uart_vfs_dev_port_set_rx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);   // bytes as they come
+    uart_vfs_dev_port_set_tx_line_endings(UART_NUM_0, ESP_LINE_ENDINGS_LF);
+    const int fd = open("/dev/uart/0", O_RDWR | O_NONBLOCK);
+    if (fd < 0 || fd >= FD_SETSIZE) {
+        if (fd >= 0) close(fd);
+        return -1;
+    }
+    uart_flush_input(UART_NUM_0);
+    return fd;
+}
+
 static void yaesu_catd_task(void *arg)
 {
     (void)arg;
     app_config_t cfg;
     app_config_get(&cfg);
+    const int com_fd = cfg.com_cat ? com_open(cfg.com_cat_baud) : -1;
+    if (cfg.com_cat) {
+        if (com_fd >= 0) ESP_LOGI(TAG, "COM port: Yaesu CAT at %lu baud", (unsigned long)cfg.com_cat_baud);
+        else ESP_LOGE(TAG, "COM port could not be opened for CAT");
+    }
+    if (!cfg.yaesu_enabled) {
+        // Only the COM port
+        if (com_fd >= 0) serve(-1, false, 0, com_fd);
+        vTaskDelete(NULL);
+        return;
+    }
     struct in_addr allowed = {0};
     const bool restricted = cfg.rigctl_ip[0] != '\0';
     if (restricted && inet_pton(AF_INET, cfg.rigctl_ip, &allowed) != 1) {
@@ -487,7 +537,7 @@ static void yaesu_catd_task(void *arg)
         atomic_store(&s_listening, true);
         ESP_LOGI(TAG, "Yaesu CAT server listening on TCP %u, allowed IPv4: %s",
                  cfg.yaesu_port, restricted ? cfg.rigctl_ip : "any");
-        serve(listener, restricted, allowed.s_addr);
+        serve(listener, restricted, allowed.s_addr, com_fd);
         atomic_store(&s_listening, false);
         ESP_LOGE(TAG, "Yaesu CAT server stopped");
     } else {
@@ -504,11 +554,13 @@ void yaesu_catd_start(void)
     atomic_store(&s_debug, cfg.yaesu_debug);
     atomic_store(&s_port, cfg.yaesu_port);
     atomic_store(&s_enabled, cfg.yaesu_enabled);
-    if (!cfg.yaesu_enabled) {
+    if (!cfg.yaesu_enabled && !cfg.com_cat) {
         ESP_LOGI(TAG, "Yaesu CAT server disabled");
         return;
     }
-    if (xTaskCreatePinnedToCore(yaesu_catd_task, "yaesu_catd", 6144, NULL, 1, NULL, 0) != pdPASS) {
+    // Priority 5, as the stream and scope tasks on this core: at 1 it waited behind them for hundreds of ms, and a
+    // program on the COM port (which expects its answer within its timeout) saw the radio off-line
+    if (xTaskCreatePinnedToCore(yaesu_catd_task, "yaesu_catd", 6144, NULL, 5, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "Could not start the Yaesu CAT server task");
     }
 }

@@ -45,6 +45,7 @@ esp_err_t app_config_load(app_config_t *cfg)
     cfg->yaesu_port = YAESU_CAT_DEFAULT_PORT;
     cfg->log_udp_port = LOG_UDP_DEFAULT_PORT;
     cfg->acc_web_port = ACC_WEB_DEFAULT_PORT;
+    cfg->com_cat_baud = COM_CAT_DEFAULT_BAUD;
     cfg->tx_max_seconds = TX_DEFAULT_SECONDS;
     cfg->swr_max = TX_SWR_DEFAULT;
 
@@ -111,6 +112,11 @@ esp_err_t app_config_load(app_config_t *cfg)
         uint8_t cat_console = 0;     // absent key: off
         nvs_get_u8(handle, "cat_console", &cat_console);
         cfg->cat_console = cat_console != 0;
+        uint8_t com_cat = 0;         // absent key: off
+        nvs_get_u8(handle, "com_cat", &com_cat);
+        cfg->com_cat = com_cat != 0;
+        nvs_get_u32(handle, "com_cat_baud", &cfg->com_cat_baud);
+        if (!cfg->com_cat_baud) cfg->com_cat_baud = COM_CAT_DEFAULT_BAUD;
         uint8_t board_log = 0;       // absent key: off
         nvs_get_u8(handle, "board_log", &board_log);
         cfg->board_log = board_log != 0;
@@ -176,6 +182,8 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "cat_console", cfg->cat_console);
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_full", cfg->yaesu_full);
     if (err == ESP_OK) err = nvs_set_u8(handle, "board_log", cfg->board_log);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "com_cat", cfg->com_cat);
+    if (err == ESP_OK) err = nvs_set_u32(handle, "com_cat_baud", cfg->com_cat_baud);
     if (err == ESP_OK) err = nvs_set_u8(handle, "accweb_on", cfg->acc_web_enabled);
     if (err == ESP_OK) err = nvs_set_u16(handle, "accweb_port", cfg->acc_web_port);
     if (err == ESP_OK) err = nvs_set_str(handle, "log_udp_ip", cfg->log_udp_ip);

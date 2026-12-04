@@ -13,7 +13,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception: AC tuner start is allowed only from the authenticated web page with TX enabled; approved by the owner (2026-11-29).
    Exception (owner's decision, 2026-12-03): the Yaesu CAT server's "full access" (serial menu `f`, off by default)
    passes every command to the radio, TX included. The board then still sends TX0 after the TX time limit and when
-   the client that keyed the radio disconnects. Keep it opt-in and off by default.
+   the client that keyed the radio disconnects. Keep it opt-in and off by default. It covers the COM port too when that
+   port answers Yaesu CAT (serial menu `o`, owner 2026-12-04).
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
