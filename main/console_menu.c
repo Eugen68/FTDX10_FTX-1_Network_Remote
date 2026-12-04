@@ -486,7 +486,7 @@ void console_menu_run(void)
                 }
                 cfg.com_cat = true;
                 console_write_str("-> After the boot menu the COM port answers Yaesu CAT (no log there: see BOARD LOG).\r\n"
-                                  "   This menu still opens in the first 3 s after a restart, at 115200.\r\n");
+                                  "   This menu still opens in the first 5 s after a restart, at 115200: type menu and Enter.\r\n");
                 break;
             }
             case 'a': {
@@ -729,18 +729,25 @@ bool console_menu_check_and_run(int timeout_seconds)
         return true;
     }
 
+    // With the COM port answering CAT (serial menu o), a program on it keeps sending commands ("MD0;" ...), possibly
+    // at another baud rate: any key would open the menu and stop the boot there. Then only the word "menu" + Enter
+    // (or the BOOT button) opens it, with a little more time to type it.
+    const bool com_cat = cfg.com_cat;
+    if (com_cat && timeout_seconds < 5) timeout_seconds = 5;
     char msg[512];
     snprintf(msg, sizeof(msg),
         "\r\n=================================================================\r\n"
         " " NETWORK_REMOTE_NAME " Booting (SSID: \"%s\")\r\n"
-        " Press [BOOT button] or [Enter] within %d seconds for Config Menu...\r\n"
+        " Press [BOOT button] or %s within %d seconds for Config Menu...\r\n"
         "=================================================================\r\n",
-        cfg.wifi_ssid, timeout_seconds
+        cfg.wifi_ssid, com_cat ? "type [menu] and [Enter]" : "[Enter]", timeout_seconds
     );
     console_write_str(msg);
 
     int total_steps = timeout_seconds * 10;
     bool trigger_menu = false;
+    static const char word[] = "menu";
+    size_t matched = 0;   // letters of "menu" typed so far (COM port as CAT)
 
     for (int i = 0; i < total_steps; i++) {
         // Check BOOT button (active LOW)
@@ -750,7 +757,14 @@ bool console_menu_check_and_run(int timeout_seconds)
         }
 
         int c = read_char_timeout(100);
-        if (c >= 0) {
+        if (c >= 0 && com_cat) {
+            const int lower = c >= 'A' && c <= 'Z' ? c + 32 : c;
+            if (matched == sizeof(word) - 1 && (c == '\r' || c == '\n')) {
+                trigger_menu = true;
+                break;
+            }
+            matched = lower == word[matched] ? matched + 1 : lower == word[0] ? 1 : 0;
+        } else if (c >= 0) {
             if (c == 'c' || c == 'C' || c == 'm' || c == 'M' || c == '\r' || c == '\n' || c == ' ') {
                 trigger_menu = true;
                 break;

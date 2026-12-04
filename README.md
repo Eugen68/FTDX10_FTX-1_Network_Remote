@@ -450,16 +450,19 @@ The board's **COM** socket (the USB-serial one, where the serial menu runs) can 
 for programs on that PC: OmniRig, WSJT-X, Log4OM, N1MM. No network and no virtual COM port are needed.
 
 1. In the serial menu, **o**, then `ON` (38400 baud) or a baud rate (4800 … 115200), then **6**.
-2. After a restart the serial menu still opens for the first 3 s, at 115200, as before. Then the board prints one
-   line ("COM port: Yaesu CAT at … baud"), and from there the port speaks only CAT. The board's log goes to the
+2. After a restart the serial menu still opens for the first 5 s, at 115200, but only when you type the word
+   **`menu`** and Enter (or hold BOOT): a program on the port keeps sending CAT commands, and any key used to open
+   the menu then and stop the boot there. Then the board prints one
+   line ("COM port: Yaesu CAT at … baud"), and from there the port speaks only CAT (nothing else is printed on it,
+   not even the USB driver's messages). The board's log goes to the
    page's **BOARD LOG** (it is kept automatically in this mode).
-3. In the program, choose that COM port, the FTDX10 or FTX-1 profile and the same baud rate. Set **DTR** and **RTS**
+3. Close the serial terminal first (a COM port can be open in one program only). In the program, choose that COM port, the FTDX10 or FTX-1 profile and the same baud rate. Set **DTR** and **RTS**
    to off / low: on many ESP32-S3 boards those lines reset the board.
 
 It answers exactly as the network Yaesu CAT server (the same reads from the board's state, the same writes, and
 with **full access** (`f`) the same pass-through to the radio, TX included, with the same TX0 after the TX time
-limit). The network server (`y`) can stay off. To get the menu back permanently, choose `OFF` with **o** in the
-first 3 s after a restart.
+limit). The network server (`y`) can stay off. To get the menu back permanently, type `menu` and Enter in the
+first 5 s after a restart (close the CAT program first) and choose `OFF` with **o**.
 
 ### Board log (BOARD LOG)
 

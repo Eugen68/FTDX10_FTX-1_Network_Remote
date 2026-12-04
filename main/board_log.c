@@ -7,6 +7,7 @@
 #include "app_config.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
+#include "esp_rom_sys.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 
@@ -19,6 +20,11 @@ static uint32_t s_end;            // bytes written since boot; the ring holds th
 static SemaphoreHandle_t s_lock;
 static vprintf_like_t s_prev;     // the serial port's own output
 static bool s_quiet;              // the COM port answers CAT (serial menu o): the log goes only to the ring
+
+static void rom_quiet(char c)
+{
+    (void)c;
+}
 
 static int capture(const char *fmt, va_list args)
 {
@@ -60,6 +66,11 @@ esp_err_t board_log_init(void)
         printf("\r\nCOM port: Yaesu CAT at %lu baud from now on; the log is in the page (BOARD LOG)\r\n",
                (unsigned long)cfg.com_cat_baud);
         fflush(stdout);
+        // Nothing else may reach the CAT port: printf from components (the USB audio driver prints the radio's
+        // descriptors on every connection) and the ROM / early log lines (esp_rom_printf, e.g. "USBH: ... STALL")
+        freopen("/dev/null", "w", stdout);
+        freopen("/dev/null", "w", stderr);
+        esp_rom_install_channel_putc(1, rom_quiet);
     }
     ESP_LOGI("board_log", "Board log kept for the page (BOARD LOG)%s", s_quiet ? ", not on the COM port" : "");
     return ESP_OK;
