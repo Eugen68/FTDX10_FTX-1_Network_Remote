@@ -462,6 +462,9 @@ static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
                     if (n > 0) {
                         c->input_len += (size_t)n;
                         process_input(c);
+                        // The answer goes out now, not after the next select()
+                        if (c->fd >= 0 && c->output_len > c->output_sent) send_output(c);
+                        if (c->fd < 0) continue;
                     } else if (c->serial) {
                         // Nothing to read yet on the COM port
                     } else if (!n || !socket_retry()) {
@@ -555,7 +558,9 @@ void yaesu_catd_start(void)
         ESP_LOGI(TAG, "Yaesu CAT server disabled");
         return;
     }
-    if (xTaskCreatePinnedToCore(yaesu_catd_task, "yaesu_catd", 6144, NULL, 1, NULL, 0) != pdPASS) {
+    // Priority 5, as the stream and scope tasks on this core: at 1 it waited behind them for hundreds of ms, and a
+    // program on the COM port (which expects its answer within its timeout) saw the radio off-line
+    if (xTaskCreatePinnedToCore(yaesu_catd_task, "yaesu_catd", 6144, NULL, 5, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "Could not start the Yaesu CAT server task");
     }
 }
