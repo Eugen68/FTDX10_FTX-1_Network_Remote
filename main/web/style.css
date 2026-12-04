@@ -207,6 +207,23 @@
     background: linear-gradient(90deg, transparent, rgba(56, 189, 248, 0.2), transparent);
   }
 
+  /* Recent frequencies right of the S-meter(s) (freqhist.js) */
+  .meter-row { display: flex; gap: .5rem; align-items: stretch; }
+  .meter-row > .screen-meters { flex: 1 1 auto; min-width: 0; }
+  .freq-hist { flex: 0 0 150px; display: flex; flex-direction: column; gap: 4px; padding: 6px;
+    background: #020617; border: 1px solid #1e293b; border-radius: 5px; }
+  .freq-hist-title { font-size: .65rem; font-weight: 700; letter-spacing: .08em; color: #64748b; }
+  .freq-hist-list { display: flex; flex-direction: column; gap: 4px; }
+  .freq-hist-row { display: flex; gap: 3px; }
+  .freq-hist-item { flex: 1 1 auto; text-align: left; padding: 3px 6px;
+    background: #0f172a; color: #38bdf8; border: 1px solid #1e293b; border-radius: 4px; cursor: pointer;
+    font-family: 'JetBrains Mono', monospace; font-size: .8rem; }
+  .freq-hist-item:hover { border-color: #38bdf8; }
+  .freq-hist-item.current { border-color: #22c55e; color: #4ade80; }
+  .freq-hist-del { flex: 0 0 auto; width: 22px; padding: 0; background: #0f172a; color: #64748b; border: 1px solid #1e293b;
+    border-radius: 4px; cursor: pointer; font-size: .7rem; line-height: 1; }
+  .freq-hist-del:hover { color: #f87171; border-color: #f87171; }
+  .freq-hist-empty { font-size: .7rem; color: #475569; }
   /* Dual S-Meter Row in Screen */
   .screen-meters {
     display: grid;
@@ -1223,6 +1240,10 @@
     .screen-meters, .vfo-display-grid, .sq-grid, .scope-pair {
       grid-template-columns: 1fr;
     }
+    /* Phone: the recent frequencies under the meter, in a row */
+    .meter-row { flex-direction: column; }
+    .freq-hist { flex: none; }
+    .freq-hist-list { flex-direction: row; flex-wrap: wrap; }
     /* Phone layout: everything fits the screen width, nothing scrolls sideways */
     .rig-chassis { padding: .4rem; }
     .rig-header { flex-wrap: wrap; gap: .4rem; }
