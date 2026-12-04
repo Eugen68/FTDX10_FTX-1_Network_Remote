@@ -1222,6 +1222,14 @@ static esp_err_t cat_handler(httpd_req_t *req)
                       st.connected ? cat_rtty_mark_hz(&st) : 0, st.connected ? st.rtty_mark_code : -1,
                       st.connected ? st.rtty_pol_code : -1);
     }
+    if (n > 0 && (size_t)n < sizeof(json) - 24) {
+        // The ACC scope may run without CAT (no radio on the USB port): the page then shows it all the same
+        acc_scope_stats_t acc;
+        acc_scope_get_stats(&acc);
+        n--;
+        n += snprintf(json + n, sizeof(json) - n, ",\"acc_live\":%s}",
+                      acc.enabled && acc.age_ms < 2000 ? "true" : "false");
+    }
     return send_json(req, json, n, sizeof(json));
 }
 

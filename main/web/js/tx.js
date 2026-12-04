@@ -1383,6 +1383,13 @@ function applyRigProfile(d) {
     releasePtt();
     txSocket.close();
   }
+  // The radio's own scope on its ACC socket: with an FTDX10 on CAT, or its frames arriving without CAT (an FTDX10 on
+  // the ACC socket only, nothing on the USB port)
+  const hasAcc = d.rig === 'FTDX10' || d.acc_live === true;
+  if (hasAcc !== document.body.classList.contains('has-acc')) {
+    document.body.classList.toggle('has-acc', hasAcc);
+    accManage();
+  }
   if (!d.rig) return;                         // no radio identified yet: keep the current layout
   const key = [d.rig, d.dual_rx, d.c4fm, d.sq_max, d.freq_max].join('|');
   if (key === rigProfileKey) return;
@@ -1391,8 +1398,6 @@ function applyRigProfile(d) {
   const single = d.dual_rx === false;
   document.body.classList.toggle('single-rx', single);
   layoutRightColumn(single);
-  document.body.classList.toggle('has-acc', d.rig === 'FTDX10');   // the radio's own scope on its ACC socket
-  accManage();
   document.getElementById('vfoLabelSub').textContent = single ? 'VFO-B' : 'SUB (VFO-B)';
   document.getElementById('cardTitleSub').textContent = single ? 'VFO-B' : 'SUB VFO-B';
   const subMeter = smHost.children[1];
