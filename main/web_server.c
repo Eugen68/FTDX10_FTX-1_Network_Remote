@@ -48,6 +48,7 @@
 #include "qso_log.h"
 #include "log_udp.h"
 #include "net_cfg.h"
+#include "board_log.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "web_server.h"
@@ -2316,6 +2317,114 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
     return result;
 }
 
+/* GET /syslog?since=N: the board's log from byte N (serial menu b). Text; X-Log-Next is the N for next time.
+ * 404 while the log is not kept (the page then hides its BOARD LOG panel). */
+static esp_err_t syslog_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
+    uint32_t since = 0;
+    char query[32], value[12];
+    if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+        httpd_query_key_value(query, "since", value, sizeof(value)) == ESP_OK) {
+        since = (uint32_t)strtoul(value, NULL, 10);
+    }
+    const size_t size = 16 * 1024;   // at most this much per request; the page asks again for the rest
+    char *text = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!text) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    uint32_t next;
+    const size_t n = board_log_read(since, text, size, &next);
+    char next_text[12];
+    snprintf(next_text, sizeof(next_text), "%lu", (unsigned long)next);
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    httpd_resp_set_hdr(req, "X-Log-Next", next_text);
+    const esp_err_t err = httpd_resp_send(req, text, (ssize_t)n);
+    free(text);
+    return err;
+}
+
+/* POST /syscmd: a diagnostic command typed in the BOARD LOG panel (text body, one line). Only these, never Wi-Fi,
+ * passwords or TX settings: help, status, log <none|error|warn|info|debug>, cat <commands> (the CAT console's
+ * allow-list, when the CAT console is on), reboot. */
+static esp_err_t syscmd_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
+    char cmd[96];
+    if (req->content_len == 0 || req->content_len >= sizeof(cmd) || !read_body(req, cmd, sizeof(cmd))) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "One command, up to 95 characters");
+    }
+    for (char *c = cmd + strlen(cmd); c > cmd && (c[-1] == '\n' || c[-1] == '\r' || c[-1] == ' '); ) *--c = '\0';
+    char out[512];
+    httpd_resp_set_type(req, "text/plain; charset=utf-8");
+    ESP_LOGI(TAG, "Board log command: %s", cmd);
+    if (!strcmp(cmd, "help") || !cmd[0]) {
+        snprintf(out, sizeof(out), "help · status · log none|error|warn|info|debug · cat FA;MD0; (CAT console's "
+                 "allow-list) · reboot");
+    } else if (!strcmp(cmd, "status")) {
+        wifi_ap_record_t ap;
+        const int rssi = esp_wifi_sta_get_ap_info(&ap) == ESP_OK ? ap.rssi : 0;
+        const tx_state_t tx = tx_get_state();
+        const rigctld_stats_t rig = rigctld_stats();
+        const yaesu_catd_stats_t yc = yaesu_catd_stats();
+        acc_scope_stats_t acc;
+        acc_scope_get_stats(&acc);
+        cat_state_t cat;
+        cat_get_state(&cat);
+        const unsigned long up = (unsigned long)(esp_timer_get_time() / 1000000);
+        snprintf(out, sizeof(out),
+                 "%s · up %lu h %lu min · wifi %d dBm\n"
+                 "internal RAM %lu free, lowest %lu, largest %lu · PSRAM %lu free\n"
+                 "CAT %s %s · TX %s · ACC %s %lu fps · rigctld %s %u clients · Yaesu CAT %s %u clients",
+                 FTX1_VERSION, up / 3600, up / 60 % 60, rssi,
+                 (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
+                 (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                 (unsigned long)heap_caps_get_free_size(MALLOC_CAP_SPIRAM),
+                 cat.connected ? "connected" : "not connected", cat.rig_id,
+                 tx.phase == TX_KEYED ? "KEYED" : tx.phase == TX_ARMED ? "ARMED" : "IDLE",
+                 acc.enabled ? "on" : "off", (unsigned long)acc.fps,
+                 rig.enabled ? "on" : "off", rig.clients, yc.enabled ? "on" : "off", yc.clients);
+    } else if (!strncmp(cmd, "log ", 4)) {
+        static const char *const names[] = {"none", "error", "warn", "info", "debug"};
+        int level = -1;
+        for (int i = 0; i < 5; ++i) if (!strcmp(cmd + 4, names[i])) level = i;
+        if (level < 0) {
+            snprintf(out, sizeof(out), "log none|error|warn|info|debug");
+        } else {
+            esp_log_level_set("*", (esp_log_level_t)level);
+            snprintf(out, sizeof(out), "Log level: %s", names[level]);
+        }
+    } else if (!strncmp(cmd, "cat ", 4)) {
+        char why[96] = "";
+        if (!app_config_cat_console_enabled()) {
+            snprintf(out, sizeof(out), "The CAT console is off (serial menu k, or Settings → Network)");
+        } else if (cat_send_console(cmd + 4, why, sizeof(why)) == ESP_OK) {
+            snprintf(out, sizeof(out), "Sent: %s (the answers show in the CAT LOG)", cmd + 4);
+        } else {
+            snprintf(out, sizeof(out), "Not sent: %s", why);
+        }
+    } else if (!strcmp(cmd, "reboot")) {
+        if (!tx_quiesce("Reboot")) {
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            return httpd_resp_sendstr(req, "Waiting for radio RX. Retry reboot.");
+        }
+        httpd_resp_set_hdr(req, "Connection", "close");
+        httpd_resp_sendstr(req, "Rebooting...");
+        vTaskDelay(pdMS_TO_TICKS(500));
+        usb_audio_prepare_restart();
+        esp_restart();
+        return ESP_OK;
+    } else {
+        snprintf(out, sizeof(out), "Unknown command. help lists them");
+    }
+    return httpd_resp_sendstr(req, out);
+}
+
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
@@ -2594,7 +2703,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 26;
+    config.httpd.max_uri_handlers = 28;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2623,6 +2732,8 @@ esp_err_t web_server_start(void)
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
+        {.uri = "/syslog",     .method = HTTP_GET,  .handler = syslog_handler},
+        {.uri = "/syscmd",     .method = HTTP_POST, .handler = syscmd_handler},
         {.uri = "/catlog",     .method = HTTP_GET,  .handler = catlog_handler},
         {.uri = "/ws",         .method = HTTP_GET,  .handler = tx_ws_handler, .is_websocket = true,
          .ws_pre_handshake_cb = tx_ws_pre_handshake},

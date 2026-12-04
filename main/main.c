@@ -12,6 +12,7 @@
 #include "build_info.h"
 #include "acc_scope.h"
 #include "acc_web.h"
+#include "board_log.h"
 #include "cat.h"
 #include "tx.h"
 #include "ft8_tx.h"
@@ -51,6 +52,7 @@ void app_main(void)
         return;
     }
 
+    board_log_init();   // the log in the page's BOARD LOG panel, when enabled (not fatal)
     ESP_ERROR_CHECK(tx_init());
     ESP_ERROR_CHECK(usb_audio_init());
     ESP_ERROR_CHECK(cat_init());   // after usb_audio_init(): that installs the USB Host Library

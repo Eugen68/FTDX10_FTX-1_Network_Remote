@@ -248,6 +248,7 @@ static void print_config_summary(const app_config_t *cfg)
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
+        " b) Board log (page) : %s\r\n"
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
@@ -264,7 +265,8 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
-        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web, cfg->hostname
+        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web,
+        cfg->board_log ? "on (BOARD LOG panel)" : "off", cfg->hostname
     );
     console_write_str(msg);
 }
@@ -313,10 +315,11 @@ void console_menu_run(void)
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
+            "  b: Toggle the board log in the page (BOARD LOG panel: the log and diagnostic commands)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a): "
+            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a, b): "
         );
 
         char opt[8] = {0};
@@ -449,6 +452,9 @@ void console_menu_run(void)
                 break;
             case 'k':
                 cfg.cat_console = !cfg.cat_console;
+                break;
+            case 'b':
+                cfg.board_log = !cfg.board_log;
                 break;
             case 'a': {
                 char value[12] = {0};

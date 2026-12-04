@@ -69,6 +69,7 @@ typedef struct {
     uint16_t yaesu_port;
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
+    bool board_log;          /* the board's log in the page's BOARD LOG panel (32 KB of PSRAM); off by default */
     bool acc_web_enabled;    /* the ACC Scope page on its own port: plain HTTP, no password, view only; off by default */
     uint16_t acc_web_port;
     char log_udp_ip[16];     /* each logged FT8 QSO is sent here over UDP (Log4OM), "" = off */

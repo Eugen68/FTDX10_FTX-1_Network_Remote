@@ -444,6 +444,20 @@ lights up whenever the radio transmits on SUB, also when split was set on the ra
 **SPLIT +1k** copies MAIN to SUB, puts SUB 1 kHz up and turns split on. Neither button keys the
 radio, and the change is refused while the radio transmits.
 
+### Board log (BOARD LOG)
+
+With **b** in the serial menu (off by default) the board also keeps its own log, the lines the serial port
+shows, in 32 KB of PSRAM. The **BOARD LOG** section at the bottom of the page (under CAT LOG) then shows it
+live while it is open, with **pause** and **CLEAR**, and takes a few diagnostic commands:
+
+- `status`: firmware, uptime, Wi-Fi, internal RAM and PSRAM, CAT, TX, ACC, NET rigctl and Yaesu CAT in three lines
+- `log none|error|warn|info|debug`: how much is logged (until the next restart)
+- `cat FA;MD0;`: CAT commands to the radio, through the CAT console's allow-list (only with the CAT console on);
+  the answers show in the CAT LOG
+- `reboot` (asks first), `help`
+
+Wi-Fi, passwords and the TX settings cannot be changed from here. While the log is off the section is hidden.
+
 ### Recent frequencies (RECENT)
 
 Right of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on
@@ -553,6 +567,8 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
 | `/log.adi` | The FT8 QSO log as an ADIF file (503 while transmitting) |
 | `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `c` = CRC-32 of the record, `a` = the ADIF record); 503 while transmitting |
+| `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
+| `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
 | `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |

@@ -1001,6 +1001,26 @@
     </form>
     <div class="catlog-list" id="catLogList"></div>
   </details>
+
+  <!-- The board's own log and diagnostic commands (serial menu b; hidden while off) -->
+  <details class="sq-section" id="boardLogSection" hidden>
+    <summary class="card-title sq-summary">
+      <span>BOARD LOG</span>
+      <span class="sq-summary-hint">&#9660; the board's log and diagnostic commands</span>
+    </summary>
+    <div class="catlog-bar">
+      <label><input type="checkbox" id="boardLogPause"> pause</label>
+      <button type="button" class="ft8-btn" id="boardLogClear">CLEAR</button>
+      <span id="boardLogInfo"></span>
+    </div>
+    <form class="catlog-console" id="boardCmdForm" onsubmit="return false;">
+      <input id="boardCmdInput" maxlength="95" autocomplete="off" spellcheck="false"
+             placeholder="help · status · log info · cat FA; · reboot" aria-label="Board command">
+      <button type="submit" class="ft8-btn">SEND</button>
+      <span id="boardCmdInfo" role="status"></span>
+    </form>
+    <pre class="board-log" id="boardLogText"></pre>
+  </details>
 </div>
 
 <script>
@@ -1017,6 +1037,7 @@
 <!-- #include js/decoders.js -->
 <!-- #include js/qsolog.js -->
 <!-- #include js/settings.js -->
+<!-- #include js/boardlog.js -->
 <!-- #include js/hamnoise.js -->
 </script>
 <script type="text/plain" id="ft8-worker-src">
