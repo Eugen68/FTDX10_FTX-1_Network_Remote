@@ -25,6 +25,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    (`CAT_AUTH_PASSTHROUGH`); every other path keeps it.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.
    Do not open anything to the Internet or add new listening ports without being asked.
+   Exception (owner's decision, 2026-12-04): the page's Settings → Network tab (POST /netcfg) may change NET rigctl,
+   Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
+   with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
+   the host name and Yaesu CAT full access stay serial-menu only.
 5. Never commit passwords, keys, certificates or personal data.
 6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
    `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see
@@ -46,7 +50,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_qso_log`, `host_log_udp`, `host_ft8_js`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_ft8_js`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.

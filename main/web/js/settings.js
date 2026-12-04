@@ -91,6 +91,7 @@ function settingsShowTab(tab) {
   try { localStorage.setItem('ftx1.settingsTab', tab); } catch (e) {}
   clearInterval(settingsAboutTimer);
   settingsAboutTimer = null;
+  if (tab === 'network') netLoad();
   if (tab === 'about') {
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
@@ -151,3 +152,69 @@ settingsDlg.addEventListener('close', () => { clearInterval(settingsAboutTimer);
 // A click on the backdrop (outside the dialog box) closes it
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
 settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
+
+// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to anyone logged in; changed
+// only after Authorize TX and with the TX password, checked on the board (POST /netcfg). Saved on the board and used
+// from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
+// serial menu.
+const netForm = document.getElementById('netForm');
+const netInfo = document.getElementById('netInfo');
+const netRestart = document.getElementById('netRestart');
+const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'yaesu_on', 'yaesu_trace', 'cat_console', 'acc_web_on'];
+const NET_PORTS = ['rigctl_port', 'yaesu_port', 'log_udp_port', 'acc_web_port'];
+const NET_TEXTS = ['allowed_ip', 'log_udp_ip'];
+
+function netEditable() {
+  const can = txAuthenticated;
+  [...netForm.elements].forEach((el) => { if (el.id !== 'netRestart') el.disabled = !can; });
+  if (!can && !netInfo.textContent) netInfo.textContent = 'Authorize TX (TX & RX SETTINGS) to change these';
+  return can;
+}
+
+async function netLoad() {
+  netRestart.hidden = true;
+  try {
+    const res = await fetch('/netcfg', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    NET_BOOLS.forEach((k) => { netForm.elements[k].checked = !!d[k]; });
+    NET_PORTS.forEach((k) => { netForm.elements[k].value = d[k]; });
+    NET_TEXTS.forEach((k) => { netForm.elements[k].value = d[k] || ''; });
+    const s = d.serial_only || {};
+    document.getElementById('netSerialOnly').textContent =
+      `Serial menu only: host name ${s.hostname || '?'}.local · remote TX ${s.tx_enabled ? 'on' : 'off'} · ` +
+      `TX limit ${s.tx_max_seconds} s · SWR limit ${((s.swr_max_x10 || 0) / 10).toFixed(1)} · ` +
+      `Yaesu CAT full access ${s.yaesu_full ? 'ON' : 'off'} · Wi-Fi and passwords.`;
+    netInfo.textContent = '';
+  } catch (e) {
+    netInfo.textContent = 'Network settings unavailable';
+  }
+  netEditable();
+}
+
+netForm.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  if (!netEditable() || !netForm.reportValidity()) return;
+  const body = { pass: netForm.elements.pass.value };
+  if (!body.pass) { netInfo.textContent = 'Enter the TX password'; return; }
+  NET_BOOLS.forEach((k) => { body[k] = netForm.elements[k].checked; });
+  NET_PORTS.forEach((k) => { body[k] = netForm.elements[k].valueAsNumber; });
+  NET_TEXTS.forEach((k) => { body[k] = netForm.elements[k].value.trim(); });
+  netInfo.textContent = 'Saving…';
+  try {
+    let res;
+    for (let attempt = 0; ; ++attempt) {
+      res = await fetch('/netcfg', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body) });
+      if (res.status !== 503 || attempt >= 20) break;
+      netInfo.textContent = 'Saving after the transmission…';
+      await new Promise((done) => setTimeout(done, 3000));
+    }
+    if (!res.ok) { netInfo.textContent = (await res.text()).trim() || 'HTTP ' + res.status; return; }
+    netForm.elements.pass.value = '';
+    netInfo.textContent = 'Saved on the board. Restart the board to apply.';
+    netRestart.hidden = false;
+  } catch (err) {
+    netInfo.textContent = 'No connection to the board';
+  }
+});
+netRestart.addEventListener('click', () => document.getElementById('btnReboot').click());
