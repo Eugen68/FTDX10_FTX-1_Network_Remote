@@ -373,7 +373,9 @@ void rigctld_start(void)
         ESP_LOGI(TAG, "NET rigctl disabled");
         return;
     }
-    if (xTaskCreatePinnedToCore(rigctld_task, "rigctld", 6144, NULL, 1, NULL, 0) != pdPASS) {
+    // Priority 5, as the stream and scope tasks on this core and the Yaesu CAT server: at 1 a reply could wait
+    // behind them for hundreds of ms (measured on the COM port with OmniRig, 1.9.163)
+    if (xTaskCreatePinnedToCore(rigctld_task, "rigctld", 6144, NULL, 5, NULL, 0) != pdPASS) {
         ESP_LOGE(TAG, "Could not start NET rigctl task");
     }
 }
