@@ -446,10 +446,11 @@ radio, and the change is refused while the radio transmits.
 
 ### Recent frequencies (RECENT)
 
-Left of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, with their
-mode, newest on top (the one you are on now in green). Coming back to one (within 1 kHz, same mode) moves it to
-the top. A click tunes the receiver there: the mode first, then the frequency (on the FTDX10, the VFO the MAIN
-panel shows). The list is kept in this browser. On a phone it sits under the meter.
+Left of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on
+top (the one you are on now in green). Coming back to one (within 1 kHz) moves it to the top. A click tunes the
+receiver there (the frequency only, the mode is left as it is; on the FTDX10, the VFO the MAIN panel shows), and
+the small **✕** beside it removes it from the list. The list is kept in this browser. On a phone it sits under
+the meter.
 
 ### Settings (⚙ SETTINGS)
 
