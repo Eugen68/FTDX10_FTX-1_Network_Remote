@@ -18,6 +18,7 @@ static char *s_line;              // PSRAM: one formatted line, used under s_loc
 static uint32_t s_end;            // bytes written since boot; the ring holds the last RING_BYTES of them
 static SemaphoreHandle_t s_lock;
 static vprintf_like_t s_prev;     // the serial port's own output
+static bool s_quiet;              // the COM port answers CAT (serial menu o): the log goes only to the ring
 
 static int capture(const char *fmt, va_list args)
 {
@@ -39,20 +40,28 @@ static int capture(const char *fmt, va_list args)
         xSemaphoreGive(s_lock);
     }
     va_end(copy);
-    return s_prev ? s_prev(fmt, args) : 0;
+    return s_prev && !s_quiet ? s_prev(fmt, args) : 0;
 }
 
 esp_err_t board_log_init(void)
 {
     app_config_t cfg;
     app_config_get(&cfg);
-    if (!cfg.board_log) return ESP_OK;
+    // The COM port used for CAT has no room for the log: then it is kept here, whatever b says
+    if (!cfg.board_log && !cfg.com_cat) return ESP_OK;
+    s_quiet = cfg.com_cat;
     s_ring = heap_caps_malloc(RING_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_line = heap_caps_malloc(LINE_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     s_lock = xSemaphoreCreateMutex();
     if (!s_ring || !s_line || !s_lock) return ESP_ERR_NO_MEM;
     s_prev = esp_log_set_vprintf(capture);
-    ESP_LOGI("board_log", "Board log kept for the page (BOARD LOG)");
+    if (s_quiet) {
+        // The last line on the COM port before it turns to CAT (s_prev prints it, the hook is quiet already)
+        printf("\r\nCOM port: Yaesu CAT at %lu baud from now on; the log is in the page (BOARD LOG)\r\n",
+               (unsigned long)cfg.com_cat_baud);
+        fflush(stdout);
+    }
+    ESP_LOGI("board_log", "Board log kept for the page (BOARD LOG)%s", s_quiet ? ", not on the COM port" : "");
     return ESP_OK;
 }
 

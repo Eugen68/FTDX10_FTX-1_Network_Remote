@@ -220,7 +220,11 @@ static void print_config_summary(const app_config_t *cfg)
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
-    char udp_port[8] = "", acc_web[48] = "off";
+    char udp_port[8] = "", acc_web[48] = "off", com_port[80] = "this menu and the log";
+    if (cfg->com_cat) {
+        snprintf(com_port, sizeof(com_port), "Yaesu CAT at %lu baud after the boot menu (log in BOARD LOG)",
+                 (unsigned long)cfg->com_cat_baud);
+    }
     if (cfg->acc_web_enabled) snprintf(acc_web, sizeof(acc_web), "on, http://<board>:%u/ (no password)", cfg->acc_web_port);
     if (cfg->log_udp_ip[0]) snprintf(udp_port, sizeof(udp_port), "%u", cfg->log_udp_port);
 
@@ -249,6 +253,7 @@ static void print_config_summary(const app_config_t *cfg)
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
         " b) Board log (page) : %s\r\n"
+        " o) COM port         : %s\r\n"
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
@@ -266,7 +271,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
         cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web,
-        cfg->board_log ? "on (BOARD LOG panel)" : "off", cfg->hostname
+        cfg->board_log || cfg->com_cat ? "on (BOARD LOG panel)" : "off", com_port, cfg->hostname
     );
     console_write_str(msg);
 }
@@ -316,10 +321,11 @@ void console_menu_run(void)
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
             "  b: Toggle the board log in the page (BOARD LOG panel: the log and diagnostic commands)\r\n"
+            "  o: COM port: this menu and the log, or Yaesu CAT for programs on the PC (OmniRig, WSJT-X ...)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a, b): "
+            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a, b, o): "
         );
 
         char opt[8] = {0};
@@ -456,6 +462,33 @@ void console_menu_run(void)
             case 'b':
                 cfg.board_log = !cfg.board_log;
                 break;
+            case 'o': {
+                char value[12] = {0};
+                char prompt[128];
+                snprintf(prompt, sizeof(prompt), "COM port as Yaesu CAT: ON, OFF or a baud rate [Current: %s, %lu]: ",
+                         cfg.com_cat ? "on" : "off", (unsigned long)cfg.com_cat_baud);
+                console_write_str(prompt);
+                read_line(value, sizeof(value), false);
+                if (!value[0]) break;
+                if (strcmp(value, "OFF") == 0 || strcmp(value, "off") == 0) {
+                    cfg.com_cat = false;
+                    break;
+                }
+                if (strcmp(value, "ON") != 0 && strcmp(value, "on") != 0) {
+                    char *end;
+                    const unsigned long baud = strtoul(value, &end, 10);
+                    if (*end || (baud != 4800 && baud != 9600 && baud != 19200 && baud != 38400 && baud != 57600 &&
+                                 baud != 115200)) {
+                        console_write_str("-> Enter ON, OFF or 4800, 9600, 19200, 38400, 57600, 115200\r\n");
+                        break;
+                    }
+                    cfg.com_cat_baud = (uint32_t)baud;
+                }
+                cfg.com_cat = true;
+                console_write_str("-> After the boot menu the COM port answers Yaesu CAT (no log there: see BOARD LOG).\r\n"
+                                  "   This menu still opens in the first 3 s after a restart, at 115200.\r\n");
+                break;
+            }
             case 'a': {
                 char value[12] = {0};
                 char prompt[96];

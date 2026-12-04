@@ -36,6 +36,7 @@ extern "C" {
 #define APP_CONFIG_MIN_TX_SECRET_LEN 6
 #define RIGCTL_DEFAULT_PORT 4532
 #define YAESU_CAT_DEFAULT_PORT 4533
+#define COM_CAT_DEFAULT_BAUD 38400  /* the COM port as a Yaesu CAT port (serial menu o) */
 #define ACC_WEB_DEFAULT_PORT 8081   /* the ACC Scope page (plain HTTP, no password), when enabled */
 #define LOG_UDP_DEFAULT_PORT 2241   /* Log4OM inbound UDP connection (ADIF_MESSAGE) */
 #define TX_DEFAULT_SECONDS 120
@@ -69,6 +70,8 @@ typedef struct {
     uint16_t yaesu_port;
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
+    bool com_cat;            /* the COM (USB-serial) port answers Yaesu CAT after the boot menu; off by default */
+    uint32_t com_cat_baud;
     bool board_log;          /* the board's log in the page's BOARD LOG panel (32 KB of PSRAM); off by default */
     bool acc_web_enabled;    /* the ACC Scope page on its own port: plain HTTP, no password, view only; off by default */
     uint16_t acc_web_port;
