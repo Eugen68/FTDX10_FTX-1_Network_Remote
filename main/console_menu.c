@@ -220,10 +220,11 @@ static void print_config_summary(const app_config_t *cfg)
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
-    char udp_port[8] = "";
+    char udp_port[8] = "", acc_web[48] = "off";
+    if (cfg->acc_web_enabled) snprintf(acc_web, sizeof(acc_web), "on, http://<board>:%u/ (no password)", cfg->acc_web_port);
     if (cfg->log_udp_ip[0]) snprintf(udp_port, sizeof(udp_port), "%u", cfg->log_udp_port);
 
-    char msg[1600];
+    char msg[1700];
     snprintf(msg, sizeof(msg),
         "\r\n"
         "==================================================\r\n"
@@ -246,6 +247,7 @@ static void print_config_summary(const app_config_t *cfg)
         " f) Yaesu CAT access : %s\r\n"
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
+        " a) ACC Scope page   : %s\r\n"
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
@@ -262,7 +264,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
-        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, cfg->hostname
+        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web, cfg->hostname
     );
     console_write_str(msg);
 }
@@ -310,10 +312,11 @@ void console_menu_run(void)
             "     PS (power) and EX (menus). A network program can then key the radio\r\n"
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
+            "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l): "
+            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a): "
         );
 
         char opt[8] = {0};
@@ -447,6 +450,33 @@ void console_menu_run(void)
             case 'k':
                 cfg.cat_console = !cfg.cat_console;
                 break;
+            case 'a': {
+                char value[12] = {0};
+                char prompt[96];
+                snprintf(prompt, sizeof(prompt), "ACC Scope page: ON or OFF, or a TCP port to turn it on [Current: %s, %u]: ",
+                         cfg.acc_web_enabled ? "on" : "off", cfg.acc_web_port);
+                console_write_str(prompt);
+                read_line(value, sizeof(value), false);
+                if (!value[0]) break;
+                if (strcmp(value, "OFF") == 0 || strcmp(value, "off") == 0) {
+                    cfg.acc_web_enabled = false;
+                    break;
+                }
+                if (strcmp(value, "ON") == 0 || strcmp(value, "on") == 0) {
+                    cfg.acc_web_enabled = true;
+                    break;
+                }
+                char *end;
+                const long port = strtol(value, &end, 10);
+                if (*end || port < 1 || port > 65535 || port == 80 || port == 443 || port == cfg.rigctl_port ||
+                    port == cfg.yaesu_port) {
+                    console_write_str("-> Enter ON, OFF or a free port (not 80, 443, rigctl or Yaesu CAT)\r\n");
+                } else {
+                    cfg.acc_web_port = (uint16_t)port;
+                    cfg.acc_web_enabled = true;
+                }
+                break;
+            }
             case 'l': {
                 char value[32] = {0};
                 console_write_str("Log4OM PC IPv4 (CLEAR = off, Enter to keep): ");

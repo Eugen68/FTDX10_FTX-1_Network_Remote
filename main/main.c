@@ -11,6 +11,7 @@
 #include "app_config.h"
 #include "build_info.h"
 #include "acc_scope.h"
+#include "acc_web.h"
 #include "cat.h"
 #include "tx.h"
 #include "ft8_tx.h"
@@ -66,6 +67,7 @@ void app_main(void)
     // Reserve the web ports first, even if NET rigctl was configured to use one.
     rigctld_start();
     yaesu_catd_start();
+    acc_web_start();   // the ACC Scope page, when enabled in the serial menu (not fatal)
     ota_confirm_running();   // reached only when Wi-Fi and the web server came up
 
     // Advertise https://<hostname>.local/ on the LAN (default: trx-remote.local)

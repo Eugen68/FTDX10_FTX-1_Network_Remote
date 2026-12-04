@@ -18,6 +18,8 @@ extern "C" {
 #endif
 
 #define ACC_SCOPE_POINTS 850
+/** The first bytes of a frame that carry everything (spectrum, audio scope, VFOs, span, settings), as sent */
+#define ACC_SCOPE_RAW_BYTES 3102
 
 /** @brief Placement of the radio's scope */
 typedef enum {
@@ -71,6 +73,10 @@ bool acc_scope_get_row(acc_scope_row_t *out);
 
 /** @brief Sequence number of the latest accepted row (0 = none yet); cheap, for polling */
 uint32_t acc_scope_seq(void);
+
+/** @brief Copy the latest accepted frame's first ACC_SCOPE_RAW_BYTES bytes as the radio sent them (for the ACC
+ *         Scope page, acc_web.c); returns its sequence number, 0 if there is none yet */
+uint32_t acc_scope_get_raw(uint8_t *out);
 
 /** @brief Copy the statistics */
 void acc_scope_get_stats(acc_scope_stats_t *out);

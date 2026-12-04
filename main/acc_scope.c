@@ -36,6 +36,7 @@
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "driver/spi_slave.h"
+#include "app_config.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -62,6 +63,8 @@ static acc_scope_stats_t s_stats;
 static int64_t s_last_accept_ms = -1;
 static int64_t s_last_cat_match_ms = -1;
 static uint8_t *s_bufs[ACC_QUEUED];
+static uint8_t *s_raw;                 // the latest accepted frame's first bytes (PSRAM), for acc_web.c
+static uint32_t s_raw_seq;
 static spi_slave_transaction_t s_trans[ACC_QUEUED];
 
 static void queue_buf(int i)
@@ -149,6 +152,13 @@ static void acc_task(void *arg)
             const uint32_t cat_hz = !(st.connected && st.rig == CAT_RIG_FTDX10) ? 0
                                   : st.rx_vfo_known && st.rx_vfo_sub ? st.freq_sub : st.freq_main;
             const acc_reject_t why = acc_parse_frame(s_bufs[i], len, cat_hz, now_ms, &s_last_cat_match_ms, &row);
+            if (why == ACC_OK && s_raw && len >= ACC_SCOPE_RAW_BYTES) {
+                // The frame as sent, for the ACC Scope page: copied before the buffer goes back to the DMA
+                xSemaphoreTake(s_lock, portMAX_DELAY);
+                memcpy(s_raw, s_bufs[i], ACC_SCOPE_RAW_BYTES);
+                s_raw_seq = s_row.seq + 1;
+                xSemaphoreGive(s_lock);
+            }
             queue_buf(i);                    // hand the buffer back before the slower bookkeeping
             xSemaphoreTake(s_lock, portMAX_DELAY);
             s_stats.frames++;
@@ -222,6 +232,10 @@ esp_err_t acc_scope_init(void)
     if (s_lock == NULL) {
         return ESP_ERR_NO_MEM;
     }
+    // The frame as sent is kept only for the ACC Scope page (serial menu a): off, nothing is allocated or copied
+    app_config_t cfg;
+    app_config_get(&cfg);
+    if (cfg.acc_web_enabled) s_raw = heap_caps_malloc(ACC_SCOPE_RAW_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
     if (xTaskCreatePinnedToCore(acc_task, "acc_scope", 4096, NULL, ACC_TASK_PRIO, NULL, ACC_TASK_CORE) != pdPASS) {
         return ESP_ERR_NO_MEM;
     }
@@ -240,6 +254,16 @@ bool acc_scope_get_row(acc_scope_row_t *out)
     }
     xSemaphoreGive(s_lock);
     return have;
+}
+
+uint32_t acc_scope_get_raw(uint8_t *out)
+{
+    if (s_lock == NULL || s_raw == NULL) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const uint32_t seq = s_raw_seq;
+    if (seq) memcpy(out, s_raw, ACC_SCOPE_RAW_BYTES);
+    xSemaphoreGive(s_lock);
+    return seq;
 }
 
 uint32_t acc_scope_seq(void)
