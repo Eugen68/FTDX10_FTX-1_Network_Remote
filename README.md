@@ -467,11 +467,17 @@ link) and are kept in that browser:
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
 - **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
+- **Network:** NET rigctl (on, port, trace), Yaesu CAT (on, port, trace), the allowed client IPv4, Log4OM UDP
+  (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Anyone logged in sees them;
+  changing them needs **Authorize TX** and the **TX password**, which the board checks (`POST /netcfg`, the
+  owner's decision of 2026-12-04). They are saved on the board and used from the next restart (**Restart the
+  board now**). Not saved while transmitting (the page retries after the frame). Wi-Fi, passwords, remote TX, the
+  TX and SWR limits, the host name and Yaesu CAT full access stay in the serial menu; the tab shows them.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON.
 
-The TX password, TX limit, SWR limit, Wi-Fi and the network servers stay in the serial menu. On a phone the
+The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
@@ -547,6 +553,8 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
 | `/log.adi` | The FT8 QSO log as an ADIF file (503 while transmitting) |
 | `GET /log.json?last=N` | The last N QSOs (1–200, default 100) as JSON: `count` and `records` (`o` = byte offset in the log, `c` = CRC-32 of the record, `a` = the ADIF record); 503 while transmitting |
+| `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
+| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |

@@ -47,6 +47,8 @@
 #include "qso_adif.h"
 #include "qso_log.h"
 #include "log_udp.h"
+#include "net_cfg.h"
+#include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "web_server.h"
 
@@ -2256,6 +2258,64 @@ static esp_err_t catlog_handler(httpd_req_t *req)
     return err;
 }
 
+/* GET /netcfg: the network settings the page can change, and the serial-menu-only ones for display */
+static esp_err_t netcfg_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    app_config_t cfg;
+    app_config_get(&cfg);
+    char *json = heap_caps_malloc(640, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const int n = json ? net_cfg_format(&cfg, json, 640) : -1;
+    mbedtls_platform_zeroize(&cfg, sizeof(cfg));
+    const esp_err_t err = send_json(req, json ? json : "", n, 640);
+    free(json);
+    return err;
+}
+
+/* POST /netcfg: change them (the owner's decision, 2026-12-04). Needs the web login and the TX password; saved
+ * to NVS and applied at the next restart. Not while transmitting (a flash write would cut the USB audio). */
+static esp_err_t netcfg_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= NET_CFG_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char *body = heap_caps_malloc(NET_CFG_JSON_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    app_config_t *cfg = heap_caps_malloc(sizeof(*cfg), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    char pass[APP_CONFIG_PASS_MAX_LEN + 1], why[96];
+    esp_err_t result;
+    if (!body || !cfg) {
+        result = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
+    } else if (!content_type_is_json(req) || !read_body(req, body, NET_CFG_JSON_BYTES)) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    } else {
+        app_config_get(cfg);
+        if (!net_cfg_apply_json(body, cfg, pass, sizeof(pass), why, sizeof(why))) {
+            result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
+        } else if (!web_auth_tx_check(req, pass)) {
+            httpd_resp_set_status(req, "403 Forbidden");
+            result = httpd_resp_sendstr(req, "Wrong TX password (or TX disabled)");
+        } else if (flash_write_would_disturb_tx()) {
+            result = send_tx_busy(req);
+        } else if (app_config_save(cfg) != ESP_OK) {
+            result = httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Not saved");
+        } else {
+            ESP_LOGI(TAG, "Network settings changed from the web page; applied at the next restart");
+            static const char ok[] = "{\"ok\":true,\"restart\":true}";
+            result = send_json(req, ok, (int)strlen(ok), sizeof(ok));
+        }
+    }
+    mbedtls_platform_zeroize(pass, sizeof(pass));
+    if (cfg) mbedtls_platform_zeroize(cfg, sizeof(*cfg));
+    if (body) mbedtls_platform_zeroize(body, NET_CFG_JSON_BYTES);
+    free(cfg);
+    free(body);
+    return result;
+}
+
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
@@ -2534,7 +2594,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 24;
+    config.httpd.max_uri_handlers = 26;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2561,6 +2621,8 @@ esp_err_t web_server_start(void)
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
+        {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
+        {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
         {.uri = "/catlog",     .method = HTTP_GET,  .handler = catlog_handler},
         {.uri = "/ws",         .method = HTTP_GET,  .handler = tx_ws_handler, .is_websocket = true,
          .ws_pre_handshake_cb = tx_ws_pre_handshake},

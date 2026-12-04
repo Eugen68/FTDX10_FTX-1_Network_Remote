@@ -1298,6 +1298,14 @@
     font-size: .85rem; min-height: 30px; background: #1e293b; color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; }
   .settings-pane #audioOutPanel { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .settings-pane .audio-device-title { text-align: left; width: auto; }
+  .net-form { display: flex; flex-direction: column; gap: .5rem; width: 100%; }
+  .net-form fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin: 0;
+    padding: .35rem .6rem .5rem; border: 1px solid #1e293b; border-radius: 5px; }
+  .net-form legend { font-size: .75rem; color: #fbbf24; padding: 0 .3rem; }
+  .net-form label { display: flex; align-items: center; gap: .35rem; }
+  .net-form input[type="number"] { width: 6.5em; }
+  .net-form input[type="text"] { width: 9.5em; }
+  .net-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }
