@@ -27,7 +27,9 @@
  *   ACC 5 CLOCK -> GPIO10, ACC 4 DATA2 -> GPIO11, ACC 6 CS -> GPIO13, ACC 3 DATA1 -> GPIO14 (unused),
  *   ACC 11 / 12 -> GPIO39 / GPIO38, linked by a wire at the resistors (these GPIOs stay untouched inputs).
  *
- * The pins are set up only once CAT has identified an FTDX10; on any other radio nothing here runs.
+ * The pins are set up once CAT has identified an FTDX10, or when no radio has answered CAT for ACC_NO_CAT_MS (the
+ * FTDX10 on the ACC socket only, its USB not connected: the frames are then checked without CAT's frequency).
+ * They are only ever inputs. If CAT then identifies another radio, they are released and left alone.
  */
 
 #include <stdlib.h>
@@ -37,6 +39,7 @@
 #include "freertos/semphr.h"
 #include "driver/spi_slave.h"
 #include "app_config.h"
+#include "driver/gpio.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
@@ -53,6 +56,7 @@
 #define ACC_QUEUED        3
 #define ACC_TASK_PRIO     12          // below the USB audio tasks (19, 20)
 #define ACC_TASK_CORE     1
+#define ACC_NO_CAT_MS     10000       // no radio on CAT this long after boot: listen on the ACC pins all the same
 #define ACC_RESYNC_SHORT  50          // short transfers in a row (about 1 s of them) before a restart
 
 static const char *TAG = "acc_scope";
@@ -113,19 +117,54 @@ static esp_err_t start_spi(void)
     return ESP_OK;
 }
 
+/* Hand the pins back: plain inputs without pulls, as before start_spi() */
+static void stop_spi(void)
+{
+    spi_slave_free(ACC_SPI_HOST);
+    const gpio_config_t in = {.pin_bit_mask = (1ULL << ACC_PIN_CLOCK) | (1ULL << ACC_PIN_DATA2) | (1ULL << ACC_PIN_CS),
+                              .mode = GPIO_MODE_INPUT, .pull_up_en = GPIO_PULLUP_DISABLE,
+                              .pull_down_en = GPIO_PULLDOWN_DISABLE, .intr_type = GPIO_INTR_DISABLE};
+    gpio_config(&in);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_stats.enabled = false;
+    xSemaphoreGive(s_lock);
+}
+
+/* Another radio than the FTDX10 answers CAT: the ACC pins are not for it */
+static bool other_radio(void)
+{
+    cat_state_t st;
+    cat_get_state(&st);
+    return st.connected && st.rig != CAT_RIG_FTDX10 && st.rig != CAT_RIG_NONE;
+}
+
+static void acc_run(void);
+
 static void acc_task(void *arg)
 {
-    // Wait for an FTDX10. The pins are not touched before.
+    const int64_t boot_ms = esp_timer_get_time() / 1000;
     for (;;) {
-        cat_state_t st;
-        cat_get_state(&st);
-        if (st.connected && st.rig == CAT_RIG_FTDX10) {
-            break;
+        // Wait for an FTDX10 on CAT, or for no radio at all on CAT for ACC_NO_CAT_MS. The pins are not touched before.
+        for (;;) {
+            cat_state_t st;
+            cat_get_state(&st);
+            if (st.connected && st.rig == CAT_RIG_FTDX10) break;
+            if (!st.connected && esp_timer_get_time() / 1000 - boot_ms >= ACC_NO_CAT_MS) {
+                ESP_LOGI(TAG, "No radio on CAT: listening on the ACC socket all the same (an FTDX10 on ACC only)");
+                break;
+            }
+            vTaskDelay(pdMS_TO_TICKS(500));
         }
-        vTaskDelay(pdMS_TO_TICKS(500));
+        acc_run();
+        // acc_run returns when another radio answers CAT: wait until that changes
+        while (other_radio()) vTaskDelay(pdMS_TO_TICKS(1000));
     }
+}
+
+static void acc_run(void)
+{
     if (start_spi() != ESP_OK) {
-        vTaskDelete(NULL);
+        vTaskDelay(pdMS_TO_TICKS(5000));
         return;
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -140,6 +179,11 @@ static void acc_task(void *arg)
     int64_t window_start_ms = ready_ms;
     acc_scope_row_t row;
     for (;;) {
+        if (other_radio()) {
+            ESP_LOGI(TAG, "Another radio answers CAT: the ACC pins are released");
+            stop_spi();
+            return;
+        }
         spi_slave_transaction_t *done = NULL;
         const bool got = spi_slave_get_trans_result(ACC_SPI_HOST, &done, pdMS_TO_TICKS(100)) == ESP_OK;
         const int64_t now_ms = esp_timer_get_time() / 1000;

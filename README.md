@@ -738,7 +738,10 @@ Link GPIO38 and GPIO39 (the free ends of the pin 11 and 12 resistors) with a wir
 to the board.** Pin 8 may only feed the optional fused 5 V supply described in [`docs/acc-power.md`](docs/acc-power.md).
 Plug and unplug only with the radio's power supply off. Read that project's `docs/fuse-risk.md` first.
 
-- The pins are set up only after CAT has identified an **FTDX10**; with any other radio nothing is done with them.
+- The pins are set up after CAT has identified an **FTDX10**, or when no radio at all has answered CAT for 10 s after
+  boot (an FTDX10 wired to the ACC socket only, its USB not connected): the waterfall then works from the ACC frames
+  alone, checked without CAT's frequency (in split the frames cannot be told apart without CAT and are skipped).
+  The pins are only ever inputs. If CAT later identifies another radio, they are released and left alone.
 - Each frame is checked (length, FTDX10 layout, both VFO copies, span and placement, and the VFO against CAT's
   frequency); `/status` → `acc` shows frames per second, accepted / rejected per reason.
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
