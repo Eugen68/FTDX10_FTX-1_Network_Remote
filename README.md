@@ -694,6 +694,13 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
   On a computer the stream stays open while the page is hidden or covered by another window, so the waterfall
   goes on at once when you come back (on a phone it closes in the background).
+- **ACC Scope page on its own port** (serial menu `a`, off by default): `http://<board>:8081/` (the port can be
+  changed) shows the radio's scope as the [Yaesu ACC Spectrum](https://github.com/mm5agm/Yaesu_ACC_Spectrum)
+  page does: the spectrum and waterfall with the frequency scale and the VFO, the audio scope (AF-FFT) with its
+  settings, **Pause** (Space), **Audio** (A) and **Peak** (P). It is meant for a tablet or a second screen:
+  **plain HTTP and no password**, view only (it takes no commands), up to two viewers at 25 frames a second
+  (about 78 kB/s each). The radio's frames go out as they came (the first 3102 bytes) on a WebSocket at `/ws`;
+  `/status` there is one line about the board. Use it only on a trusted network.
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.

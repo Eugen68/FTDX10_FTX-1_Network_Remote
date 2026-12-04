@@ -36,6 +36,7 @@ extern "C" {
 #define APP_CONFIG_MIN_TX_SECRET_LEN 6
 #define RIGCTL_DEFAULT_PORT 4532
 #define YAESU_CAT_DEFAULT_PORT 4533
+#define ACC_WEB_DEFAULT_PORT 8081   /* the ACC Scope page (plain HTTP, no password), when enabled */
 #define LOG_UDP_DEFAULT_PORT 2241   /* Log4OM inbound UDP connection (ADIF_MESSAGE) */
 #define TX_DEFAULT_SECONDS 120
 #define TX_SWR_DEFAULT 30
@@ -68,6 +69,8 @@ typedef struct {
     uint16_t yaesu_port;
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
+    bool acc_web_enabled;    /* the ACC Scope page on its own port: plain HTTP, no password, view only; off by default */
+    uint16_t acc_web_port;
     char log_udp_ip[16];     /* each logged FT8 QSO is sent here over UDP (Log4OM), "" = off */
     uint16_t log_udp_port;
     unsigned tx_max_seconds;

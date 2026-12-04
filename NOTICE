@@ -217,3 +217,15 @@ ft8-rs commit; its source is at the address below).
   Based on  : ft8ts by e04 (https://github.com/e04/ft8ts), a TypeScript port of the WSJT-X 3.0.1 decoder,
               and WSJT-X by Joe Taylor (K1JT) et al. (https://wsjt.sourceforge.io/)
   License   : GNU General Public License, version 3 (the full text is in LICENSE)
+
+
+10. Yaesu ACC Spectrum (GNU General Public License, version 3)
+--------------------------------------------------------------
+
+main/acc_web.html, the ACC Scope page served on its own port (serial menu a), is the web page of the Yaesu
+ACC Spectrum firmware, changed only where this board differs (the WebSocket address and the /status line).
+
+  Component : Yaesu ACC Spectrum, firmware/web/index.html (commit 286b038)
+  Source    : https://github.com/mm5agm/Yaesu_ACC_Spectrum
+  Copyright : Colin, MM5AGM; FTDX10 support by Eugen Trifu, YO9VA
+  License   : GNU General Public License, version 3 (the full text is in LICENSE)
