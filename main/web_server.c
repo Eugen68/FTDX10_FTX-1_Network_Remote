@@ -23,6 +23,8 @@
 #include "https_identity.h"
 #include "adpcm.h"
 #include "http_chunk.h"
+#include "stream_backlog.h"
+#include "tcp_queue.h"
 #include "ft8_tx.h"
 #include "esp_system.h"
 #include "esp_random.h"
@@ -64,6 +66,11 @@
 // and VPN headers than the compressed audio itself on mobile data. Plain PCM keeps a short pace.
 #define STREAM_PACE_MS       20
 #define STREAM_PACE_ADPCM_MS 40
+// Audio allowed to wait in the TCP send buffer (65 KB, about 8 s of compressed audio). After a mobile network
+// stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
+// audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
+#define STREAM_MAX_BACKLOG_MS 800
+#define TLS_RECORD_BYTES     29      // header, explicit nonce and tag of one AES-GCM record (for the wire rate)
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
 #define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
 #define STREAM_READ_TIMEOUT  pdMS_TO_TICKS(200)
@@ -132,6 +139,8 @@ static volatile uint32_t s_st_usb_timeouts; // 200 ms without USB audio data
 static volatile uint32_t s_st_buf_ms;       // capacity of the stream buffer
 static volatile uint32_t s_st_buf_max_ms;   // most audio held in it (how long the longest stall was, roughly)
 static volatile uint32_t s_st_overflows;    // times it filled up and the oldest audio was dropped
+static volatile uint32_t s_st_backlog_max_ms;   // most audio seen waiting in the TCP send buffer
+static volatile uint32_t s_st_net_drop_ms;      // audio skipped because the network was not taking it
 
 // Single reader (USB, core 0) / single sender (network, core 1) byte FIFO, protected by a mutex.
 // The stream is a byte stream of whole frames; dropping is done in whole frames, so the alignment the
@@ -447,7 +456,7 @@ static esp_err_t send_framed(httpd_req_t *req, uint8_t *data, size_t n)
 
 /** Send one chunk of 16-bit (or wider) PCM frames as the client asked: all channels or the left one only,
  *  plain or as one ADPCM block. `buf` (s_chunk) may be rewritten in place. */
-static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *buf, size_t n)
+static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *buf, size_t n, size_t *wire)
 {
     const unsigned in_ch = ctx->fmt.channels, width = ctx->fmt.subframe_size;
     const size_t frames = n / (in_ch * width);
@@ -457,6 +466,7 @@ static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *
         n = frames * width;
     }
     if (!ctx->adpcm) {
+        if (wire) *wire = n;
         return send_framed(req, buf, n);
     }
     // buf is s_chunk, aligned for 16-bit samples
@@ -464,6 +474,7 @@ static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *
     const size_t block = adpcm_encode_block(s_adpcm_state, ctx->out_channels, (const int16_t *)(void *)buf,
                                             n / (ctx->out_channels * 2), out, ADPCM_OUT_BYTES);
     if (block == 0) return ESP_FAIL;
+    if (wire) *wire = block;
     return send_framed(req, out, block);
 }
 
@@ -505,6 +516,7 @@ static void stream_task(void *arg)
     usb_audio_flush();   // start from live audio, not stale buffered data
     s_st_chunks = s_st_usb_timeouts = s_st_slow_sends = s_st_max_send_ms = 0;
     s_st_buf_max_ms = s_st_overflows = 0;
+    s_st_backlog_max_ms = s_st_net_drop_ms = 0;
     s_st_starts++;
 
     // The FIFO between the USB reader and this task
@@ -566,6 +578,8 @@ static void stream_task(void *arg)
     size_t pace_bytes = (bytes_per_ms * pace_ms / frame_bytes) * frame_bytes;
     if (pace_bytes > chunk_bytes) pace_bytes = chunk_bytes;
     int64_t last_send_us = 0;
+    uint64_t sent_bytes = 0, sent_audio_ms = 0;    // on the wire so far, for the backlog in ms
+    const int fd = httpd_req_to_sockfd(req);
     uint32_t idle_waits = 0;
     while (err == ESP_OK) {
         // Wait until a paced chunk has gathered (or its time has come), then send what is there
@@ -591,7 +605,7 @@ static void stream_task(void *arg)
                     const uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
                                                                                              : chunk_bytes;
                     memset(s_chunk, 0, silence);
-                    err = send_audio(req, ctx, s_chunk, silence);
+                    err = send_audio(req, ctx, s_chunk, silence, NULL);
                 }
             }
             continue;
@@ -599,7 +613,19 @@ static void stream_task(void *arg)
         idle_waits = 0;
         const int64_t t0 = esp_timer_get_time();
         last_send_us = t0;
-        err = send_audio(req, ctx, s_chunk, n);
+        const uint32_t chunk_ms = (uint32_t)(n / bytes_per_ms);
+        const uint32_t backlog_ms = stream_backlog_ms(tcp_queue_bytes(fd), sent_bytes, sent_audio_ms);
+        if (backlog_ms > s_st_backlog_max_ms) {
+            s_st_backlog_max_ms = backlog_ms;
+        }
+        if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
+            s_st_net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
+            continue;
+        }
+        size_t wire = 0;
+        err = send_audio(req, ctx, s_chunk, n, &wire);
+        sent_bytes += wire + TLS_RECORD_BYTES;
+        sent_audio_ms += chunk_ms;
         const int64_t dt = esp_timer_get_time() - t0;
         s_st_chunks++;
         if (dt > SLOW_SEND_US) {
@@ -930,7 +956,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
-                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
+                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
@@ -953,6 +979,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)s_st_usb_timeouts, (unsigned long)s_st_slow_sends,
                       (unsigned long)s_st_max_send_ms,
                       (unsigned long)s_st_buf_ms, (unsigned long)s_st_buf_max_ms, (unsigned long)s_st_overflows,
+                      (unsigned long)s_st_backlog_max_ms, (unsigned long)s_st_net_drop_ms,
                       (unsigned long)s_st_rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
                       acc.enabled ? "true" : "false", (unsigned long)acc.fps, (unsigned long)acc.frames,

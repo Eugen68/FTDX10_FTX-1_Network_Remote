@@ -1531,6 +1531,12 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About
   90 small chunks a second used to cost more in TLS, TCP and VPN headers than the compressed audio itself, and
   Nagle tied the audio's timing to the network's round trip (worst on mobile data and a VPN).
+- After a network stall (mobile data often stops for several seconds) the board no longer lets up to 8 s of
+  compressed audio pile up in its TCP send buffer, which then arrived in a burst the browser could only throw away:
+  while more than 0.8 s of audio is waiting there, it skips the audio and goes on with fresh audio once the link
+  moves. With LATENCY **Auto**, a gap longer than 1 s no longer holds the cushion near its maximum for the next
+  20 s: the jitter history starts again after the burst. Settings → Audio shows the most audio seen waiting in
+  TCP and how much was skipped.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).

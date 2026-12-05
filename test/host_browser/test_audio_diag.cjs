@@ -7,7 +7,7 @@ const { chromium } = require('playwright');
 const html = require('../page.cjs');
 
 const status = { version: '1.9.170-yo9va', stream: { active: true, chunks: 1234, slow_sends: 2, max_send_ms: 180, buf_ms: 1500,
-  buf_max_ms: 240, overflows: 0, rate: 16000, usb_in_hz: 48000.1, usb_timeouts: 0 } };
+  buf_max_ms: 240, overflows: 0, backlog_max_ms: 812, net_drop_ms: 7400, rate: 16000, usb_in_hz: 48000.1, usb_timeouts: 0 } };
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -53,6 +53,7 @@ const status = { version: '1.9.170-yo9va', stream: { active: true, chunks: 1234,
   assert.equal(r['Blocks skipped / catch-ups'], '1 / 2');
   assert.equal(r['Received rate'], '15998 Hz');
   assert.equal(r['Board: buffer'], 'max 240 of 1500 ms, 0 overflows');
+  assert.equal(r['Board: waiting in TCP'], 'max 812 ms, 7.4 s skipped while the network was stuck');
 
   await page.click('#audioDiagCopy');
   await page.waitForSelector('#audioDiagCopied:not([hidden])');
