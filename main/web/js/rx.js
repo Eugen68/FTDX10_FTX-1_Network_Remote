@@ -395,8 +395,8 @@ async function start() {
     let lastUnderrun = performance.now();
     let catchingUp = false;
     let diagLog = performance.now();
-    const jitter = [];             // [arrival ms, how late against the audio clock (s)] for Auto
-    let rxAudio = 0, rxStart = 0, lastAutoMs = 0, fadeNext = true;
+    const jitter = makeJitter();   // arrival jitter for Auto (audio.js)
+    let lastAutoMs = 0, fadeNext = true;
 
     for (;;) {
       const tRead = performance.now();
@@ -441,13 +441,8 @@ async function start() {
 
       const now = ctx.currentTime;
       if (LAT.auto) {
-        // Late = wall time since the start minus the audio received before this chunk: its spread over the
-        // window is the jitter the cushion must cover. Up at once, down slowly.
-        if (!rxStart) rxStart = tGot;
-        jitter.push([tGot, (tGot - rxStart) / 1000 - rxAudio]);
-        while (jitter.length && tGot - jitter[0][0] > AUTO_WINDOW_MS) jitter.shift();
-        rxAudio += d.frames / rate;
-        const want = Math.min(LAT.max, Math.max(LAT.min, autoLatency(jitter) + AUTO_MARGIN));
+        // The spread of how late chunks come is the jitter the cushion must cover. Up at once, down slowly.
+        const want = Math.min(LAT.max, Math.max(LAT.min, jitter.add(tGot, d.frames / rate) + AUTO_MARGIN));
         const dt = lastAutoMs ? (tGot - lastAutoMs) / 1000 : 0;
         lastAutoMs = tGot;
         target = want >= target ? want : Math.max(want, target - AUTO_FALL_PER_S * dt);

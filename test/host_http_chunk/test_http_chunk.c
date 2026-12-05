@@ -1,10 +1,12 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 // Frames chunks of many sizes in place, concatenates them as the stream sends them and parses the result back
-// as an HTTP/1.1 chunked body: every size, every byte, the head room and the alignment of the audio.
+// as an HTTP/1.1 chunked body: every size, every byte, the head room and the alignment of the audio. Also the
+// stream's backlog in the TCP send buffer, in ms of audio (stream_backlog.h).
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include "http_chunk.h"
+#include "stream_backlog.h"
 
 static unsigned char body[1 << 20];
 static size_t body_len;
@@ -49,6 +51,13 @@ int main(void)
         p += 2;
     }
     if (p != end) return fail("trailing bytes", count);
+    // The audio waiting in the TCP send buffer, at the stream's wire rate (bytes per ms of audio so far)
+    if (stream_backlog_ms(0, 1000, 100) != 0) return fail("backlog with nothing queued", 0);
+    if (stream_backlog_ms(500, 0, 0) != 0) return fail("backlog before anything was sent", 0);
+    if (stream_backlog_ms(-1, 1000, 100) != 0) return fail("backlog of a closed socket", 0);
+    if (stream_backlog_ms(6400, 87000, 10000) != 735) return fail("ADPCM 8.7 bytes/ms: 6400 bytes", 0);
+    if (stream_backlog_ms(65535, 87000, 10000) != 7532) return fail("ADPCM: a full 65 KB buffer is 7.5 s", 0);
+    if (stream_backlog_ms(65535, 6400000, 100000) != 1023) return fail("PCM 64 bytes/ms: a full buffer is 1 s", 0);
     printf("HTTP chunk framing test passed (%zu chunks)\n", count);
     return 0;
 }

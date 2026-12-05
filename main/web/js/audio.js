@@ -85,6 +85,31 @@ function autoLatency(history) {
   for (const [, late] of history) { if (late < lo) lo = late; if (late > hi) hi = late; }
   return hi > lo ? hi - lo : 0;
 }
+// Arrival jitter for LATENCY Auto. Each chunk's lateness against the audio's own clock is kept for AUTO_WINDOW_MS;
+// the spread is the cushion needed. A gap longer than STALL_RESET_S (a mobile network stall) cannot be covered by any
+// cushion, and the burst after it (or the audio the board skipped meanwhile) would hold the cushion near its maximum
+// for the whole window: the history starts again once STALL_SETTLE_MS of the burst has passed.
+const STALL_RESET_S = 1.0, STALL_SETTLE_MS = 1000;
+function makeJitter() {
+  let history = [], start = 0, audio = 0, lastGot = 0, settleUntil = 0;
+  return {
+    // tGot: arrival time (ms); dur: seconds of audio in the chunk. Returns the jitter (seconds) to cover.
+    add(tGot, dur) {
+      if (lastGot && tGot - lastGot > STALL_RESET_S * 1000) settleUntil = tGot + STALL_SETTLE_MS;
+      lastGot = tGot;
+      if (tGot < settleUntil) {
+        history = [];
+        start = 0;
+        return 0;
+      }
+      if (!start) { start = tGot; audio = 0; }
+      history.push([tGot, (tGot - start) / 1000 - audio]);
+      while (history.length && tGot - history[0][0] > AUTO_WINDOW_MS) history.shift();
+      audio += dur;
+      return autoLatency(history);
+    },
+  };
+}
 // After a gap the audio restarts from silence: a 5 ms rise instead of a click
 function fadeIn(buf, rate) {
   const n = Math.min(buf.length, Math.round(rate * 0.005));
