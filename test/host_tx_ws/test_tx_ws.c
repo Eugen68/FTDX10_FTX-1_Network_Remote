@@ -63,6 +63,8 @@ static esp_err_t httpd_ws_send_frame(httpd_req_t *req, httpd_ws_frame_t *frame)
 }
 
 static bool web_auth_ws_check(httpd_req_t *req) { return req != NULL; }
+static unsigned nodelay_calls;
+static void tcp_nodelay(httpd_req_t *req) { assert(req != NULL); ++nodelay_calls; }
 static bool web_auth_tx_check(httpd_req_t *req, const char *pass)
 {
     (void)req;
@@ -211,5 +213,6 @@ int main(void)
     message = "{\"t\":\"power\",\"w\":50,\"on\":true}";
     assert(tx_ws_handler(&ft8_req) == ESP_FAIL && power_calls == 2);
     ft8_req.free_ctx(ft8_req.sess_ctx);
+    assert(nodelay_calls > 0);   // TCP_NODELAY once a session is authorized
     puts("WebSocket session and PTT refusal tests passed");
 }
