@@ -34,3 +34,16 @@ void opus_stream_close(unsigned mode);
 void opus_stream_note(unsigned mode, uint32_t bytes);
 
 void opus_stream_get_stats(unsigned mode, opus_stream_stats_t *st);
+
+/** Encode time per 20 ms frame at 16 kHz, complexity 0, measured once a minute after boot (SILK / CELT, mono /
+ *  stereo), so the board's own Opus speed shows in /status and the serial log */
+#define OPUS_BENCH_CASES 4
+typedef struct {
+    bool done;
+    uint32_t errors;
+    uint32_t avg_us[OPUS_BENCH_CASES], max_us[OPUS_BENCH_CASES];
+} opus_bench_t;
+
+void opus_stream_bench_start(void);
+void opus_stream_get_bench(opus_bench_t *b);
+const char *opus_stream_bench_name(unsigned i);

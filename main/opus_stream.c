@@ -1,18 +1,22 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "opus_stream.h"
 
+#include <math.h>
 #include <stdlib.h>
 #include <string.h>
+#include "freertos/FreeRTOS.h"
+#include "freertos/task.h"
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "opus.h"
 
-// Settings for receiver audio. Mono: SILK (speech mode), complexity 2, about a third of a core at 16 kHz
-// (micro-opus benchmark, fixed point). Stereo costs twice the SILK work, so it gets complexity 0.
+// Settings for receiver audio: SILK (speech mode), complexity 0 for both. On the board, stereo at complexity 0
+// measured 23 ms per 20 ms frame (4 listeners, encoder on core 1); on a PC, mono costs as much as stereo at
+// complexity 0 and twice as much at complexity 2. See opus_stream_bench_start() for the board's own numbers.
 #define OPUS_BITRATE_MONO      24000
 #define OPUS_BITRATE_STEREO    32000
-#define OPUS_COMPLEXITY_MONO   2
+#define OPUS_COMPLEXITY_MONO   0
 #define OPUS_COMPLEXITY_STEREO 0
 #define OPUS_STATS_WINDOW_US   (10 * 1000 * 1000)
 
@@ -132,4 +136,110 @@ void opus_stream_get_stats(unsigned mode, opus_stream_stats_t *st)
         return;
     }
     *st = s_st[mode];
+}
+
+// ---- Self-benchmark: a minute after boot, encode 1 s of a test signal in each candidate setting on core 1 -------
+static opus_bench_t s_bench;
+
+static const struct {
+    const char *name;
+    int channels, application, bitrate;
+} k_bench[OPUS_BENCH_CASES] = {
+    {"SILK mono", 1, OPUS_APPLICATION_VOIP, OPUS_BITRATE_MONO},
+    {"SILK stereo", 2, OPUS_APPLICATION_VOIP, OPUS_BITRATE_STEREO},
+    {"CELT mono", 1, OPUS_APPLICATION_RESTRICTED_LOWDELAY, 32000},
+    {"CELT stereo", 2, OPUS_APPLICATION_RESTRICTED_LOWDELAY, 40000},
+};
+
+#define BENCH_RATE    16000
+#define BENCH_FRAME   (BENCH_RATE / 50)
+#define BENCH_FRAMES  50                     // 1 s
+#define BENCH_DELAY_S 60                     // after Wi-Fi, HTTPS and the USB devices have settled
+
+static void bench_task(void *arg)
+{
+    (void)arg;
+    // 1 s of a speech-like test signal (a tone swept in level, plus noise), stereo; mono reads the left channel
+    int16_t *pcm = heap_caps_malloc(BENCH_FRAMES * BENCH_FRAME * 2 * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *mono = heap_caps_malloc(BENCH_FRAME * sizeof(int16_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *out = heap_caps_malloc(OPUS_PKT_MAX_PAYLOAD, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (pcm && mono && out) {
+        uint32_t seed = 1;
+        for (int i = 0; i < BENCH_FRAMES * BENCH_FRAME; i++) {
+            const float t = (float)i / BENCH_RATE;
+            seed = seed * 1103515245u + 12345u;
+            const float v = 6000.0f * sinf(6.2831853f * 700.0f * t) * (0.5f + 0.5f * sinf(6.2831853f * 3.0f * t)) +
+                            (float)((int)(seed >> 16) % 2000 - 1000);
+            pcm[2 * i] = (int16_t)v;
+            pcm[2 * i + 1] = (int16_t)(v * 0.5f);
+        }
+        for (int c = 0; c < OPUS_BENCH_CASES; c++) {
+            int err = OPUS_OK;
+            OpusEncoder *enc = opus_encoder_create(BENCH_RATE, k_bench[c].channels, k_bench[c].application, &err);
+            if (enc == NULL || err != OPUS_OK) {
+                if (enc) opus_encoder_destroy(enc);
+                continue;
+            }
+            opus_encoder_ctl(enc, OPUS_SET_BITRATE(k_bench[c].bitrate));
+            opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(0));
+            opus_encoder_ctl(enc, OPUS_SET_VBR(1));
+            opus_encoder_ctl(enc, OPUS_SET_VBR_CONSTRAINT(1));
+            opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+            opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_WIDEBAND));
+            uint64_t sum = 0;
+            uint32_t max = 0;
+            for (int f = 0; f < BENCH_FRAMES; f++) {
+                const int16_t *src = &pcm[f * BENCH_FRAME * 2];
+                if (k_bench[c].channels == 1) {
+                    for (int i = 0; i < BENCH_FRAME; i++) mono[i] = src[2 * i];
+                    src = mono;
+                }
+                const int64_t t0 = esp_timer_get_time();
+                if (opus_encode(enc, src, BENCH_FRAME, out, OPUS_PKT_MAX_PAYLOAD) <= 0) s_bench.errors++;
+                const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+                sum += us;
+                if (us > max) max = us;
+            }
+            opus_encoder_destroy(enc);
+            s_bench.avg_us[c] = (uint32_t)(sum / BENCH_FRAMES);
+            s_bench.max_us[c] = max;
+            ESP_LOGI(TAG, "Bench %s 16 kHz complexity 0: avg %lu us, max %lu us per 20 ms frame", k_bench[c].name,
+                     (unsigned long)s_bench.avg_us[c], (unsigned long)max);
+        }
+        s_bench.done = true;
+    }
+    free(pcm);
+    free(mono);
+    free(out);
+    vTaskDelete(NULL);   // Opus's working memory of this task is freed with it
+}
+
+static void bench_timer_cb(void *arg)
+{
+    (void)arg;
+    // Core 1 at the lowest priority, like the stream's encoder; the stack is internal (SILK uses it), only for the
+    // second or so the benchmark runs
+    if (xTaskCreatePinnedToCore(bench_task, "opus_bench", 12288, NULL, 1, NULL, 1) != pdPASS) {
+        ESP_LOGW(TAG, "No memory for the Opus benchmark");
+    }
+}
+
+void opus_stream_bench_start(void)
+{
+    static esp_timer_handle_t timer;
+    if (timer) return;   // once per boot
+    const esp_timer_create_args_t args = {.callback = bench_timer_cb, .name = "opus_bench"};
+    if (esp_timer_create(&args, &timer) == ESP_OK) {
+        esp_timer_start_once(timer, (uint64_t)BENCH_DELAY_S * 1000000u);
+    }
+}
+
+void opus_stream_get_bench(opus_bench_t *b)
+{
+    *b = s_bench;
+}
+
+const char *opus_stream_bench_name(unsigned i)
+{
+    return i < OPUS_BENCH_CASES ? k_bench[i].name : "";
 }
