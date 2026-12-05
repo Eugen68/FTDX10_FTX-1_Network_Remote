@@ -1534,7 +1534,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 - After a network stall (mobile data often stops for several seconds) the board no longer lets up to 8 s of
   compressed audio pile up in its TCP send buffer, which then arrived in a burst the browser could only throw away:
   while more than 0.8 s of audio is waiting there, it skips the audio and goes on with fresh audio once the link
-  moves. With LATENCY **Auto**, a gap longer than 1 s no longer holds the cushion near its maximum for the next
+  moves. The same goes for its own audio buffer: when a send has blocked (its Wi-Fi link stalled) and more than
+  0.8 s has gathered, only the last 0.2 s is kept. With LATENCY **Auto**, a gap longer than 1 s no longer holds the cushion near its maximum for the next
   20 s: the jitter history starts again after the burst. Settings → Audio shows the most audio seen waiting in
   TCP and how much was skipped.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
