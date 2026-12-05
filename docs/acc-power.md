@@ -3,6 +3,8 @@
 This note describes how to power the ESP32-S3 board from the FTDX10's own 13.8 V supply on the ACC socket,
 so that the board turns on and off with the radio and no separate USB charger is needed.
 
+The scope wiring on the same socket is in [`acc-wiring.md`](acc-wiring.md).
+
 It is a hardware proposal. It is **not tested yet** on the author's station. Read it all before you build it.
 
 > **Check the FTDX10 operating manual first.** The README lists ACC pin 8 as 13.8 V. Confirm the pin and the
