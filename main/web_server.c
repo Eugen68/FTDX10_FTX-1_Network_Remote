@@ -22,6 +22,7 @@
 #include "esp_https_server.h"
 #include "https_identity.h"
 #include "adpcm.h"
+#include "http_chunk.h"
 #include "ft8_tx.h"
 #include "esp_system.h"
 #include "esp_random.h"
@@ -55,6 +56,14 @@
 
 #define WEB_CORE             0
 #define STREAM_CHUNK_BYTES   4096
+// Room before and after a chunk for its HTTP chunked framing (http_chunk.h), so that the framing and the audio
+// go out in one send, one TLS record (httpd_resp_send_chunk makes three records of every chunk)
+#define CHUNK_HEAD           HTTP_CHUNK_HEAD
+#define CHUNK_TAIL           HTTP_CHUNK_TAIL
+// One chunk at most every so often: about 90 small chunks a second (one per USB read) cost more in TLS, TCP
+// and VPN headers than the compressed audio itself on mobile data. Plain PCM keeps a short pace.
+#define STREAM_PACE_MS       20
+#define STREAM_PACE_ADPCM_MS 40
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
 #define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
 #define STREAM_READ_TIMEOUT  pdMS_TO_TICKS(200)
@@ -106,11 +115,13 @@ typedef struct {
 
 static const char *TAG = "web_server";
 static atomic_bool s_stream_active;
+static bool s_stream_headers_sent;    // stream_task only: the response headers have gone out
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 static stream_ctx_t s_ctx;
-static uint8_t s_chunk[STREAM_CHUNK_BYTES] __attribute__((aligned(4)));
+static uint8_t s_chunk_buf[CHUNK_HEAD + STREAM_CHUNK_BYTES + CHUNK_TAIL] __attribute__((aligned(4)));
+static uint8_t *const s_chunk = s_chunk_buf + CHUNK_HEAD;
 static adpcm_state_t s_adpcm_state[ADPCM_MAX_CHANNELS];
-static uint8_t *s_adpcm_out;           // PSRAM, one encoded chunk; allocated at the first ADPCM stream
+static uint8_t *s_adpcm_out;           // PSRAM, one encoded chunk (after CHUNK_HEAD); allocated at the first ADPCM stream
 // A chunk of 16-bit samples (any channel count) as one block: 4 bits a sample plus the largest header
 #define ADPCM_OUT_BYTES (ADPCM_HEADER_BYTES(ADPCM_MAX_CHANNELS) + STREAM_CHUNK_BYTES / 4 + 1)
 
@@ -277,6 +288,14 @@ static void fifo_write(audio_fifo_t *f, const uint8_t *src, size_t n)
     xSemaphoreGive(f->lock);
 }
 
+static size_t fifo_fill(audio_fifo_t *f)
+{
+    xSemaphoreTake(f->lock, portMAX_DELAY);
+    const size_t n = f->fill;
+    xSemaphoreGive(f->lock);
+    return n;
+}
+
 static size_t fifo_read(audio_fifo_t *f, uint8_t *dst, size_t max)
 {
     xSemaphoreTake(f->lock, portMAX_DELAY);
@@ -396,8 +415,38 @@ static void build_wav_header(uint8_t *h, const usb_audio_format_t *fmt)
     put_le32(h + 40, 0xFFFFFFFF);
 }
 
+/** Send without Nagle's wait for the ACK of the previous segment (the audio stream, the TX WebSocket) */
+static void tcp_nodelay(httpd_req_t *req)
+{
+    const int one = 1;
+    if (setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
+        ESP_LOGW(TAG, "TCP_NODELAY not set (errno %d)", errno);
+    }
+}
+
+/** One HTTP chunk in one send. `data` has CHUNK_HEAD bytes free before it and CHUNK_TAIL after it. The first
+ *  chunk goes through httpd_resp_send_chunk, which sends the response headers first. */
+static esp_err_t send_framed(httpd_req_t *req, uint8_t *data, size_t n)
+{
+    if (n == 0) return ESP_OK;
+    if (!s_stream_headers_sent) {
+        s_stream_headers_sent = true;
+        return httpd_resp_send_chunk(req, (const char *)data, n);
+    }
+    uint8_t *p;
+    size_t left = http_chunk_frame(data, n, &p);
+    if (left == 0) return ESP_FAIL;
+    while (left > 0) {
+        const int sent = httpd_send(req, (const char *)p, left);
+        if (sent <= 0) return ESP_FAIL;
+        p += sent;
+        left -= (size_t)sent;
+    }
+    return ESP_OK;
+}
+
 /** Send one chunk of 16-bit (or wider) PCM frames as the client asked: all channels or the left one only,
- *  plain or as one ADPCM block. `buf` may be rewritten in place. */
+ *  plain or as one ADPCM block. `buf` (s_chunk) may be rewritten in place. */
 static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *buf, size_t n)
 {
     const unsigned in_ch = ctx->fmt.channels, width = ctx->fmt.subframe_size;
@@ -408,13 +457,14 @@ static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *
         n = frames * width;
     }
     if (!ctx->adpcm) {
-        return httpd_resp_send_chunk(req, (const char *)buf, n);
+        return send_framed(req, buf, n);
     }
     // buf is s_chunk, aligned for 16-bit samples
+    uint8_t *out = s_adpcm_out + CHUNK_HEAD;
     const size_t block = adpcm_encode_block(s_adpcm_state, ctx->out_channels, (const int16_t *)(void *)buf,
-                                            n / (ctx->out_channels * 2), s_adpcm_out, ADPCM_OUT_BYTES);
+                                            n / (ctx->out_channels * 2), out, ADPCM_OUT_BYTES);
     if (block == 0) return ESP_FAIL;
-    return httpd_resp_send_chunk(req, (const char *)s_adpcm_out, block);
+    return send_framed(req, out, block);
 }
 
 static void stream_task(void *arg)
@@ -438,6 +488,10 @@ static void stream_task(void *arg)
         if (ctx->adpcm) httpd_resp_set_hdr(req, "X-Codec", "adpcm");
     }
 
+    // Audio goes out as soon as it is sent: with Nagle, a chunk waited for the ACK of the one before, which tied
+    // the audio's timing to the round trip (worst on mobile data and a VPN)
+    tcp_nodelay(req);
+    s_stream_headers_sent = false;
     esp_err_t err = ESP_OK;
     if (ctx->wav) {
         uint8_t header[WAV_HEADER_SIZE];
@@ -445,6 +499,7 @@ static void stream_task(void *arg)
         out_fmt.sample_rate = ctx->out_rate;
         build_wav_header(header, &out_fmt);
         err = httpd_resp_send_chunk(req, (const char *)header, sizeof(header));
+        s_stream_headers_sent = true;
     }
 
     usb_audio_flush();   // start from live audio, not stale buffered data
@@ -507,8 +562,21 @@ static void stream_task(void *arg)
              (unsigned long)ctx->out_rate, (unsigned)buf_ms,
              (data != NULL && esp_ptr_external_ram(data)) ? "PSRAM" : "internal RAM");
 
+    const uint32_t pace_ms = ctx->adpcm ? STREAM_PACE_ADPCM_MS : STREAM_PACE_MS;
+    size_t pace_bytes = (bytes_per_ms * pace_ms / frame_bytes) * frame_bytes;
+    if (pace_bytes > chunk_bytes) pace_bytes = chunk_bytes;
+    int64_t last_send_us = 0;
     uint32_t idle_waits = 0;
     while (err == ESP_OK) {
+        // Wait until a paced chunk has gathered (or its time has come), then send what is there
+        if (last_send_us && !f->reader_done && fifo_fill(f) < pace_bytes) {
+            const int64_t wait_us = last_send_us + (int64_t)pace_ms * 1000 - esp_timer_get_time();
+            if (wait_us > 0) {
+                const TickType_t ticks = pdMS_TO_TICKS((uint32_t)((wait_us + 999) / 1000));
+                vTaskDelay(ticks ? ticks : 1);
+                continue;
+            }
+        }
         const size_t n = fifo_read(f, s_chunk, chunk_bytes);
         if (n == 0) {
             if (f->reader_done) {
@@ -530,6 +598,7 @@ static void stream_task(void *arg)
         }
         idle_waits = 0;
         const int64_t t0 = esp_timer_get_time();
+        last_send_us = t0;
         err = send_audio(req, ctx, s_chunk, n);
         const int64_t dt = esp_timer_get_time() - t0;
         s_st_chunks++;
@@ -606,7 +675,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK && strcmp(value, "adpcm") == 0 &&
             out_channels <= ADPCM_MAX_CHANNELS) {
             // Allocated once and kept; without it the stream is plain PCM (and says so: no X-Codec)
-            if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(ADPCM_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(CHUNK_HEAD + ADPCM_OUT_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
             adpcm = s_adpcm_out != NULL;
         }
     }
@@ -1552,6 +1621,8 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
             session->owner = next_owner;
             req->sess_ctx = session;
             req->free_ctx = free_tx_session;
+            // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
+            tcp_nodelay(req);
             ESP_LOGI(TAG, "TX WebSocket authorized");
         }
     } else if (!session) {
