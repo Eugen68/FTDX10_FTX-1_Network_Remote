@@ -268,7 +268,10 @@ static void decimator_init(decimator_t *d, uint8_t factor, uint8_t channels, uin
     }
 }
 
-/** 16-bit little-endian frames in, decimated frames out (into d->out). Returns the output byte count. */
+/** 16-bit little-endian frames in, decimated frames out (into d->out). Returns the output byte count.
+ *  O2 although the project builds at -Og: one FIR runs per PCM listener with a lower rate and one in the Opus task,
+ *  64 taps per output sample and channel (2 M multiply-adds a second for 16 kHz stereo). */
+__attribute__((optimize("O2")))
 static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
 {
     const size_t frame_bytes = 2u * d->channels;
@@ -288,7 +291,7 @@ static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
             d->hist[c][d->pos] = v;
             d->hist[c][d->pos + DECIM_TAPS] = v;
         }
-        d->pos = (uint16_t)((d->pos + 1) % DECIM_TAPS);
+        if (++d->pos == DECIM_TAPS) d->pos = 0;
         if (++d->phase < d->factor) {
             continue;
         }
@@ -299,8 +302,8 @@ static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
             for (int k = 0; k < DECIM_TAPS; k++) {
                 acc += d->taps[k] * h[k];
             }
-            const long r = lroundf(acc);
-            d->out[out++] = (int16_t)(r > 32767 ? 32767 : (r < -32768 ? -32768 : r));
+            const float r = acc >= 0.0f ? acc + 0.5f : acc - 0.5f;
+            d->out[out++] = (int16_t)(r > 32767.0f ? 32767 : (r < -32768.0f ? -32768 : (int32_t)r));
         }
     }
     return out * sizeof(int16_t);
@@ -368,6 +371,14 @@ static void usb_reader_task(void *arg)
     vTaskDelete(NULL);
 }
 
+// The Opus task's own load, for /status: per 10 s window, the time spent decimating and in all its work (read,
+// decimate, encode, packets) per 20 ms of audio, and the catch-ups (more than STREAM_FIFO_MAX_MS behind: skipped)
+typedef struct {
+    uint32_t dec_us, busy_us;      // per 20 ms of audio, last window
+    uint32_t skips, skipped_ms;    // since the task started
+} opus_load_t;
+static opus_load_t s_opus_load;
+
 /** Encodes the ring's audio once per Opus channel mode in use, into that mode's packet ring */
 static void opus_task(void *arg)
 {
@@ -386,6 +397,9 @@ static void opus_task(void *arg)
         s_hub.opus_stop = true;
     }
     uint64_t pos = rx_ring_head(r);
+    memset(&s_opus_load, 0, sizeof(s_opus_load));
+    int64_t win_start = esp_timer_get_time();
+    uint64_t win_dec_us = 0, win_busy_us = 0, win_bytes = 0;
     while (!s_hub.opus_stop) {
         // Open the encoder of a mode when its first listener comes, close it after its last one left
         for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
@@ -400,8 +414,12 @@ static void opus_task(void *arg)
         // Far behind (the encoder was starved of CPU): go on with the latest audio, the packets show the gap
         uint64_t lost = 0;
         if (rx_ring_avail(r, pos) > (size_t)s_hub.bytes_per_ms * STREAM_FIFO_MAX_MS) {
-            lost += rx_ring_skip(r, &pos, (size_t)s_hub.bytes_per_ms * STREAM_FIFO_KEEP_MS);
+            const size_t skipped = rx_ring_skip(r, &pos, (size_t)s_hub.bytes_per_ms * STREAM_FIFO_KEEP_MS);
+            lost += skipped;
+            s_opus_load.skips++;
+            s_opus_load.skipped_ms += (uint32_t)(skipped / s_hub.bytes_per_ms);
         }
+        const int64_t t_busy = esp_timer_get_time();
         size_t n = rx_ring_read(r, &pos, in, USB_READ_BYTES, &lost);
         if (lost > 0) {
             for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
@@ -412,9 +430,12 @@ static void opus_task(void *arg)
             vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
             continue;
         }
+        win_bytes += n;
         const int16_t *pcm = (const int16_t *)(void *)in;
         if (dec) {
+            const int64_t t_dec = esp_timer_get_time();
             n = decimate(dec, in, n);
+            win_dec_us += (uint64_t)(esp_timer_get_time() - t_dec);
             pcm = dec->out;
         }
         const size_t frames = n / (2u * fmt.channels);
@@ -433,6 +454,20 @@ static void opus_task(void *arg)
                 pkt_ring_put(&s_hub.opus_ring[m], out + o, (size_t)rec);
                 o += (size_t)rec;
             }
+        }
+        const int64_t now = esp_timer_get_time();
+        win_busy_us += (uint64_t)(now - t_busy);
+        if (now - win_start >= 10 * 1000000LL) {
+            const uint64_t audio_ms = win_bytes / (s_hub.bytes_per_ms ? s_hub.bytes_per_ms : 1);
+            if (audio_ms > 0) {
+                s_opus_load.dec_us = (uint32_t)(win_dec_us * 20 / audio_ms);
+                s_opus_load.busy_us = (uint32_t)(win_busy_us * 20 / audio_ms);
+            }
+            ESP_LOGI(TAG, "Opus task per 20 ms of audio: busy %lu us (decimate %lu us); %lu catch-ups, %lu ms skipped",
+                     (unsigned long)s_opus_load.busy_us, (unsigned long)s_opus_load.dec_us,
+                     (unsigned long)s_opus_load.skips, (unsigned long)s_opus_load.skipped_ms);
+            win_start = now;
+            win_dec_us = win_busy_us = win_bytes = 0;
         }
     }
     for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
@@ -1213,7 +1248,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192)
+                           MAX_LISTENERS * 112 + 192 + 112)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1352,6 +1387,14 @@ static esp_err_t status_handler(httpd_req_t *req)
                           (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i], (unsigned long)b.min_us[i]);
         }
         if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "}");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The Opus task as a whole (shared by all Opus listeners): per 20 ms of audio, and its catch-ups
+        const opus_load_t ol = s_opus_load;
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"opus_task\":{\"running\":%s,\"busy_us\":%lu,\"dec_us\":%lu,\"skips\":%lu,\"skipped_ms\":%lu}",
+                      s_hub.opus_running ? "true" : "false", (unsigned long)ol.busy_us, (unsigned long)ol.dec_us,
+                      (unsigned long)ol.skips, (unsigned long)ol.skipped_ms);
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         // Everyone listening now: the count is a resource guard (CONFIG_RX_STREAM_MAX_LISTENERS)

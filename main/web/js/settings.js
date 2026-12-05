@@ -129,6 +129,11 @@ function audioDiagRows(d, b) {
       rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck`]);
     }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
+    const ot = b.opusTask;
+    if (ot && ot.running) {
+      rows.push(['Board: Opus task per 20 ms', `busy ${(ot.busy_us / 1000).toFixed(1)} ms (decimate ${(ot.dec_us / 1000).toFixed(1)} ms), ` +
+        `${ot.skips} catch-ups, ${(ot.skipped_ms / 1000).toFixed(1)} s skipped`]);
+    }
     const ob = b.opusBench;
     if (ob && ob.done) {
       // The board's own Opus speed (once, a minute after boot): avg / max ms per 20 ms frame, complexity 0
@@ -151,7 +156,7 @@ async function audioDiagLoad() {
     const id = window.audioStreamId;
     const res = await fetch('/status' + (id ? '?stream=' + encodeURIComponent(id) : ''), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
-    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusBench: s.opus_bench, listeners: s.listeners,
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusTask: s.opus_task, opusBench: s.opus_bench, listeners: s.listeners,
       maxListeners: s.max_listeners, listenerList: s.listener_list } : null;
     audioDiagBoardErr = res.ok ? '' : 'HTTP ' + res.status;
   } catch (e) {
