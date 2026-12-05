@@ -35,7 +35,7 @@ TX stays single-user.
 
 ## Planned changes in this fork
 
-Opus audio for up to 4 clients, user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
+Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
 QSO upload with offline queue), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
 and an on-device FT8 decoder. See the project plan for details.
 
