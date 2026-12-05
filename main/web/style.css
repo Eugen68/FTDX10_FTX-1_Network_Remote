@@ -1313,6 +1313,10 @@
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }
   .settings-link { color: #38bdf8; font-size: .85rem; }
+  .audio-diag { width: 100%; margin-top: .6rem; padding-top: .5rem; border-top: 1px solid #1e293b; }
+  .audio-diag-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .35rem; font-size: .8rem; color: #fbbf24; }
+  .audio-diag-head button { padding: .2rem .7rem; }
+  .audio-diag-copied { color: #4ade80; font-size: .8rem; }
   @media (max-width: 680px) {
     /* Phone: the whole screen */
     .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
