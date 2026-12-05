@@ -6,27 +6,31 @@
 #include "opus_packet.h"
 
 /*
- * The Opus encoder of the live audio stream (?codec=opus on /stream.pcm). One stream at a time, so one encoder:
- * opened by the stream task when its stream starts and closed when it ends. The encoder state, the packetizer
- * and Opus's working memory (its pseudostack, per task) live in PSRAM.
+ * The Opus encoders of the receive audio (?codec=opus on /stream.pcm): one per channel mode, shared by every Opus
+ * listener of that mode, opened and closed by the one task that encodes (Opus keeps its working memory per task).
+ * The encoder state, the packetizer and Opus's working memory (pseudostack) live in PSRAM.
  */
+
+#define OPUS_STREAM_MONO   0    // MAIN (left) only
+#define OPUS_STREAM_STEREO 1    // MAIN left, SUB right
+#define OPUS_STREAM_MODES  2
 
 typedef struct {
     bool active;
     uint32_t rate, channels, bitrate, complexity;
     uint32_t packets, errors, dropped, bytes;
     uint32_t enc_avg_us, enc_max_us;   // per 20 ms frame, over the last 10 s window (the first window: so far)
-    uint32_t enc_peak_us;              // slowest frame since the stream started
+    uint32_t enc_peak_us;              // slowest frame since the encoder was opened
 } opus_stream_stats_t;
 
-/** Create the encoder and its packetizer for `rate` (opus_pkt_rate_ok) and 1 or 2 channels.
+/** Create the encoder of `mode` and its packetizer for `rate` (opus_pkt_rate_ok); the channels follow the mode.
  *  Returns NULL if it cannot (no memory, unsupported format). */
-opus_pkt_t *opus_stream_open(uint32_t rate, unsigned channels);
+opus_pkt_t *opus_stream_open(unsigned mode, uint32_t rate);
 
 /** Free what opus_stream_open made (safe to call when nothing is open) */
-void opus_stream_close(void);
+void opus_stream_close(unsigned mode);
 
-/** Count bytes put on the wire and copy the packet counters, for the status (stream task only) */
-void opus_stream_add_bytes(uint32_t n);
+/** Count the bytes the encoder produced and copy the packet counters, for the status (encoding task only) */
+void opus_stream_note(unsigned mode, uint32_t bytes);
 
-void opus_stream_get_stats(opus_stream_stats_t *st);
+void opus_stream_get_stats(unsigned mode, opus_stream_stats_t *st);

@@ -292,6 +292,7 @@ refreshAudioDevices();
 try { const r = localStorage.getItem(STREAM_RATE_KEY); if (r) streamRateSel.value = r; } catch (e) {}
 if (!streamRateSel.value) streamRateSel.value = '16000';
 const STREAM_CODEC_KEY = 'ftx1.streamCodec';
+const LISTENERS_FULL_RETRY_MS = 5000;   // the board's listener places were all taken
 const streamCodecSel = document.getElementById('streamCodecSel');
 try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
 // Opus needs the browser's own decoder (WebCodecs): the choice is offered only where it exists. If decoding fails
@@ -339,10 +340,18 @@ async function start() {
       (codec !== 'pcm' ? '&codec=' + codec : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
       if (abort !== myAbort) return;
-      if (!isUserStopped) scheduleReconnect();
+      // All listener places on the board are taken: say so, and ask again every few seconds
+      let full = false;
+      if (res.status === 503 && res.headers.get('X-Reason') === 'listeners-full') {
+        full = true;
+        const msg = await res.text().catch(() => '');
+        document.getElementById('scopeRateText').textContent = msg || 'The board is full: no more listeners';
+      }
+      if (!isUserStopped) scheduleReconnect(full ? LISTENERS_FULL_RETRY_MS : undefined);
       else stop();
       return;
     }
+    window.audioStreamId = res.headers.get('X-Stream-Id') || null;   // Settings → Audio asks /status for this stream
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
     const width = +res.headers.get('X-Bytes-Per-Sample');
@@ -533,7 +542,7 @@ async function start() {
   }
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(delayMs = 500) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -545,7 +554,7 @@ function scheduleReconnect() {
       console.log('Reconnecting audio stream...');
       start();
     }
-  }, 500);
+  }, delayMs);
 }
 
 function stop() {

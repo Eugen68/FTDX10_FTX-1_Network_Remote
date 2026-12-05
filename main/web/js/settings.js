@@ -118,6 +118,10 @@ function audioDiagRows(d, b) {
   const net = navigator.connection;
   if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
   if (b) {
+    if (b.listeners !== undefined) {
+      const kinds = (b.listenerList || []).map((x) => x.codec).join(', ');
+      rows.push(['Board: listeners', `${b.listeners} of ${b.maxListeners}` + (kinds ? ` (${kinds})` : '')]);
+    }
     rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
     rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
     if (b.backlog_max_ms !== undefined) {
@@ -136,9 +140,12 @@ function audioDiagRows(d, b) {
 
 async function audioDiagLoad() {
   try {
-    const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    // This page's own stream (X-Stream-Id): the board serves several listeners
+    const id = window.audioStreamId;
+    const res = await fetch('/status' + (id ? '?stream=' + encodeURIComponent(id) : ''), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
-    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus } : null;
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, listeners: s.listeners,
+      maxListeners: s.max_listeners, listenerList: s.listener_list } : null;
   } catch (e) { audioDiagBoard = null; }
   document.getElementById('audioDiagList').replaceChildren(...audioDiagRows(window.audioDiag, audioDiagBoard).flatMap(([k, v]) => {
     const dt = document.createElement('dt');

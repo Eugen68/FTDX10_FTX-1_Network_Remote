@@ -14,6 +14,25 @@ rigctld, TCI (no IQ), a built-in Wavelog client and FT8. Licence: GPL-3.0, like 
 
 The original `idf.py build` workflow (ESP-IDF v6.1) still works unchanged.
 
+**Hardware note (N16R8 boards):** on ESP32-S3-DevKitC-1-style N16R8 boards the **USB-OTG 5 V solder jumper**
+(often marked `USB-OTG` or `IN-OUT`) must be closed, otherwise the native USB port gives the FTX-1 no VBUS and the
+radio is never detected (the serial log shows no USB device). Plug the FTX-1 into the native USB port and use the
+USB-UART port (CH343 / CP210x) for flashing and the serial menu.
+
+## Several listeners
+
+Several browsers (or external players) can receive the audio at once, each in its own format: PCM, Compressed
+(ADPCM) or Opus, at any rate, mixed freely. One USB reader fills a shared ring in PSRAM (1.5 s); every listener
+has its own place in it and its own sender task, so a slow or stalled client loses only its own audio. Opus is
+encoded once per channel mode (mono, stereo) and the packets are shared by all Opus listeners.
+
+The most listeners at once is a build setting, `CONFIG_RX_STREAM_MAX_LISTENERS` (menuconfig → the project's menu;
+default 6, range 1–8). It is only a resource guard: one more gets **503** with `X-Reason: listeners-full` and the
+page shows "The board is full" and tries again every 5 s. Settings → Audio shows "Board: listeners" (how many and
+their codecs); `/status` has `listeners`, `max_listeners`, `listeners_refused` and `listener_list`, and
+`/status?stream=<id>` (the `X-Stream-Id` the stream answered with) gives that listener's statistics under `stream`.
+TX stays single-user.
+
 ## Planned changes in this fork
 
 Opus audio for up to 4 clients, user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
@@ -618,7 +637,7 @@ All of them require Basic authentication (see "Security notes" below).
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
@@ -630,7 +649,7 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
-| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
+| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
 | `POST /ota` | Firmware update (Basic authentication; see "OTA update" below) |
 | `http://…` (port 80) | Redirects every request to the same host over `https://` (so typing just the IP or `trx-remote.local` works). Serves nothing else and asks for no login |
@@ -1516,7 +1535,7 @@ the list reloads.
 
 ## Limitations
 
-- Only one client can receive the stream at a time.
+- At most `CONFIG_RX_STREAM_MAX_LISTENERS` clients (default 6) receive the stream at once; see "Several listeners".
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.
@@ -1561,8 +1580,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   packets): 16 kHz, 24 kbit/s for one channel, 32 kbit/s for two (MAIN left, SUB right), about 3-4 KB/s instead
   of 64 KB/s of 16 kHz stereo PCM. The browser decodes it itself (WebCodecs), so the choice appears only in
   browsers that can (current Chrome, Edge, Firefox and Safari); if decoding fails, the page goes on with
-  Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder takes several ms of
-  the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
+  Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel
+  mode however many listeners use Opus, and takes several ms of the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
   RTTY and CW decoding on your band before relying on it.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
