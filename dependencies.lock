@@ -1,4 +1,14 @@
 dependencies:
+  esphome/micro-opus:
+    component_hash: c4cec51b6e45b9b660bf8725a10c65f46485ff8b37ff664e4da3fd738301c71e
+    dependencies:
+    - name: idf
+      require: private
+      version: '>=4.4'
+    source:
+      registry_url: https://components.espressif.com/
+      type: service
+    version: 0.4.1
   espressif/cmake_utilities:
     component_hash: 351350613ceafba240b761b4ea991e0f231ac7a9f59a9ee901f751bddc0bb18f
     dependencies:
@@ -107,10 +117,11 @@ dependencies:
       type: idf
     version: 6.1.1
 direct_dependencies:
+- esphome/micro-opus
 - espressif/mdns
 - espressif/usb
 - espressif/usb_host_cp210x_vcp
 - espressif/usb_host_uac
-manifest_hash: abc1f2eb4040ae330954b1e9fb5497914e7fdad8b50b4437f72b8d0ca37ead07
+manifest_hash: 84239c4f1e9529e8dd73489f3289f7b0c1ad6012d8e57f4fca9da0f62a502567
 target: esp32s3
 version: 3.0.0

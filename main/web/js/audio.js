@@ -410,6 +410,126 @@ function makeAdpcmDecoder() {
   };
 }
 
+// Opus stream (?codec=opus, main/opus_packet.h): one record per 20 ms packet, a 12-byte header ('O', version 1,
+// channels, frame ms, seq LE16, timestamp LE32 in samples at the stream rate, payload length LE16) and the packet.
+// Decoded by the browser (WebCodecs AudioDecoder) and handed on as 16-bit PCM at the stream rate, so the player,
+// the scope and the decoders see the same data as with PCM.
+const OPUS_HEADER = 12, OPUS_MAX_PAYLOAD = 400;
+function opusParse(buf) {
+  const packets = [];
+  let o = 0;
+  for (;;) {
+    if (buf.length - o < 3) break;
+    if (buf[o] !== 0x4f || buf[o + 1] !== 1 || buf[o + 2] < 1 || buf[o + 2] > 2) { o++; continue; }   // resync on 'O'
+    if (buf.length - o < OPUS_HEADER) break;
+    const len = buf[o + 10] | (buf[o + 11] << 8);
+    if (len === 0 || len > OPUS_MAX_PAYLOAD) { o++; continue; }
+    if (buf.length - o < OPUS_HEADER + len) break;
+    packets.push({ ch: buf[o + 2], frameMs: buf[o + 3], seq: buf[o + 4] | (buf[o + 5] << 8),
+      ts: (buf[o + 6] | (buf[o + 7] << 8) | (buf[o + 8] << 16) | (buf[o + 9] << 24)) >>> 0,
+      data: buf.slice(o + OPUS_HEADER, o + OPUS_HEADER + len) });
+    o += OPUS_HEADER + len;
+  }
+  return { packets, rest: buf.subarray(o) };
+}
+// The stream's timestamps against the packets that arrived: audio the board skipped (a stuck link) shows as a gap
+function makeOpusGaps(rate, stats) {
+  let next = -1;
+  return (p) => {
+    stats.packets++;
+    if (next >= 0 && p.ts !== next) {
+      stats.gaps++;
+      stats.lostMs += Math.round((((p.ts - next) >>> 0) / rate) * 1000);
+    }
+    next = (p.ts + rate * p.frameMs / 1000) >>> 0;
+  };
+}
+async function opusSupported() {
+  if (typeof AudioDecoder === 'undefined' || typeof EncodedAudioChunk === 'undefined') return false;
+  try {
+    const r = await AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: 16000, numberOfChannels: 2 });
+    return !!r.supported;
+  } catch (e) { return false; }
+}
+function makeOpusDecoder(rate, ch, stats) {
+  Object.assign(stats, { packets: 0, gaps: 0, lostMs: 0, errors: 0 });
+  const gaps = makeOpusGaps(rate, stats);
+  let buf = new Uint8Array(0), outs = [], waiting = 0, wake = null, failed = null;
+  // The decoder may give another rate than the stream's (48 kHz): linear interpolation, the position carried
+  let pos = 0;
+  const prev = new Float32Array(ch);
+  const resample = (planes, inRate, frames) => {
+    const step = inRate / rate;
+    if (step === 1) return planes;
+    const out = planes.map(() => []);
+    let p = pos;
+    for (; p <= frames - 1; p += step) {
+      const i = Math.floor(p), f = p - i;
+      for (let c = 0; c < ch; c++) {
+        const a = i < 0 ? prev[c] : planes[c][i];
+        const b = f > 0 ? planes[c][i + 1] : a;
+        out[c].push(a + (b - a) * f);
+      }
+    }
+    pos = p - frames;
+    for (let c = 0; c < ch; c++) prev[c] = planes[c][frames - 1];
+    return out.map((a) => Float32Array.from(a));
+  };
+  const done = () => { if (wake && waiting <= 0) { const w = wake; wake = null; w(); } };
+  const dec = new AudioDecoder({
+    output(data) {
+      try {
+        const frames = data.numberOfFrames, n = Math.min(ch, data.numberOfChannels);
+        const planes = [];
+        for (let c = 0; c < ch; c++) {
+          const plane = new Float32Array(frames);
+          data.copyTo(plane, { planeIndex: Math.min(c, n - 1), format: 'f32-planar' });
+          planes.push(plane);
+        }
+        const res = resample(planes, data.sampleRate, frames);
+        const len = res[0].length, pcm = new Int16Array(len * ch);
+        for (let i = 0, k = 0; i < len; i++) {
+          for (let c = 0; c < ch; c++, k++) {
+            const v = Math.round(res[c][i] * 32768);
+            pcm[k] = v > 32767 ? 32767 : v < -32768 ? -32768 : v;
+          }
+        }
+        outs.push(pcm);
+      } finally {
+        data.close();
+        waiting--;
+        done();
+      }
+    },
+    error(e) { failed = e; stats.errors++; waiting = 0; done(); }
+  });
+  dec.configure({ codec: 'opus', sampleRate: rate, numberOfChannels: ch });
+  return {
+    async push(bytes) {
+      if (failed) throw failed;
+      const parsed = opusParse(concat(buf, bytes));
+      buf = parsed.rest.slice();
+      for (const p of parsed.packets) {
+        gaps(p);
+        dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: Math.round(p.ts * 1e6 / rate), data: p.data }));
+        waiting++;
+      }
+      // Wait for the packets just sent to come out (they do within a few ms), so audio is not held a chunk back
+      if (waiting > 0) await new Promise((res) => { wake = res; setTimeout(() => { if (wake === res) { wake = null; res(); } }, 200); });
+      if (failed) throw failed;
+      let total = 0;
+      for (const o of outs) total += o.length;
+      const bytesOut = new Uint8Array(total * 2);
+      const view = new DataView(bytesOut.buffer);
+      let k = 0;
+      for (const o of outs) for (let i = 0; i < o.length; i++, k += 2) view.setInt16(k, o[i], true);
+      outs = [];
+      return bytesOut;
+    },
+    close() { try { if (dec.state !== 'closed') dec.close(); } catch (e) {} }
+  };
+}
+
 function decode(bytes, ch, width) {
   const frames = Math.floor(bytes.length / (ch * width));
   const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);

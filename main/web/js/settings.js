@@ -107,6 +107,9 @@ function audioDiagRows(d, b) {
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
+    if (d.opus) {
+      rows.push(['Opus packets', `${d.opus.packets}, ${d.opus.gaps} gaps (${d.opus.lostMs} ms skipped), ${d.opus.errors} decode errors`]);
+    }
     if (ctx && ctx.state !== 'closed') {
       const out = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
       rows.push(['Output latency', out ? `${Math.round(out * 1000)} ms` : 'not reported']);
@@ -121,6 +124,12 @@ function audioDiagRows(d, b) {
       rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck`]);
     }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
+    const o = b.opus;
+    if (o && o.active) {
+      rows.push(['Board: Opus encoder', `${o.rate / 1000} kHz ${o.channels} ch, ${o.bitrate / 1000} kbit/s, complexity ${o.complexity}`]);
+      rows.push(['Board: Opus encode per 20 ms', `avg ${(o.enc_avg_us / 1000).toFixed(1)} ms, max ${(o.enc_max_us / 1000).toFixed(1)} ms (10 s), ` +
+        `peak ${(o.enc_peak_us / 1000).toFixed(1)} ms; ${o.packets} packets, ${Math.round(o.bytes / 1024)} KB, ${o.dropped + o.errors} not sent`]);
+    }
   }
   return rows;
 }
@@ -129,7 +138,7 @@ async function audioDiagLoad() {
   try {
     const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
-    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version } : null;
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus } : null;
   } catch (e) { audioDiagBoard = null; }
   document.getElementById('audioDiagList').replaceChildren(...audioDiagRows(window.audioDiag, audioDiagBoard).flatMap(([k, v]) => {
     const dt = document.createElement('dt');

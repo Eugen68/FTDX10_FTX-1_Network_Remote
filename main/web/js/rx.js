@@ -294,6 +294,21 @@ if (!streamRateSel.value) streamRateSel.value = '16000';
 const STREAM_CODEC_KEY = 'ftx1.streamCodec';
 const streamCodecSel = document.getElementById('streamCodecSel');
 try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
+// Opus needs the browser's own decoder (WebCodecs): the choice is offered only where it exists. If decoding fails
+// during a stream, this page goes on with the ADPCM stream until it is reloaded.
+let opusFailed = false;
+let codecDec = null;   // the ADPCM or Opus decoder of the running stream
+const streamOpusOpt = streamCodecSel.querySelector('option[value="opus"]');
+opusSupported().then((ok) => {
+  streamOpusOpt.hidden = streamOpusOpt.disabled = !ok;
+  if (!ok) return;
+  try {
+    if (localStorage.getItem(STREAM_CODEC_KEY) === 'opus' && streamCodecSel.value !== 'opus') {
+      streamCodecSel.value = 'opus';
+      if (abort) { stop(); start(); }
+    }
+  } catch (e) {}
+});
 streamCodecSel.addEventListener('change', () => {
   try { localStorage.setItem(STREAM_CODEC_KEY, streamCodecSel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // the format is chosen when the stream starts
@@ -313,12 +328,15 @@ async function start() {
   const myAbort = abort = new AbortController();
   btnPlay.textContent = 'PWR OFF / STOP';
   btnPlay.classList.add('running');
+  let opusStats = null;
   try {
-    // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
-    const compressed = streamCodecSel.value === 'adpcm';
-    const mono = compressed && lastCatState?.dual_rx === false;
-    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(streamRateSel.value) +
-      (compressed ? '&codec=adpcm' : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
+    // Compressed: ADPCM or Opus, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores
+    // both and sends PCM (no X-Codec). Opus always asks for 16 kHz: its encoder is set up for that rate.
+    const codec = streamCodecSel.value === 'opus' && !streamOpusOpt.disabled ? (opusFailed ? 'adpcm' : 'opus') :
+      streamCodecSel.value === 'adpcm' ? 'adpcm' : 'pcm';
+    const mono = codec !== 'pcm' && lastCatState?.dual_rx === false;
+    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(codec === 'opus' ? '16000' : streamRateSel.value) +
+      (codec !== 'pcm' ? '&codec=' + codec : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
       if (abort !== myAbort) return;
       if (!isUserStopped) scheduleReconnect();
@@ -328,9 +346,18 @@ async function start() {
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
     const width = +res.headers.get('X-Bytes-Per-Sample');
-    const adpcm = res.headers.get('X-Codec') === 'adpcm' ? makeAdpcmDecoder() : null;
+    const xCodec = res.headers.get('X-Codec');
+    opusStats = xCodec === 'opus' ? {} : null;
+    if (codecDec) codecDec.close?.();
+    try {
+      codecDec = xCodec === 'adpcm' ? makeAdpcmDecoder() : xCodec === 'opus' ? makeOpusDecoder(rate, ch, opusStats) : null;
+    } catch (e) {
+      if (xCodec === 'opus') opusFailed = true;   // the next attempt asks for ADPCM
+      throw e;
+    }
+    const codecDecHere = codecDec;
     document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' +
-      (adpcm ? 'ADPCM' : (width * 8) + 'bit');
+      (xCodec === 'adpcm' ? 'ADPCM' : xCodec === 'opus' ? 'Opus' : (width * 8) + 'bit');
 
     if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
       ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
@@ -387,7 +414,8 @@ async function start() {
 
     // Diagnostics (console: audioDiag): tells a server/network stall (maxReadMs) from a browser stall (maxProcMs)
     const diag = window.audioDiag = { since: performance.now(), stream: document.getElementById('scopeRateText').textContent,
-      underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0 };
+      underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0,
+      opus: xCodec === 'opus' ? opusStats : null };
     // Measured stream rate (frames received per second of wall time, from the first frame): if it is
     // below the nominal rate, samples are lost before the browser and the playout delay drains slowly.
     let rxFrames = 0, rxT0 = 0, rxCtx0 = 0;
@@ -407,7 +435,7 @@ async function start() {
       diag.chunks++;
       if (readMs > diag.maxReadMs) diag.maxReadMs = readMs;
       if (readMs > 150) diag.slowReads++;
-      pending = concat(pending, adpcm ? adpcm.push(value) : value);
+      pending = concat(pending, codecDecHere ? await codecDecHere.push(value) : value);
 
       // Pre-buffer initial audio before playing
       if (isPrebuffering) {
@@ -494,6 +522,7 @@ async function start() {
     }
   } catch (e) {
     if (e.name !== 'AbortError') console.error('Stream error:', e);
+    if (opusStats?.errors && e.name !== 'AbortError') opusFailed = true;   // the browser could not decode Opus
   }
 
   if (abort !== myAbort) return;   // replaced by a newer stream (e.g. the rate was changed)
@@ -523,6 +552,7 @@ function stop() {
   isUserStopped = true;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
+  if (codecDec) { codecDec.close?.(); codecDec = null; }
   closePlaybackElement();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }
   hnBus = null;

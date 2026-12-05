@@ -80,7 +80,7 @@ This project is based on [FTX-1 Network Companion by pizzamax](https://github.co
 
 Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You connect it to a Yaesu FTX-1 or FTDX10 over USB, and it relays the rig's receive audio and status over Wi-Fi to the PC, Mac or phone at hand, and, once enabled, carries your voice and FT8 back for transmit.
 
-- **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, or ADPCM at a quarter of the data for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
+- **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, ADPCM at a quarter of the data, or Opus at about a twentieth, for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
 - **Control and status**: through the radio's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
 - **FT8**: the received audio is decoded inside the browser.
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
@@ -94,7 +94,7 @@ All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). 
 ```
 FTX-1 / FTDX10
  ├─ USB Audio (UAC 1.0) <─────────> ESP32-S3 ──Wi-Fi / HTTPS──> browser / ffplay / VLC
- └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / WAV)
+ └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / Opus / WAV)
                                                ├─ FT8, CW (DeepCW), RTTY (DeepRTTY) decoders in the browser
                                                ├─ CAT control (frequency, mode, filters, tuner, ...)
                                                ├─ Transmit: browser microphone, FT8, TUNE (when enabled)
@@ -1557,9 +1557,16 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
+- **AUDIO → Opus (16 kHz, ~1/20 data):** the board encodes the receive audio with Opus (speech mode, 20 ms
+  packets): 16 kHz, 24 kbit/s for one channel, 32 kbit/s for two (MAIN left, SUB right), about 3-4 KB/s instead
+  of 64 KB/s of 16 kHz stereo PCM. The browser decodes it itself (WebCodecs), so the choice appears only in
+  browsers that can (current Chrome, Edge, Firefox and Safari); if decoding fails, the page goes on with
+  Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder takes several ms of
+  the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
+  RTTY and CW decoding on your band before relying on it.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
-  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About
+  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed and Opus. About
   90 small chunks a second used to cost more in TLS, TCP and VPN headers than the compressed audio itself, and
   Nagle tied the audio's timing to the network's round trip (worst on mobile data and a VPN).
 - After a network stall (mobile data often stops for several seconds) the board no longer lets up to 8 s of

@@ -240,3 +240,22 @@ ACC Spectrum firmware, changed only where this board differs (the WebSocket addr
   Source    : https://github.com/mm5agm/Yaesu_ACC_Spectrum
   Copyright : Colin, MM5AGM; FTDX10 support by Eugen Trifu, YO9VA
   License   : GNU General Public License, version 3 (the full text is in LICENSE)
+
+
+11. Opus codec: micro-opus and libopus (Apache License 2.0; BSD 3-Clause)
+------------------------------------------------------------------------
+
+The Opus receive stream (main/opus_stream.c, ?codec=opus) encodes with libopus through the micro-opus
+ESP-IDF component, fetched by the IDF component manager at build time (main/idf_component.yml); neither is
+copied into this repository.
+
+  Component : esphome/micro-opus 0.4.1
+  Source    : https://github.com/esphome-libs/micro-opus
+  Copyright : the micro-opus authors (maintained by the Open Home Foundation)
+  License   : Apache License, Version 2.0
+
+  Component : libopus (inside micro-opus)
+  Source    : https://opus-codec.org/
+  Copyright : 2001-2023 Xiph.Org, Skype Limited, Octasic, Jean-Marc Valin, Timothy B. Terriberry, CSIRO,
+              Gregory Maxwell, Mark Borgerding, Erik de Castro Lopo, Mozilla, Amazon
+  License   : BSD 3-Clause (the opus COPYING file in the component)

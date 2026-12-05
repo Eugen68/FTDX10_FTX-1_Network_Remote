@@ -94,3 +94,11 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=600000
 
 # FT8 QSO log (FAT on the storage partition): keep the FATFS buffers out of the scarce internal RAM.
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
+
+# Opus (esphome/micro-opus) for the compressed receive stream (?codec=opus). Fixed point: its benchmark shows
+# SILK (speech mode) encoding 4-6 times slower in floating point on the ESP32-S3, not real time. The encoder
+# state and the per-task working memory (pseudostack) go to PSRAM, nothing to internal RAM or IRAM.
+CONFIG_OPUS_FLOATING_POINT=n
+CONFIG_OPUS_THREADSAFE_PSEUDOSTACK=y
+CONFIG_OPUS_STATE_PREFER_PSRAM=y
+CONFIG_OPUS_PSEUDOSTACK_PREFER_PSRAM=y
