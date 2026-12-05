@@ -1551,6 +1551,11 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   0.8 s has gathered, only the last 0.2 s is kept. With LATENCY **Auto**, a gap longer than 1 s no longer holds the cushion near its maximum for the next
   20 s: the jitter history starts again after the burst. Settings → Audio shows the most audio seen waiting in
   TCP and how much was skipped.
+- When the link stays stuck for 4 s (for example a phone that changed its mobile or VPN address: the old connection
+  is dead but TCP would retry for minutes), the board ends that stream instead of refusing every new one as
+  "another client", and the page aborts a stream that brings no audio for 4 s and reconnects. Audio comes back a
+  few seconds after the network does, instead of after about a minute. Settings → Audio counts the reconnects and
+  the streams the board ended.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).
