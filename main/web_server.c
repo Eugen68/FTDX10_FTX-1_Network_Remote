@@ -1213,7 +1213,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 160)
+                           MAX_LISTENERS * 112 + 192)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1343,13 +1343,13 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)op.enc_avg_us, (unsigned long)op.enc_max_us, (unsigned long)op.enc_peak_us);
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
-        // The board's own Opus speed, measured once after boot: [avg, max] us per 20 ms frame
+        // The board's own Opus speed, measured once after boot: [avg, max, min] us per 20 ms frame
         opus_bench_t b;
         opus_stream_get_bench(&b);
         n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"opus_bench\":{\"done\":%s", b.done ? "true" : "false");
         for (unsigned i = 0; i < OPUS_BENCH_CASES && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
-            n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"%s\":[%lu,%lu]", opus_stream_bench_name(i),
-                          (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i]);
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"%s\":[%lu,%lu,%lu]", opus_stream_bench_name(i),
+                          (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i], (unsigned long)b.min_us[i]);
         }
         if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "}");
     }

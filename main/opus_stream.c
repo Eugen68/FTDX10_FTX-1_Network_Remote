@@ -154,6 +154,7 @@ static const struct {
 #define BENCH_RATE    16000
 #define BENCH_FRAME   (BENCH_RATE / 50)
 #define BENCH_FRAMES  50                     // 1 s
+#define BENCH_PASSES  3
 #define BENCH_DELAY_S 60                     // after Wi-Fi, HTTPS and the USB devices have settled
 
 static void bench_task(void *arg)
@@ -173,38 +174,57 @@ static void bench_task(void *arg)
             pcm[2 * i] = (int16_t)v;
             pcm[2 * i + 1] = (int16_t)(v * 0.5f);
         }
+        // The encoders exactly as the stream sets them up. Three passes, the cases interleaved, and each case keeps
+        // its best pass: the board is busy at times (TLS handshakes of tabs reconnecting after the boot evict the
+        // encoder's code from the cache both cores share), and min_us is the fastest frame, the CPU time alone.
+        OpusEncoder *enc[OPUS_BENCH_CASES] = {0};
         for (int c = 0; c < OPUS_BENCH_CASES; c++) {
             int err = OPUS_OK;
-            OpusEncoder *enc = opus_encoder_create(BENCH_RATE, k_bench[c].channels, k_bench[c].application, &err);
-            if (enc == NULL || err != OPUS_OK) {
-                if (enc) opus_encoder_destroy(enc);
+            enc[c] = opus_encoder_create(BENCH_RATE, k_bench[c].channels, k_bench[c].application, &err);
+            if (enc[c] == NULL || err != OPUS_OK) {
+                if (enc[c]) opus_encoder_destroy(enc[c]);
+                enc[c] = NULL;
                 continue;
             }
-            opus_encoder_ctl(enc, OPUS_SET_BITRATE(k_bench[c].bitrate));
-            opus_encoder_ctl(enc, OPUS_SET_COMPLEXITY(0));
-            opus_encoder_ctl(enc, OPUS_SET_VBR(1));
-            opus_encoder_ctl(enc, OPUS_SET_VBR_CONSTRAINT(1));
-            opus_encoder_ctl(enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
-            opus_encoder_ctl(enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_WIDEBAND));
-            uint64_t sum = 0;
-            uint32_t max = 0;
-            for (int f = 0; f < BENCH_FRAMES; f++) {
-                const int16_t *src = &pcm[f * BENCH_FRAME * 2];
-                if (k_bench[c].channels == 1) {
-                    for (int i = 0; i < BENCH_FRAME; i++) mono[i] = src[2 * i];
-                    src = mono;
+            opus_encoder_ctl(enc[c], OPUS_SET_BITRATE(k_bench[c].bitrate));
+            opus_encoder_ctl(enc[c], OPUS_SET_COMPLEXITY(0));
+            opus_encoder_ctl(enc[c], OPUS_SET_VBR(1));
+            opus_encoder_ctl(enc[c], OPUS_SET_VBR_CONSTRAINT(1));
+            opus_encoder_ctl(enc[c], OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+            opus_encoder_ctl(enc[c], OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_WIDEBAND));
+            s_bench.min_us[c] = UINT32_MAX;
+        }
+        for (int pass = 0; pass < BENCH_PASSES; pass++) {
+            for (int c = 0; c < OPUS_BENCH_CASES; c++) {
+                if (enc[c] == NULL) continue;
+                uint64_t sum = 0;
+                uint32_t max = 0;
+                for (int f = 0; f < BENCH_FRAMES; f++) {
+                    const int16_t *src = &pcm[f * BENCH_FRAME * 2];
+                    if (k_bench[c].channels == 1) {
+                        for (int i = 0; i < BENCH_FRAME; i++) mono[i] = src[2 * i];
+                        src = mono;
+                    }
+                    const int64_t t0 = esp_timer_get_time();
+                    if (opus_encode(enc[c], src, BENCH_FRAME, out, OPUS_PKT_MAX_PAYLOAD) <= 0) s_bench.errors++;
+                    const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
+                    sum += us;
+                    if (us > max) max = us;
+                    if (us < s_bench.min_us[c]) s_bench.min_us[c] = us;
                 }
-                const int64_t t0 = esp_timer_get_time();
-                if (opus_encode(enc, src, BENCH_FRAME, out, OPUS_PKT_MAX_PAYLOAD) <= 0) s_bench.errors++;
-                const uint32_t us = (uint32_t)(esp_timer_get_time() - t0);
-                sum += us;
-                if (us > max) max = us;
+                const uint32_t avg = (uint32_t)(sum / BENCH_FRAMES);
+                if (pass == 0 || avg < s_bench.avg_us[c]) {
+                    s_bench.avg_us[c] = avg;
+                    s_bench.max_us[c] = max;
+                }
             }
-            opus_encoder_destroy(enc);
-            s_bench.avg_us[c] = (uint32_t)(sum / BENCH_FRAMES);
-            s_bench.max_us[c] = max;
-            ESP_LOGI(TAG, "Bench %s 16 kHz complexity 0: avg %lu us, max %lu us per 20 ms frame", k_bench[c].name,
-                     (unsigned long)s_bench.avg_us[c], (unsigned long)max);
+        }
+        for (int c = 0; c < OPUS_BENCH_CASES; c++) {
+            if (enc[c] == NULL) continue;
+            opus_encoder_destroy(enc[c]);
+            ESP_LOGI(TAG, "Bench %s 16 kHz complexity 0: best pass avg %lu us (max %lu), fastest frame %lu us per 20 ms",
+                     k_bench[c].name, (unsigned long)s_bench.avg_us[c], (unsigned long)s_bench.max_us[c],
+                     (unsigned long)s_bench.min_us[c]);
         }
         s_bench.done = true;
     }

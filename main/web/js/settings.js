@@ -132,8 +132,8 @@ function audioDiagRows(d, b) {
     const ob = b.opusBench;
     if (ob && ob.done) {
       // The board's own Opus speed (once, a minute after boot): avg / max ms per 20 ms frame, complexity 0
-      rows.push(['Board: Opus bench (ms per 20 ms)', Object.entries(ob).filter(([k]) => k !== 'done')
-        .map(([k, v]) => `${k} ${(v[0] / 1000).toFixed(1)}/${(v[1] / 1000).toFixed(1)}`).join(', ')]);
+      rows.push(['Board: Opus bench (ms per 20 ms, avg/max/min)', Object.entries(ob).filter(([, v]) => Array.isArray(v))
+        .map(([k, v]) => `${k} ${v.map((x) => (x / 1000).toFixed(1)).join('/')}`).join(', ')]);
     }
     const o = b.opus;
     if (o && o.active) {
