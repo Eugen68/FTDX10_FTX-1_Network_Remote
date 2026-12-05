@@ -943,6 +943,8 @@
     padding-bottom: .25rem;
     margin-bottom: .1rem;
   }
+  .card-freq { margin: 0 auto 0 .8rem; color: #e2e8f0; font: 600 .85rem 'JetBrains Mono', monospace;
+    font-variant-numeric: tabular-nums; letter-spacing: .02em; }
   .card-title select {
     background: #0f172a;
     border: 1px solid #334155;

@@ -201,8 +201,11 @@ function fmtPlace(step) {
   return step + ' Hz';
 }
 
+// The card's title also shows its frequency (on a phone the large display is often scrolled out of view)
 function updateFreqDisplay(sub, hz) {
   renderFreq(sub ? freqSubDisplay : freqMainDisplay, hz, sub);
+  const label = document.getElementById(sub ? 'cardFreqSub' : 'cardFreqMain');
+  if (label) label.textContent = hz > 0 ? formatFreq(hz).trim() : '';
 }
 
 function parseFreqInput(val) {

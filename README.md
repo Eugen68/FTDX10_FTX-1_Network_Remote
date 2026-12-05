@@ -478,6 +478,11 @@ live while it is open, with **pause** and **CLEAR**, and takes a few diagnostic 
 
 Wi-Fi, passwords and the TX settings cannot be changed from here. While the log is off the section is hidden.
 
+### Frequency in the card titles
+
+Each receiver card shows its frequency in the title, beside **VFO-A** / **VFO-B** (on the FTDX10, the VFO the MAIN
+card shows), so it stays in view on a phone when the large display is scrolled away.
+
 ### Recent frequencies (RECENT)
 
 Right of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on
