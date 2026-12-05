@@ -1539,6 +1539,11 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
+- **📱 MOBILE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
+  It sets the receive audio to 16 kHz, Compressed, LATENCY Auto (8 KB/s on one receiver), asks the ACC scope for
+  5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
+  second instead of every 0.4 s: about 15 KB/s in all instead of about 35 KB/s. Turned off, it restores the audio
+  settings that were in use before. Settings → Audio shows "Mobile mode" on the Settings line.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About
