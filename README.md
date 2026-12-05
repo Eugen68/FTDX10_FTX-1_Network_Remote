@@ -1594,7 +1594,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   RTTY and CW decoding on your band before relying on it.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
-  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed and Opus. About
+  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM, every 40 ms for Compressed and every 60 ms for Opus. About
   90 small chunks a second used to cost more in TLS, TCP and VPN headers than the compressed audio itself, and
   Nagle tied the audio's timing to the network's round trip (worst on mobile data and a VPN).
 - After a network stall (mobile data often stops for several seconds) the board no longer lets up to 8 s of

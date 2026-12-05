@@ -68,6 +68,9 @@
 // and VPN headers than the compressed audio itself on mobile data. Plain PCM keeps a short pace.
 #define STREAM_PACE_MS       20
 #define STREAM_PACE_ADPCM_MS 40
+// Opus: three 20 ms packets per TLS write. Fewer sends per listener mean less work on core 0 (TLS, lwIP, Wi-Fi),
+// which also evicts the Opus encoder's code and data from the cache both cores share; 20 ms more delay.
+#define STREAM_PACE_OPUS_MS  60
 // Audio allowed to wait in the TCP send buffer (65 KB, about 8 s of compressed audio). After a mobile network
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
@@ -712,8 +715,8 @@ static esp_err_t stream_opus(listener_t *l)
             l->pkt_idx = pkt_ring_head(pr) - keep;
             waiting = keep;
         }
-        if (last_send_us && waiting * OPUS_PKT_FRAME_MS < STREAM_PACE_ADPCM_MS) {
-            const int64_t wait_us = last_send_us + (int64_t)STREAM_PACE_ADPCM_MS * 1000 - esp_timer_get_time();
+        if (last_send_us && waiting * OPUS_PKT_FRAME_MS < STREAM_PACE_OPUS_MS) {
+            const int64_t wait_us = last_send_us + (int64_t)STREAM_PACE_OPUS_MS * 1000 - esp_timer_get_time();
             if (wait_us > 0) {
                 const TickType_t ticks = pdMS_TO_TICKS((uint32_t)((wait_us + 999) / 1000));
                 vTaskDelay(ticks ? ticks : 1);
@@ -740,7 +743,7 @@ static esp_err_t stream_opus(listener_t *l)
                 out[0] = OPUS_KEEPALIVE;
                 err = send_framed(l, out, 1);
             } else {
-                vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
+                vTaskDelay(pdMS_TO_TICKS(OPUS_PKT_FRAME_MS));   // the next packet comes in 20 ms at the soonest
             }
             continue;
         }
