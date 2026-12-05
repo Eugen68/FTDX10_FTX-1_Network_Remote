@@ -496,6 +496,11 @@ link) and are kept in that browser:
 
 - **Page:** the VFO display font (*board*), **Reset UI settings**.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
+  Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
+  wait for data, the cushion, skipped blocks and catch-ups, the received rate, this device's audio clock and output
+  latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
+  its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
+  no console).
 - **FT8:** My call and My grid (*board*). My call is also the one the CW and RTTY decoders leave out of their
   call scores (they had a field of their own before).
 - **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'

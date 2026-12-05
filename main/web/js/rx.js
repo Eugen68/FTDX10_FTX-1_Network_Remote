@@ -386,7 +386,8 @@ async function start() {
     const reader = res.body.getReader();
 
     // Diagnostics (console: audioDiag): tells a server/network stall (maxReadMs) from a browser stall (maxProcMs)
-    const diag = window.audioDiag = { underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0 };
+    const diag = window.audioDiag = { since: performance.now(), stream: document.getElementById('scopeRateText').textContent,
+      underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0 };
     // Measured stream rate (frames received per second of wall time, from the first frame): if it is
     // below the nominal rate, samples are lost before the browser and the playout delay drains slowly.
     let rxFrames = 0, rxT0 = 0, rxCtx0 = 0;

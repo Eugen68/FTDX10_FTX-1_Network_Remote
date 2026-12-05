@@ -85,12 +85,98 @@ uiPrefsFields.decoders = { valid: (v) => Number.isInteger(v) && v >= 0 && v <= 1
   queueUiPref('decoders', value);
 }));
 
+// ---- Audio tab: the receive audio's statistics in this browser (window.audioDiag, rx.js) and the board's side of
+// the stream (/status), refreshed while the tab is open, with Copy to send them as text (phones have no console).
+const audioDiagBox = document.createElement('div');
+audioDiagBox.className = 'audio-diag';
+audioDiagBox.innerHTML = '<div class="audio-diag-head">Audio statistics <button type="button" id="audioDiagCopy">Copy</button>' +
+  '<span class="audio-diag-copied" id="audioDiagCopied" hidden>Copied</span></div><dl class="settings-about" id="audioDiagList"></dl>';
+let audioDiagTimer = null, audioDiagBoard = null;
+
+function audioDiagRows(d, b) {
+  const rows = [];
+  if (!d) {
+    rows.push(['Audio', 'not started']);
+  } else {
+    const min = Math.floor((performance.now() - d.since) / 60000);
+    rows.push(['Stream', `${d.stream || '?'}, for ${min} min`]);
+    rows.push(['Gaps (underruns)', String(d.underruns)]);
+    rows.push(['Late reads (> 150 ms)', `${d.slowReads}, longest wait ${Math.round(d.maxReadMs)} ms`]);
+    rows.push(['Cushion now', `${Math.round(d.target * 1000)} ms` + (typeof playLead === 'number' ? `, ${Math.round(playLead * 1000)} ms queued` : '')]);
+    rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
+    rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
+    rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
+    rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
+    if (ctx && ctx.state !== 'closed') {
+      const out = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
+      rows.push(['Output latency', out ? `${Math.round(out * 1000)} ms` : 'not reported']);
+    }
+  }
+  const net = navigator.connection;
+  if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
+  if (b) {
+    rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
+    rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
+    rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
+  }
+  return rows;
+}
+
+async function audioDiagLoad() {
+  try {
+    const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    const s = res.ok ? await res.json() : null;
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version } : null;
+  } catch (e) { audioDiagBoard = null; }
+  document.getElementById('audioDiagList').replaceChildren(...audioDiagRows(window.audioDiag, audioDiagBoard).flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+}
+
+function audioDiagText() {
+  const lines = audioDiagRows(window.audioDiag, audioDiagBoard).map(([k, v]) => `${k}: ${v}`);
+  return [`Audio statistics ${new Date().toLocaleString()}, firmware ${audioDiagBoard?.version || '?'}`,
+    ...lines, `Settings: rate ${streamRateSel.value}, codec ${streamCodecSel.value}, latency ${latencySel.value}`,
+    navigator.userAgent].join('\n');
+}
+
+async function audioDiagCopy() {
+  const text = audioDiagText();
+  let ok = false;
+  try { await navigator.clipboard.writeText(text); ok = true; } catch (e) {
+    // No clipboard API (or refused): the old way, through a selected text area
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.setAttribute('readonly', '');
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    audioDiagBox.appendChild(ta);
+    ta.select();
+    try { ok = document.execCommand('copy'); } catch (e2) { ok = false; }
+    ta.remove();
+  }
+  const note = document.getElementById('audioDiagCopied');
+  note.textContent = ok ? 'Copied' : 'Copy failed';
+  note.hidden = false;
+  setTimeout(() => { note.hidden = true; }, 2000);
+}
+
 function settingsShowTab(tab) {
   settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.tab === tab)));
   settingsDlg.querySelectorAll('.settings-pane').forEach((p) => { p.hidden = p.dataset.pane !== tab; });
   try { localStorage.setItem('ftx1.settingsTab', tab); } catch (e) {}
   clearInterval(settingsAboutTimer);
   settingsAboutTimer = null;
+  clearInterval(audioDiagTimer);
+  audioDiagTimer = null;
+  if (tab === 'audio') {
+    audioDiagLoad();
+    audioDiagTimer = setInterval(audioDiagLoad, 2000);
+  }
   if (tab === 'network') netLoad();
   if (tab === 'about') {
     settingsAboutLoad();
@@ -140,6 +226,8 @@ async function settingsAboutLoad() {
 }
 
 settingsMove();
+settingsDlg.querySelector('[data-pane="audio"]').appendChild(audioDiagBox);
+document.getElementById('audioDiagCopy').addEventListener('click', audioDiagCopy);
 document.getElementById('btnSettings').addEventListener('click', () => {
   let tab = 'page';
   try { tab = localStorage.getItem('ftx1.settingsTab') || 'page'; } catch (e) {}
@@ -148,7 +236,12 @@ document.getElementById('btnSettings').addEventListener('click', () => {
   settingsShowTab(tab);
 });
 document.getElementById('settingsClose').addEventListener('click', () => settingsDlg.close());
-settingsDlg.addEventListener('close', () => { clearInterval(settingsAboutTimer); settingsAboutTimer = null; });
+settingsDlg.addEventListener('close', () => {
+  clearInterval(settingsAboutTimer);
+  settingsAboutTimer = null;
+  clearInterval(audioDiagTimer);
+  audioDiagTimer = null;
+});
 // A click on the backdrop (outside the dialog box) closes it
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
 settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
