@@ -431,17 +431,19 @@ function makeScope(name, idx) {
     sctx.fillRect(0, 0, w, h);
 
     const nyquist = currentAudioRate / 2;
-    const maxBin = Math.max(10, Math.min(fData.length - 1, Math.round((sc.spanHz / nyquist) * fData.length)));
+    // An 8 kHz stream carries audio up to 4 kHz: a wider span shows that, scaled as what it is
+    const spanHz = Math.min(sc.spanHz, nyquist);
+    const maxBin = Math.max(10, Math.min(fData.length - 1, Math.round((spanHz / nyquist) * fData.length)));
 
     // Scale: major frequency lines every majorHz (labelled on the ruler), minor ticks every minorHz,
     // and level lines every 20 dB using the analyser's own dB range.
-    const majorHz = sc.spanHz <= 1000 ? 200 : (sc.spanHz <= 3500 ? 500 : 1000);
-    const minorHz = sc.spanHz <= 1000 ? 50 : (sc.spanHz <= 3500 ? 100 : 200);
+    const majorHz = spanHz <= 1000 ? 200 : (spanHz <= 3500 ? 500 : 1000);
+    const minorHz = spanHz <= 1000 ? 50 : (spanHz <= 3500 ? 100 : 200);
     const freqLines = (y0, y1, color) => {
       sctx.strokeStyle = color;
       sctx.lineWidth = 1;
-      for (let f = majorHz; f < sc.spanHz; f += majorHz) {
-        const x = Math.round((f / sc.spanHz) * w) + 0.5;
+      for (let f = majorHz; f < spanHz; f += majorHz) {
+        const x = Math.round((f / spanHz) * w) + 0.5;
         sctx.beginPath();
         sctx.moveTo(x, y0);
         sctx.lineTo(x, y1);
@@ -463,7 +465,7 @@ function makeScope(name, idx) {
     }
     freqLines(0, specH, 'rgba(71, 85, 105, 0.8)');
     drawPeak(fData, maxBin, w, specH, 0, 255,
-             `audio:${currentAudioRate}:${sc.spanHz}:${sc.lastMode}:${rxFreq(idx)}`, now);
+             `audio:${currentAudioRate}:${spanHz}:${sc.lastMode}:${rxFreq(idx)}`, now);
 
     sctx.beginPath();
     sctx.moveTo(0, specH);
@@ -525,9 +527,9 @@ function makeScope(name, idx) {
     // Manual notch marker: solid + shaded when ON, dashed when OFF (so its position can still be set up).
     // The notch frequency is an audio frequency, the same axis as this scope.
     const nm = notchMarks[idx];
-    if (nm.hz > 0 && nm.hz < sc.spanHz) {
-      const nx = (nm.hz / sc.spanHz) * w;
-      const bandPx = Math.max(3, (60 / sc.spanHz) * w);   // about the width of a narrow notch
+    if (nm.hz > 0 && nm.hz < spanHz) {
+      const nx = (nm.hz / spanHz) * w;
+      const bandPx = Math.max(3, (60 / spanHz) * w);   // about the width of a narrow notch
       sctx.save();
       if (nm.on) {
         sctx.fillStyle = 'rgba(245, 158, 11, 0.22)';
@@ -554,9 +556,9 @@ function makeScope(name, idx) {
 
     // CW decoder tone: chosen by a click here, or followed by AUTO. The band is the narrow model's 3 bins.
     const cwHz = cwToneFor(idx);
-    if (cwHz && cwHz < sc.spanHz) {
-      const cx = (cwHz / sc.spanHz) * w;
-      const bandPx = Math.max(3, (37.5 / sc.spanHz) * w);
+    if (cwHz && cwHz < spanHz) {
+      const cx = (cwHz / spanHz) * w;
+      const bandPx = Math.max(3, (37.5 / spanHz) * w);
       sctx.save();
       sctx.fillStyle = 'rgba(34, 211, 238, 0.18)';
       sctx.fillRect(cx - bandPx / 2, 0, bandPx, specH + wfH);
@@ -579,8 +581,8 @@ function makeScope(name, idx) {
       sctx.lineWidth = 1;
       sctx.setLineDash(rttyChans[idx].fixedLow ? [] : [3, 3]);
       [[rt.mark, '#f87171', 'M'], [rt.space, '#fb923c', 'S']].forEach(([hz, color, label]) => {
-        if (hz >= sc.spanHz) return;
-        const x = (hz / sc.spanHz) * w;
+        if (hz >= spanHz) return;
+        const x = (hz / spanHz) * w;
         sctx.strokeStyle = color;
         sctx.beginPath(); sctx.moveTo(x + 0.5, 0); sctx.lineTo(x + 0.5, specH + wfH); sctx.stroke();
         sctx.font = 'bold 9px monospace';
@@ -600,8 +602,8 @@ function makeScope(name, idx) {
     sctx.beginPath();
     sctx.moveTo(0, barY + 0.5);
     sctx.lineTo(w, barY + 0.5);
-    for (let f = minorHz; f < sc.spanHz; f += minorHz) {
-      const x = Math.round((f / sc.spanHz) * w) + 0.5;
+    for (let f = minorHz; f < spanHz; f += minorHz) {
+      const x = Math.round((f / spanHz) * w) + 0.5;
       sctx.moveTo(x, barY + 1);
       sctx.lineTo(x, barY + (f % majorHz === 0 ? 6 : 3));
     }
@@ -609,13 +611,13 @@ function makeScope(name, idx) {
     sctx.font = '9px monospace';
     sctx.fillStyle = '#94a3b8';
     sctx.textAlign = 'center';
-    for (let f = majorHz; f < sc.spanHz; f += majorHz) {
-      sctx.fillText((f >= 1000 ? (f / 1000).toFixed(1) + 'k' : f) + 'Hz', (f / sc.spanHz) * w, h - 2);
+    for (let f = majorHz; f < spanHz; f += majorHz) {
+      sctx.fillText((f >= 1000 ? (f / 1000).toFixed(1) + 'k' : f) + 'Hz', (f / spanHz) * w, h - 2);
     }
     sctx.textAlign = 'left';
     sctx.fillText('0', 2, h - 2);
     sctx.textAlign = 'right';
-    sctx.fillText((sc.spanHz / 1000).toFixed(1) + 'kHz', w - 2, h - 2);
+    sctx.fillText((spanHz / 1000).toFixed(1) + 'kHz', w - 2, h - 2);
   };
   return sc;
 }
@@ -667,7 +669,7 @@ document.addEventListener('keydown', e => {
   cv.addEventListener('click', (e) => {
     if (!pickable()) return;
     const b = cv.getBoundingClientRect();
-    const hz = (e.clientX - b.left) / b.width * scopes[idx].spanHz;
+    const hz = (e.clientX - b.left) / b.width * Math.min(scopes[idx].spanHz, currentAudioRate / 2);
     if (rttySettings.on[idx]) rttyPick(idx, hz);
     else cwPickTone(idx, hz);
   });

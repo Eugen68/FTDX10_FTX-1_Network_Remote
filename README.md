@@ -1539,6 +1539,10 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
+- **AUDIO → 8 kHz (mobile data):** half the data of 16 kHz again: with Compressed on the FTDX10, 32 kbit/s (4 KB/s).
+  It carries audio up to 4 kHz, above the radio's SSB filter (about 3 kHz): SSB, CW, FT8 and RTTY are unchanged,
+  only wide AM / FM lose their top. The board's filter for 8 kHz is twice as long as for 16 kHz (128 taps): flat to
+  3 kHz and nothing folding back from above 4 kHz. The scope's 6k span shows the 4 kHz there is.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About

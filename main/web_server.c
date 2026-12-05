@@ -94,6 +94,10 @@
 // Optional lower stream rate (?rate=24000 or ?rate=16000): a third of the data at 16 kHz, for a Wi-Fi
 // link that cannot carry 48 kHz stereo (1.5 Mbit/s) steadily. Low-pass FIR, then keep every Nth frame.
 #define DECIM_TAPS           64
+// 48 to 8 kHz (factor 6): 64 taps let the band above 4 kHz fold back at only -20 dB and took 2 dB at 3 kHz; 128 taps
+// keep 0.3 dB at 3 kHz and -54 dB for what would fold onto 3.5 kHz
+#define DECIM_TAPS_MAX       128
+#define DECIM_TAPS_FOR(factor) ((factor) >= 6 ? DECIM_TAPS_MAX : DECIM_TAPS)
 #define DECIM_MAX_FACTOR     6
 #define DECIM_MIN_RATE       8000
 #define DECIM_MAX_CHANNELS   2
@@ -202,8 +206,9 @@ typedef struct {
     uint8_t channels;
     uint8_t phase;
     uint16_t pos;
-    float taps[DECIM_TAPS];
-    float hist[DECIM_MAX_CHANNELS][2 * DECIM_TAPS];   // each sample stored twice: a contiguous window
+    uint16_t ntaps;                                       // DECIM_TAPS_FOR(factor)
+    float taps[DECIM_TAPS_MAX];
+    float hist[DECIM_MAX_CHANNELS][2 * DECIM_TAPS_MAX];   // each sample stored twice: a contiguous window
     uint8_t carry[2 * DECIM_MAX_CHANNELS];             // a frame split between two USB reads
     uint8_t carry_len;
 } decimator_t;
@@ -217,19 +222,21 @@ static void decimator_init(decimator_t *d, uint8_t factor, uint8_t channels, uin
     memset(d, 0, sizeof(*d));
     d->factor = factor;
     d->channels = channels;
+    const int ntaps = DECIM_TAPS_FOR(factor);
+    d->ntaps = (uint16_t)ntaps;
     // Windowed-sinc low-pass (Blackman), cut-off at 45 % of the output rate, unity gain at DC
     const float fc = 0.45f * (float)out_rate / (float)in_rate;
-    const float mid = (DECIM_TAPS - 1) / 2.0f;
+    const float mid = (ntaps - 1) / 2.0f;
     float sum = 0;
-    for (int k = 0; k < DECIM_TAPS; k++) {
+    for (int k = 0; k < ntaps; k++) {
         const float x = (float)k - mid;
         const float sinc = (x == 0.0f) ? 2.0f * fc : sinf(2.0f * (float)M_PI * fc * x) / ((float)M_PI * x);
-        const float w = 0.42f - 0.5f * cosf(2.0f * (float)M_PI * k / (DECIM_TAPS - 1)) +
-                        0.08f * cosf(4.0f * (float)M_PI * k / (DECIM_TAPS - 1));
+        const float w = 0.42f - 0.5f * cosf(2.0f * (float)M_PI * k / (ntaps - 1)) +
+                        0.08f * cosf(4.0f * (float)M_PI * k / (ntaps - 1));
         d->taps[k] = sinc * w;
         sum += d->taps[k];
     }
-    for (int k = 0; k < DECIM_TAPS; k++) {
+    for (int k = 0; k < ntaps; k++) {
         d->taps[k] /= sum;
     }
 }
@@ -247,21 +254,22 @@ static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
 
     size_t out = 0;
     const uint8_t *p = s_dec_in;
+    const int ntaps = d->ntaps;
     for (size_t f = 0; f < frames; f++, p += frame_bytes) {
         for (int c = 0; c < d->channels; c++) {
             const float v = (float)(int16_t)(p[2 * c] | (p[2 * c + 1] << 8));
             d->hist[c][d->pos] = v;
-            d->hist[c][d->pos + DECIM_TAPS] = v;
+            d->hist[c][d->pos + ntaps] = v;
         }
-        d->pos = (uint16_t)((d->pos + 1) % DECIM_TAPS);
+        d->pos = (uint16_t)((d->pos + 1) % ntaps);
         if (++d->phase < d->factor) {
             continue;
         }
         d->phase = 0;
         for (int c = 0; c < d->channels; c++) {
-            const float *h = &d->hist[c][d->pos];     // the last DECIM_TAPS samples, oldest first
+            const float *h = &d->hist[c][d->pos];     // the last ntaps samples, oldest first
             float acc = 0;
-            for (int k = 0; k < DECIM_TAPS; k++) {
+            for (int k = 0; k < ntaps; k++) {
                 acc += d->taps[k] * h[k];
             }
             const long r = lroundf(acc);

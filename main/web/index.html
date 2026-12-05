@@ -448,8 +448,9 @@
         </div>
       </div>
       <div class="scope-rate-row">
-        <label title="Stream rate. 16 kHz needs a third of the Wi-Fi bandwidth of 48 kHz and still carries audio up to 8 kHz (SSB, CW, AM, FM, FT8, the 6k scope)">AUDIO
+        <label title="Stream rate. 16 kHz needs a third of the Wi-Fi bandwidth of 48 kHz and still carries audio up to 8 kHz (SSB, CW, AM, FM, FT8, the 6k scope). 8 kHz halves it again for mobile data: audio up to 4 kHz, above the radio's SSB filter (SSB, CW, FT8, RTTY); with Compressed, 32 kbit/s">AUDIO
           <select id="streamRateSel">
+            <option value="8000">8 kHz (mobile data, up to 4 kHz)</option>
             <option value="16000">16 kHz (Wi-Fi friendly)</option>
             <option value="24000">24 kHz</option>
             <option value="48000">48 kHz (full)</option>
