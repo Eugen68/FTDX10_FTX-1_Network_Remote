@@ -723,6 +723,10 @@ project (`docs/protocol.md`); the code here is written from that description.
 
 **Wiring** (the same as that project's board): each signal through **470 ohm**, ground direct.
 
+![FTDX10 ACC socket to ESP32-S3 wiring](docs/acc-wiring.png)
+
+The drawing and a step-by-step note are in [`docs/acc-wiring.md`](docs/acc-wiring.md).
+
 | ACC pin | Signal | GPIO |
 |---|---|---|
 | 2 | GND | GND |

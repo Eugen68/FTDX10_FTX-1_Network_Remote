@@ -1,0 +1,143 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 860" font-family="Segoe UI,Roboto,Helvetica,Arial,sans-serif" font-size="15">
+<rect width="1200" height="860" fill="#ffffff"/>
+<text x="40" y="48" font-size="26" font-weight="700" fill="#16202b">FTDX10 ACC socket → ESP32-S3: scope / waterfall wiring</text>
+<text x="40" y="76" fill="#5b6570">FTDX10 / FTX-1 Network Remote · each signal through a 470 Ω resistor, ground direct · all ESP32 pins are inputs only</text>
+<rect x="40" y="105" width="270" height="560" rx="10" fill="#f3f5f7" stroke="#c9d0d6"/>
+<text x="58" y="132" font-weight="700" fill="#16202b">FTDX10  ACC  (rear panel)</text>
+<circle cx="74" cy="150" r="14" fill="#fff" stroke="#c8231e" stroke-width="2"/>
+<text x="74" y="155" text-anchor="middle" font-weight="700" fill="#c8231e">1</text>
+<text x="100" y="155" fill="#c8231e" font-weight="400">—</text>
+<circle cx="310" cy="150" r="4" fill="#c8231e"/>
+<path d="M318 143l14 14M332 143l-14 14" stroke="#c8231e" stroke-width="2.5"/>
+<text x="342" y="155" fill="#c8231e" font-size="14">do not connect</text>
+<circle cx="74" cy="190" r="14" fill="#fff" stroke="#16202b" stroke-width="2"/>
+<text x="74" y="195" text-anchor="middle" font-weight="700" fill="#16202b">2</text>
+<text x="100" y="195" fill="#16202b" font-weight="600">GND</text>
+<circle cx="310" cy="190" r="4" fill="#16202b"/>
+<circle cx="74" cy="230" r="14" fill="#fff" stroke="#8a939c" stroke-width="2"/>
+<text x="74" y="235" text-anchor="middle" font-weight="700" fill="#8a939c">3</text>
+<text x="100" y="235" fill="#16202b" font-weight="400">DATA1</text>
+<circle cx="310" cy="230" r="4" fill="#8a939c"/>
+<circle cx="74" cy="270" r="14" fill="#fff" stroke="#0b63c4" stroke-width="2"/>
+<text x="74" y="275" text-anchor="middle" font-weight="700" fill="#0b63c4">4</text>
+<text x="100" y="275" fill="#16202b" font-weight="600">DATA2</text>
+<circle cx="310" cy="270" r="4" fill="#0b63c4"/>
+<circle cx="74" cy="310" r="14" fill="#fff" stroke="#0b63c4" stroke-width="2"/>
+<text x="74" y="315" text-anchor="middle" font-weight="700" fill="#0b63c4">5</text>
+<text x="100" y="315" fill="#16202b" font-weight="600">CLOCK</text>
+<circle cx="310" cy="310" r="4" fill="#0b63c4"/>
+<circle cx="74" cy="350" r="14" fill="#fff" stroke="#0b63c4" stroke-width="2"/>
+<text x="74" y="355" text-anchor="middle" font-weight="700" fill="#0b63c4">6</text>
+<text x="100" y="355" fill="#16202b" font-weight="600">CS</text>
+<circle cx="310" cy="350" r="4" fill="#0b63c4"/>
+<circle cx="74" cy="390" r="14" fill="#fff" stroke="#c8231e" stroke-width="2"/>
+<text x="74" y="395" text-anchor="middle" font-weight="700" fill="#c8231e">7</text>
+<text x="100" y="395" fill="#c8231e" font-weight="400">—</text>
+<circle cx="310" cy="390" r="4" fill="#c8231e"/>
+<path d="M318 383l14 14M332 383l-14 14" stroke="#c8231e" stroke-width="2.5"/>
+<text x="342" y="395" fill="#c8231e" font-size="14">do not connect</text>
+<circle cx="74" cy="430" r="14" fill="#fff" stroke="#d06b00" stroke-width="2"/>
+<text x="74" y="435" text-anchor="middle" font-weight="700" fill="#d06b00">8</text>
+<text x="100" y="435" fill="#16202b" font-weight="400">+13.8 V</text>
+<circle cx="310" cy="430" r="4" fill="#d06b00"/>
+<line x1="310" y1="430" x2="350" y2="430" stroke="#d06b00" stroke-width="2.5"/>
+<text x="358" y="427" fill="#d06b00" font-size="14" font-weight="600">never to the board directly</text>
+<text x="358" y="444" fill="#d06b00" font-size="13">optional: fuse + 5 V switching converter → board 5V (docs/acc-power.md)</text>
+<circle cx="74" cy="470" r="14" fill="#fff" stroke="#c8231e" stroke-width="2"/>
+<text x="74" y="475" text-anchor="middle" font-weight="700" fill="#c8231e">9</text>
+<text x="100" y="475" fill="#c8231e" font-weight="400">PTT</text>
+<circle cx="310" cy="470" r="4" fill="#c8231e"/>
+<path d="M318 463l14 14M332 463l-14 14" stroke="#c8231e" stroke-width="2.5"/>
+<text x="342" y="475" fill="#c8231e" font-size="14">do not connect</text>
+<circle cx="74" cy="510" r="14" fill="#fff" stroke="#c8231e" stroke-width="2"/>
+<text x="74" y="515" text-anchor="middle" font-weight="700" fill="#c8231e">10</text>
+<text x="100" y="515" fill="#c8231e" font-weight="400">—</text>
+<circle cx="310" cy="510" r="4" fill="#c8231e"/>
+<path d="M318 503l14 14M332 503l-14 14" stroke="#c8231e" stroke-width="2.5"/>
+<text x="342" y="515" fill="#c8231e" font-size="14">do not connect</text>
+<circle cx="74" cy="550" r="14" fill="#fff" stroke="#6a3fb5" stroke-width="2"/>
+<text x="74" y="555" text-anchor="middle" font-weight="700" fill="#6a3fb5">11</text>
+<text x="100" y="555" fill="#16202b" font-weight="600">CNT RX</text>
+<circle cx="310" cy="550" r="4" fill="#6a3fb5"/>
+<circle cx="74" cy="590" r="14" fill="#fff" stroke="#6a3fb5" stroke-width="2"/>
+<text x="74" y="595" text-anchor="middle" font-weight="700" fill="#6a3fb5">12</text>
+<text x="100" y="595" fill="#16202b" font-weight="600">CNT TX</text>
+<circle cx="310" cy="590" r="4" fill="#6a3fb5"/>
+<circle cx="74" cy="630" r="14" fill="#fff" stroke="#c8231e" stroke-width="2"/>
+<text x="74" y="635" text-anchor="middle" font-weight="700" fill="#c8231e">13</text>
+<text x="100" y="635" fill="#c8231e" font-weight="400">—</text>
+<circle cx="310" cy="630" r="4" fill="#c8231e"/>
+<path d="M318 623l14 14M332 623l-14 14" stroke="#c8231e" stroke-width="2.5"/>
+<text x="342" y="635" fill="#c8231e" font-size="14">do not connect</text>
+<rect x="850" y="105" width="310" height="560" rx="10" fill="#1d2733"/>
+<text x="870" y="132" font-weight="700" fill="#fff">ESP32-S3-DevKitC-1</text>
+<text x="870" y="151" fill="#a9b6c3" font-size="13">N16R8 recommended (Freenove FNK0099 OK)</text>
+<line x1="310" y1="190" x2="850" y2="190" stroke="#16202b" stroke-width="3"/>
+<text x="580" y="182" text-anchor="middle" fill="#16202b" font-size="13">direct, no resistor</text>
+<circle cx="850" cy="190" r="5" fill="#fff" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="195" fill="#fff" font-weight="700">GND</text>
+<line x1="310" y1="230" x2="545" y2="230" stroke="#8a939c" stroke-width="2.5" stroke-dasharray="7 6"/>
+<rect x="545" y="220" width="70" height="20" rx="3" fill="#fff" stroke="#8a939c" stroke-width="2.5" stroke-dasharray="7 6"/>
+<text x="580" y="215" text-anchor="middle" fill="#8a939c" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="230" x2="850" y2="230" stroke="#8a939c" stroke-width="2.5" stroke-dasharray="7 6"/>
+<circle cx="850" cy="230" r="5" fill="#8a939c" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="235" fill="#fff" font-weight="700">GPIO14</text>
+<text x="952" y="235" fill="#a9b6c3" font-size="13">(not used by firmware)</text>
+<line x1="310" y1="270" x2="545" y2="270" stroke="#0b63c4" stroke-width="2.5"/>
+<rect x="545" y="260" width="70" height="20" rx="3" fill="#fff" stroke="#0b63c4" stroke-width="2.5"/>
+<text x="580" y="255" text-anchor="middle" fill="#0b63c4" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="270" x2="850" y2="270" stroke="#0b63c4" stroke-width="2.5"/>
+<circle cx="850" cy="270" r="5" fill="#0b63c4" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="275" fill="#fff" font-weight="700">GPIO11</text>
+<text x="952" y="275" fill="#a9b6c3" font-size="13">SPI data in</text>
+<line x1="310" y1="310" x2="545" y2="310" stroke="#0b63c4" stroke-width="2.5"/>
+<rect x="545" y="300" width="70" height="20" rx="3" fill="#fff" stroke="#0b63c4" stroke-width="2.5"/>
+<text x="580" y="295" text-anchor="middle" fill="#0b63c4" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="310" x2="850" y2="310" stroke="#0b63c4" stroke-width="2.5"/>
+<circle cx="850" cy="310" r="5" fill="#0b63c4" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="315" fill="#fff" font-weight="700">GPIO10</text>
+<text x="952" y="315" fill="#a9b6c3" font-size="13">SPI clock in</text>
+<line x1="310" y1="350" x2="545" y2="350" stroke="#0b63c4" stroke-width="2.5"/>
+<rect x="545" y="340" width="70" height="20" rx="3" fill="#fff" stroke="#0b63c4" stroke-width="2.5"/>
+<text x="580" y="335" text-anchor="middle" fill="#0b63c4" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="350" x2="850" y2="350" stroke="#0b63c4" stroke-width="2.5"/>
+<circle cx="850" cy="350" r="5" fill="#0b63c4" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="355" fill="#fff" font-weight="700">GPIO13</text>
+<text x="952" y="355" fill="#a9b6c3" font-size="13">SPI chip select in</text>
+<line x1="310" y1="550" x2="545" y2="550" stroke="#6a3fb5" stroke-width="2.5"/>
+<rect x="545" y="540" width="70" height="20" rx="3" fill="#fff" stroke="#6a3fb5" stroke-width="2.5"/>
+<text x="580" y="535" text-anchor="middle" fill="#6a3fb5" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="550" x2="850" y2="550" stroke="#6a3fb5" stroke-width="2.5"/>
+<circle cx="850" cy="550" r="5" fill="#6a3fb5" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="555" fill="#fff" font-weight="700">GPIO39</text>
+<line x1="310" y1="590" x2="545" y2="590" stroke="#6a3fb5" stroke-width="2.5"/>
+<rect x="545" y="580" width="70" height="20" rx="3" fill="#fff" stroke="#6a3fb5" stroke-width="2.5"/>
+<text x="580" y="575" text-anchor="middle" fill="#6a3fb5" font-size="13" font-weight="600">470 Ω</text>
+<line x1="615" y1="590" x2="850" y2="590" stroke="#6a3fb5" stroke-width="2.5"/>
+<circle cx="850" cy="590" r="5" fill="#6a3fb5" stroke="#fff" stroke-width="1.5"/>
+<text x="868" y="595" fill="#fff" font-weight="700">GPIO38</text>
+<circle cx="760" cy="550" r="5" fill="#6a3fb5"/><circle cx="760" cy="590" r="5" fill="#6a3fb5"/>
+<line x1="760" y1="550" x2="760" y2="590" stroke="#6a3fb5" stroke-width="4"/>
+<text x="770" y="576" fill="#6a3fb5" font-size="13" font-weight="700">link</text>
+<text x="952" y="555" fill="#a9b6c3" font-size="13">GPIO38–39 linked:</text>
+<text x="952" y="595" fill="#a9b6c3" font-size="13">radio sees its "alive"</text>
+<rect x="880" y="652" width="110" height="26" rx="5" fill="#cfd8e0" stroke="#1d2733" stroke-width="2"/>
+<text x="935" y="670" text-anchor="middle" font-size="13" font-weight="700" fill="#16202b">USB-OTG</text>
+<line x1="935" y1="678" x2="935" y2="712" stroke="#16202b" stroke-width="3"/>
+<text x="935" y="730" text-anchor="middle" font-size="13" fill="#16202b">to radio USB</text>
+<text x="935" y="747" text-anchor="middle" font-size="13" fill="#5b6570">CAT + audio</text>
+<rect x="1020" y="652" width="110" height="26" rx="5" fill="#cfd8e0" stroke="#1d2733" stroke-width="2"/>
+<text x="1075" y="670" text-anchor="middle" font-size="13" font-weight="700" fill="#16202b">USB-UART</text>
+<line x1="1075" y1="678" x2="1075" y2="712" stroke="#16202b" stroke-width="3"/>
+<text x="1075" y="730" text-anchor="middle" font-size="13" fill="#16202b">5 V USB charger (power)</text>
+<line x1="40" y1="712" x2="72" y2="712" stroke="#0b63c4" stroke-width="3"/>
+<text x="82" y="717" fill="#16202b" font-size="14">Scope SPI: radio clocks it out, 25 frames/s (SPI mode 2)</text>
+<line x1="40" y1="736" x2="72" y2="736" stroke="#6a3fb5" stroke-width="3"/>
+<text x="82" y="741" fill="#16202b" font-size="14">CNT RX / TX looped back through 2 × 470 Ω</text>
+<line x1="40" y1="760" x2="72" y2="760" stroke="#8a939c" stroke-width="3" stroke-dasharray="7 6"/>
+<text x="82" y="765" fill="#16202b" font-size="14">DATA1: wired as on mm5agm's board, optional</text>
+<line x1="40" y1="784" x2="72" y2="784" stroke="#c8231e" stroke-width="3"/>
+<text x="82" y="789" fill="#16202b" font-size="14">Pins 1, 7, 9 (PTT), 10, 13: never to the board</text>
+<text x="40" y="828" fill="#5b6570" font-size="13">Pin positions on the socket: check the ACC drawing in the FTDX10 manual. Plug / unplug only with the radio's power supply off.</text>
+<text x="40" y="848" fill="#5b6570" font-size="13">github.com/Eugen68/FTDX10_FTX-1_Network_Remote · use at your own risk</text>
+</svg>
