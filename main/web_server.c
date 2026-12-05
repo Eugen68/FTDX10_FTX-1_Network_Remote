@@ -22,6 +22,8 @@
 #include "esp_https_server.h"
 #include "https_identity.h"
 #include "adpcm.h"
+#include "opus_pack.h"
+#include "opus_stream.h"
 #include "http_chunk.h"
 #include "stream_backlog.h"
 #include "tcp_queue.h"
@@ -126,6 +128,7 @@ typedef struct {
     uint8_t decim;              // 1 = as the radio sends it
     uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise fmt.channels
     bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
+    bool opus;                  // ?codec=opus: Opus packets (opus_pack.h), half the data of ADPCM at 16 kHz mono
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
@@ -139,6 +142,11 @@ static adpcm_state_t s_adpcm_state[ADPCM_MAX_CHANNELS];
 static uint8_t *s_adpcm_out;           // PSRAM, one encoded chunk (after CHUNK_HEAD); allocated at the first ADPCM stream
 // A chunk of 16-bit samples (any channel count) as one block: 4 bits a sample plus the largest header
 #define ADPCM_OUT_BYTES (ADPCM_HEADER_BYTES(ADPCM_MAX_CHANNELS) + STREAM_CHUNK_BYTES / 4 + 1)
+// Opus: a chunk holds OPUS_CHUNK_FRAMES packets of 20 ms; a constant 48 kbit/s packet is 120 bytes, the cap leaves room
+#define OPUS_CHUNK_FRAMES 2
+#define OPUS_PACKET_CAP   400
+#define OPUS_OUT_BYTES    (OPUS_CHUNK_FRAMES * (OPUS_PACK_HEAD + OPUS_PACKET_CAP))
+static uint8_t *s_opus_out;            // PSRAM, one chunk of packets (after CHUNK_HEAD); allocated at the first Opus stream
 
 // Stream diagnostics: written only by stream_task, read (racy but harmless) by status_handler
 #define SLOW_SEND_US 100000   // a chunk send that blocks this long means TCP/Wi-Fi back-pressure
@@ -150,6 +158,7 @@ static volatile uint32_t s_st_overflows;    // times it filled up and the oldest
 static volatile uint32_t s_st_backlog_max_ms;   // most audio seen waiting in the TCP send buffer
 static volatile uint32_t s_st_net_drop_ms;      // audio skipped because the network was not taking it
 static volatile uint32_t s_st_stuck_ends;       // streams ended because the link stayed stuck (since boot)
+static const char *volatile s_st_codec = "pcm"; // the last stream's codec: pcm, adpcm, opus or wav
 
 // Single reader (USB, core 0) / single sender (network, core 1) byte FIFO, protected by a mutex.
 // The stream is a byte stream of whole frames; dropping is done in whole frames, so the alignment the
@@ -489,6 +498,22 @@ static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *
         for (size_t i = 0; i < frames; ++i) memmove(buf + i * width, buf + i * in_ch * width, width);
         n = frames * width;
     }
+    if (ctx->opus) {
+        // Whole 20 ms frames (stream_task reads them so), each one packet
+        const size_t fb = opus_frame_bytes(ctx->out_rate, ctx->out_channels);
+        uint8_t *out = s_opus_out + CHUNK_HEAD;
+        size_t used = 0;
+        for (size_t off = 0; off + fb <= n; off += fb) {
+            if (used + OPUS_PACK_HEAD + OPUS_PACKET_CAP > OPUS_OUT_BYTES) break;
+            const size_t len = opus_stream_encode((const int16_t *)(void *)(buf + off), out + used + OPUS_PACK_HEAD,
+                                                  OPUS_PACKET_CAP);
+            const size_t put = opus_pack_put(out + used, OPUS_OUT_BYTES - used, len);
+            if (put == 0) return ESP_FAIL;
+            used += put;
+        }
+        if (wire) *wire = used;
+        return send_framed(req, out, used);
+    }
     if (!ctx->adpcm) {
         if (wire) *wire = n;
         return send_framed(req, buf, n);
@@ -506,9 +531,13 @@ static void stream_task(void *arg)
 {
     stream_ctx_t *ctx = (stream_ctx_t *)arg;
     httpd_req_t *req = ctx->req;
+    const bool psram_stack = ctx->opus;   // s_ctx may belong to the next stream once this one is marked ended
     char rate_s[12], ch_s[4], width_s[4];
     const uint32_t frame_bytes = ctx->fmt.channels * ctx->fmt.subframe_size;
-    const uint32_t chunk_bytes = (STREAM_CHUNK_BYTES / frame_bytes) * frame_bytes;
+    // Opus reads whole 20 ms frames (in the radio's channel layout, before the mono pick in send_audio)
+    const uint32_t opus_unit = ctx->opus ? (ctx->out_rate / 50) * frame_bytes : 0;
+    const uint32_t chunk_bytes = ctx->opus ? OPUS_CHUNK_FRAMES * opus_unit
+                                           : (STREAM_CHUNK_BYTES / frame_bytes) * frame_bytes;
 
     httpd_resp_set_type(req, ctx->wav ? "audio/wav" : "application/octet-stream");
     httpd_resp_set_hdr(req, "Cache-Control", "no-store");
@@ -521,6 +550,10 @@ static void stream_task(void *arg)
         httpd_resp_set_hdr(req, "X-Channels", ch_s);
         httpd_resp_set_hdr(req, "X-Bytes-Per-Sample", width_s);   // after decoding, for ADPCM
         if (ctx->adpcm) httpd_resp_set_hdr(req, "X-Codec", "adpcm");
+        if (ctx->opus) {
+            httpd_resp_set_hdr(req, "X-Codec", "opus");
+            httpd_resp_set_hdr(req, "X-Frame-Ms", "20");
+        }
     }
 
     // Audio goes out as soon as it is sent: with Nagle, a chunk waited for the ACK of the one before, which tied
@@ -594,11 +627,12 @@ static void stream_task(void *arg)
             err = ESP_ERR_NO_MEM;
         }
     }
-    ESP_LOGI(TAG, "Stream started (%s, %lu Hz), buffer %u ms in %s", ctx->wav ? "wav" : "pcm",
+    s_st_codec = ctx->wav ? "wav" : ctx->opus ? "opus" : ctx->adpcm ? "adpcm" : "pcm";
+    ESP_LOGI(TAG, "Stream started (%s, %lu Hz), buffer %u ms in %s", s_st_codec,
              (unsigned long)ctx->out_rate, (unsigned)buf_ms,
              (data != NULL && esp_ptr_external_ram(data)) ? "PSRAM" : "internal RAM");
 
-    const uint32_t pace_ms = ctx->adpcm ? STREAM_PACE_ADPCM_MS : STREAM_PACE_MS;
+    const uint32_t pace_ms = (ctx->adpcm || ctx->opus) ? STREAM_PACE_ADPCM_MS : STREAM_PACE_MS;
     size_t pace_bytes = (bytes_per_ms * pace_ms / frame_bytes) * frame_bytes;
     if (pace_bytes > chunk_bytes) pace_bytes = chunk_bytes;
     int64_t last_send_us = 0;
@@ -620,7 +654,12 @@ static void stream_task(void *arg)
             // Too late to be played in the browser: go on with the latest audio
             s_st_net_drop_ms += (uint32_t)(fifo_trim(f, (size_t)bytes_per_ms * STREAM_FIFO_KEEP_MS) / bytes_per_ms);
         }
-        const size_t n = fifo_read(f, s_chunk, chunk_bytes);
+        size_t want = chunk_bytes;
+        if (opus_unit) {
+            const size_t fill = fifo_fill(f);
+            if (fill < want) want = (fill / opus_unit) * opus_unit;   // never part of a frame
+        }
+        const size_t n = want ? fifo_read(f, s_chunk, want) : 0;
         if (n == 0) {
             if (f->reader_done) {
                 break;   // device gone (the FIFO is empty)
@@ -631,8 +670,9 @@ static void stream_task(void *arg)
                 // block of silence about once a second: the failed send ends the task.
                 if (++idle_waits >= KEEPALIVE_IDLE_READS) {
                     idle_waits = 0;
-                    const uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
-                                                                                             : chunk_bytes;
+                    uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
+                                                                                       : chunk_bytes;
+                    if (opus_unit) silence = opus_unit;   // one silent Opus frame
                     memset(s_chunk, 0, silence);
                     err = send_audio(req, ctx, s_chunk, silence, NULL);
                 }
@@ -689,10 +729,17 @@ static void stream_task(void *arg)
              (unsigned long)s_st_chunks, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
              (unsigned long)usb_audio_bus_resets());
 
+    if (psram_stack) {
+        ESP_LOGI(TAG, "Opus stream: %lu bytes of its stack never used", (unsigned long)uxTaskGetStackHighWaterMark(NULL));
+    }
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
     atomic_store(&s_stream_active, false);
-    vTaskDelete(NULL);
+    if (psram_stack) {
+        vTaskDeleteWithCaps(NULL);
+    } else {
+        vTaskDelete(NULL);
+    }
 }
 
 static esp_err_t start_stream(httpd_req_t *req, bool wav)
@@ -726,19 +773,26 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         }
     }
 
-    // Optional ?ch=1 (left channel only) and ?codec=adpcm, for 16-bit audio on /stream.pcm; an older page sends
-    // neither and gets the plain stream
+    // Optional ?ch=1 (left channel only) and ?codec=adpcm or opus, for 16-bit audio on /stream.pcm; an older page
+    // sends neither and gets the plain stream
     uint8_t out_channels = fmt.channels;
-    bool adpcm = false;
+    bool adpcm = false, opus = false;
     if (!wav && fmt.subframe_size == 2 && httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         if (httpd_query_key_value(query, "ch", value, sizeof(value)) == ESP_OK && strcmp(value, "1") == 0) {
             out_channels = 1;
         }
-        if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK && strcmp(value, "adpcm") == 0 &&
-            out_channels <= ADPCM_MAX_CHANNELS) {
-            // Allocated once and kept; without it the stream is plain PCM (and says so: no X-Codec)
-            if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(CHUNK_HEAD + ADPCM_OUT_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            adpcm = s_adpcm_out != NULL;
+        if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK) {
+            // Opus at the rates libopus takes, up to 24 kHz (the encoder's load on the board), one or two channels
+            if (strcmp(value, "opus") == 0 && out_channels <= 2 && opus_rate_ok(out_rate) && out_rate <= 24000) {
+                if (s_opus_out == NULL) s_opus_out = heap_caps_malloc(CHUNK_HEAD + OPUS_OUT_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                opus = s_opus_out != NULL;
+            }
+            // ADPCM as asked, or in place of Opus when it cannot be had (48 kHz): still compressed for a slow link
+            if ((strcmp(value, "adpcm") == 0 || strcmp(value, "opus") == 0) && out_channels <= ADPCM_MAX_CHANNELS) {
+                // Allocated once and kept; without it the stream is plain PCM (and says so: no X-Codec)
+                if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(CHUNK_HEAD + ADPCM_OUT_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+                adpcm = s_adpcm_out != NULL;
+            }
         }
     }
 
@@ -748,6 +802,12 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         return httpd_resp_send(req, "Another client is already streaming", HTTPD_RESP_USE_STRLEN);
     }
 
+    // The encoder belongs to the one stream: set up only once this request has it. Without it: ADPCM (X-Codec says)
+    if (opus && !opus_stream_open(out_rate, out_channels)) {
+        ESP_LOGW(TAG, "Opus encoder unavailable: sending ADPCM");
+        opus = false;
+    }
+
     httpd_req_t *async_req = NULL;
     if (httpd_req_async_handler_begin(req, &async_req) != ESP_OK) {
         atomic_store(&s_stream_active, false);
@@ -755,10 +815,14 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     }
 
     s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
-                            .out_channels = out_channels, .adpcm = adpcm};
+                            .out_channels = out_channels, .adpcm = adpcm && !opus, .opus = opus};
     // TLS record encryption runs in this task, so it needs more stack than plain HTTP
     // Core 1: keep TLS encryption and sending away from Wi-Fi / USB, which run on core 0
-    if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE) != pdPASS) {
+    // Opus: libopus works on the stack (alloca), far more than internal RAM can spare: a PSRAM stack
+    const BaseType_t made = opus ? xTaskCreatePinnedToCoreWithCaps(stream_task, "stream", OPUS_STREAM_STACK, &s_ctx, 5, NULL,
+                                                                   WEB_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT)
+                                 : xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE);
+    if (made != pdPASS) {
         httpd_req_async_handler_complete(async_req);
         atomic_store(&s_stream_active, false);
         return ESP_FAIL;
@@ -944,7 +1008,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     usb_audio_format_t fmt;
     char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends
+              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 96];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends, Opus
     int n;
     if (usb_audio_get_format(&fmt)) {
         n = snprintf(json, sizeof(json),
@@ -985,6 +1049,8 @@ static esp_err_t status_handler(httpd_req_t *req)
                          (unsigned long)ev[i].int_free, (unsigned long)ev[i].int_min);
             }
         }
+        uint32_t opus_avg_us = 0, opus_max_us = 0, opus_bitrate = 0;
+        if (strcmp(s_st_codec, "opus") == 0) opus_stream_stats(&opus_avg_us, &opus_max_us, &opus_bitrate);
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
         n += snprintf(json + n, sizeof(json) - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
@@ -992,7 +1058,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
-                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
+                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"codec\":\"%s\",\"enc_avg_us\":%lu,\"enc_max_us\":%lu,\"kbps\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
@@ -1016,7 +1082,8 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)s_st_max_send_ms,
                       (unsigned long)s_st_buf_ms, (unsigned long)s_st_buf_max_ms, (unsigned long)s_st_overflows,
                       (unsigned long)s_st_backlog_max_ms, (unsigned long)s_st_net_drop_ms,
-                      (unsigned long)s_st_stuck_ends,
+                      (unsigned long)s_st_stuck_ends, s_st_codec, (unsigned long)opus_avg_us, (unsigned long)opus_max_us,
+                      (unsigned long)(opus_bitrate / 1000),
                       (unsigned long)s_st_rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
                       acc.enabled ? "true" : "false", (unsigned long)acc.fps, (unsigned long)acc.frames,

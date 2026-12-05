@@ -1539,6 +1539,13 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
+- **AUDIO → Opus (⅛ data):** the board encodes the receive audio with Opus (libopus, CELT mode, constant
+  32 kbit/s mono, 48 kbit/s for two receivers), half of Compressed and an eighth of PCM: 4 KB/s at 16 kHz on the
+  FTDX10. CELT keeps tones clean (CW, FT8, RTTY), not only voice, with 2.5 ms of codec delay. The page decodes it
+  with the browser's own decoder (WebCodecs: Chrome, Edge, Android Chrome, recent Firefox and Safari); a browser
+  without it does not offer Opus and uses Compressed. Opus works at 16 and 24 kHz; at 48 kHz the board sends
+  Compressed. The decoders (FT8, CW, RTTY) get the decoded audio at the stream's rate. Settings → Audio shows the
+  board's encode time per 20 ms frame (its CPU load).
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About

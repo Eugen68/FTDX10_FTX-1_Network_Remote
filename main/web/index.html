@@ -454,9 +454,10 @@
             <option value="24000">24 kHz</option>
             <option value="48000">48 kHz (full)</option>
           </select>
-          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. The FTDX10 (one receiver) also gets one channel instead of two">
+          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. Opus: half of Compressed, for mobile data (16 or 24 kHz; at 48 kHz the board sends Compressed). The FTDX10 (one receiver) also gets one channel instead of two">
             <option value="pcm">PCM</option>
             <option value="adpcm">Compressed (¼ data)</option>
+            <option value="opus">Opus (⅛ data)</option>
           </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">

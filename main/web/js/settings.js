@@ -130,6 +130,9 @@ function audioDiagRows(d, b) {
       rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck` +
         (b.stuck_ends ? `, ${b.stuck_ends} streams ended (link stuck 4 s)` : '')]);
     }
+    if (b.codec === 'opus') {
+      rows.push(['Board: Opus encoder', `${b.kbps} kbit/s, ${b.enc_avg_us} µs average, ${b.enc_max_us} µs longest per 20 ms`]);
+    }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
   }
   return rows;

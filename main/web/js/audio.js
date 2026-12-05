@@ -364,6 +364,138 @@ function adpcmEncodeMono(state, pcm, out, offset, first) {
   state.predictor = pred;
   state.index = idx;
 }
+// Opus receive stream (?codec=opus, main/opus_pack.h): packets of 20 ms, each after its length (LE16).
+// Returns the whole packets in buf and what is left of a packet that has not fully arrived.
+function opusSplit(buf) {
+  const packets = [];
+  let o = 0;
+  while (buf.length - o >= 2) {
+    const len = buf[o] | (buf[o + 1] << 8);
+    if (len < 1 || len > 1275) return { packets, rest: new Uint8Array(0), bad: true };   // not this format: drop
+    if (buf.length - o - 2 < len) break;
+    packets.push(buf.subarray(o + 2, o + 2 + len));
+    o += 2 + len;
+  }
+  return { packets, rest: buf.slice(o) };
+}
+
+// 48 kHz down to the stream's rate (48000 / factor), per channel: a windowed-sinc low pass below the
+// new Nyquist, then every factor-th sample. The state carries from block to block.
+function makeDecimator(factor, ch) {
+  const TAPS = 24 * factor + 1, mid = (TAPS - 1) / 2, fc = 0.45 / factor;
+  const h = new Float32Array(TAPS);
+  let sum = 0;
+  for (let i = 0; i < TAPS; i++) {
+    const x = i - mid;
+    const sinc = x === 0 ? 2 * fc : Math.sin(2 * Math.PI * fc * x) / (Math.PI * x);
+    h[i] = sinc * (0.42 - 0.5 * Math.cos(2 * Math.PI * i / (TAPS - 1)) + 0.08 * Math.cos(4 * Math.PI * i / (TAPS - 1)));
+    sum += h[i];
+  }
+  for (let i = 0; i < TAPS; i++) h[i] /= sum;
+  const hist = [];
+  for (let c = 0; c < ch; c++) hist.push(new Float32Array(TAPS - 1));
+  let phase = 0;   // input samples to skip before the next output
+  return (planes) => {
+    const n = planes[0].length;
+    const outN = n > phase ? Math.ceil((n - phase) / factor) : 0;
+    const out = [];
+    for (let c = 0; c < ch; c++) {
+      const x = planes[Math.min(c, planes.length - 1)], hs = hist[c];
+      const y = new Float32Array(outN);
+      for (let k = 0, i = phase; k < outN; k++, i += factor) {
+        let acc = 0;
+        for (let t = 0; t < TAPS; t++) {
+          const j = i - t;
+          acc += h[t] * (j >= 0 ? x[j] : hs[TAPS - 1 + j]);
+        }
+        y[k] = acc;
+      }
+      // Keep the last TAPS - 1 input samples
+      if (n >= TAPS - 1) hs.set(x.subarray(n - (TAPS - 1)));
+      else { hs.copyWithin(0, n); hs.set(x, TAPS - 1 - n); }
+      out.push(y);
+    }
+    phase = phase + outN * factor - n;
+    return out;
+  };
+}
+
+// Whether this browser decodes Opus (WebCodecs); the codec selector offers it only then
+const opusSupported = (async () => {
+  try {
+    if (typeof AudioDecoder !== 'function' || typeof EncodedAudioChunk !== 'function') return false;
+    for (const numberOfChannels of [1, 2]) {
+      const r = await AudioDecoder.isConfigSupported({ codec: 'opus', sampleRate: 48000, numberOfChannels });
+      if (!r.supported) return false;
+    }
+    return true;
+  } catch (e) { return false; }
+})();
+
+// Opus stream decoder: push(bytes) resolves to 16-bit PCM at the stream's rate, interleaved, like the ADPCM
+// decoder's. Browsers decode Opus at 48 kHz, asynchronously: push waits (at most OPUS_WAIT_MS) for the packets it
+// gave the decoder, so the audio is not held back by one chunk.
+const OPUS_WAIT_MS = 250;
+function makeOpusDecoder(rate, ch) {
+  const factor = Math.max(1, Math.round(48000 / rate));
+  const decimate = makeDecimator(factor, ch);
+  let buf = new Uint8Array(0), ts = 0, waiting = 0, wake = null, failed = null;
+  let ready = [];
+  const dec = new AudioDecoder({
+    output: (a) => {
+      try {
+        const planes = [];
+        for (let c = 0; c < a.numberOfChannels; c++) {
+          const p = new Float32Array(a.numberOfFrames);
+          a.copyTo(p, { planeIndex: c, format: 'f32-planar' });
+          planes.push(p);
+        }
+        ready.push(decimate(planes));
+      } finally {
+        a.close();
+        if (--waiting <= 0 && wake) { wake(); wake = null; }
+      }
+    },
+    error: (e) => { failed = e; if (wake) { wake(); wake = null; } },
+  });
+  dec.configure({ codec: 'opus', sampleRate: 48000, numberOfChannels: ch });
+  return {
+    async push(bytes) {
+      if (failed) throw failed;
+      const s = opusSplit(concat(buf, bytes));
+      buf = s.rest;
+      for (const p of s.packets) {
+        dec.decode(new EncodedAudioChunk({ type: 'key', timestamp: ts, data: p }));
+        ts += 20000;
+        waiting++;
+      }
+      if (waiting > 0) {
+        await new Promise((resolve) => {
+          wake = resolve;
+          setTimeout(() => { if (wake === resolve) { wake = null; resolve(); } }, OPUS_WAIT_MS);
+        });
+      }
+      if (failed) throw failed;
+      let frames = 0;
+      for (const b of ready) frames += b[0].length;
+      const pcm = new Uint8Array(frames * ch * 2);
+      const view = new DataView(pcm.buffer);
+      let o = 0;
+      for (const b of ready) {
+        for (let i = 0; i < b[0].length; i++) {
+          for (let c = 0; c < ch; c++, o += 2) {
+            const v = Math.max(-1, Math.min(1, b[c][i]));
+            view.setInt16(o, Math.round(v * 32767), true);
+          }
+        }
+      }
+      ready = [];
+      return pcm;
+    },
+    close() { try { dec.close(); } catch (e) {} },
+  };
+}
+
 function makeAdpcmDecoder() {
   let buf = new Uint8Array(0);
   return {
