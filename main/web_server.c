@@ -70,6 +70,11 @@
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
 #define STREAM_MAX_BACKLOG_MS 800
+// The same rule for the board's own buffer: when a send has blocked (the board's Wi-Fi link stalled) and more than
+// this has gathered, only the last STREAM_FIFO_KEEP_MS is kept. Measured on 4G: the buffer reached 1.3 s, all of
+// which went out late afterwards.
+#define STREAM_FIFO_MAX_MS   800
+#define STREAM_FIFO_KEEP_MS  200
 #define TLS_RECORD_BYTES     29      // header, explicit nonce and tag of one AES-GCM record (for the wire rate)
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
 #define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
@@ -303,6 +308,21 @@ static size_t fifo_fill(audio_fifo_t *f)
     const size_t n = f->fill;
     xSemaphoreGive(f->lock);
     return n;
+}
+
+/** Drops the oldest audio, in whole frames, so that at most `keep` bytes are left. Returns the bytes dropped. */
+static size_t fifo_trim(audio_fifo_t *f, size_t keep)
+{
+    keep = (keep / f->frame_bytes) * f->frame_bytes;
+    xSemaphoreTake(f->lock, portMAX_DELAY);
+    size_t drop = 0;
+    if (f->fill > keep) {
+        drop = ((f->fill - keep) / f->frame_bytes) * f->frame_bytes;
+        f->tail = (f->tail + drop) % f->size;
+        f->fill -= drop;
+    }
+    xSemaphoreGive(f->lock);
+    return drop;
 }
 
 static size_t fifo_read(audio_fifo_t *f, uint8_t *dst, size_t max)
@@ -590,6 +610,10 @@ static void stream_task(void *arg)
                 vTaskDelay(ticks ? ticks : 1);
                 continue;
             }
+        }
+        if (fifo_fill(f) > (size_t)bytes_per_ms * STREAM_FIFO_MAX_MS) {
+            // Too late to be played in the browser: go on with the latest audio
+            s_st_net_drop_ms += (uint32_t)(fifo_trim(f, (size_t)bytes_per_ms * STREAM_FIFO_KEEP_MS) / bytes_per_ms);
         }
         const size_t n = fifo_read(f, s_chunk, chunk_bytes);
         if (n == 0) {
