@@ -103,7 +103,13 @@ function audioDiagRows(d, b) {
     rows.push(['Gaps (underruns)', String(d.underruns)]);
     rows.push(['Late reads (> 150 ms)', `${d.slowReads}, longest wait ${Math.round(d.maxReadMs)} ms`]);
     rows.push(['Cushion now', `${Math.round(d.target * 1000)} ms` + (typeof playLead === 'number' ? `, ${Math.round(playLead * 1000)} ms queued` : '')]);
-    rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
+    if (d.engine === 'worklet') {
+      rows.push(['Playout', 'engine: splices, no pitch change']);
+      rows.push(['Cuts / catch-ups / slow-downs', `${d.dropped} / ${d.catchups} / ${d.stretches}`]);
+    } else {
+      if (d.engine) rows.push(['Playout', 'buffers (this browser has no AudioWorklet)']);
+      rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
+    }
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
