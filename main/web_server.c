@@ -893,7 +893,9 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
                 s_hub.opus_stop = false;
                 s_hub.opus_done = false;
                 // Next to the senders on the web core, below the reader; internal stack (SILK's arrays)
-                if (xTaskCreatePinnedToCore(opus_task, "opus", OPUS_TASK_STACK, NULL, 5, NULL, WEB_CORE) == pdPASS) {
+                // One above the senders and httpd (5): every Opus listener waits for this one encoder, while a
+                // sender that waits only delays its own packets (they stay in the packet ring)
+                if (xTaskCreatePinnedToCore(opus_task, "opus", OPUS_TASK_STACK, NULL, 6, NULL, WEB_CORE) == pdPASS) {
                     s_hub.opus_running = true;
                 } else {
                     s_hub.opus_users[m]--;
@@ -1203,15 +1205,21 @@ static unsigned lwip_sockets_used(void)
     return used;
 }
 
+// + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
+#define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
+                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
+                           MAX_LISTENERS * 112)
+
 static esp_err_t status_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
         return ESP_OK;
     }
     usb_audio_format_t fmt;
-    char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 +
-              MAX_LISTENERS * 112];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
+    // About 5.5 KB: in PSRAM, not on the httpd task's stack, which also carries the TLS work
+    char *json = heap_caps_malloc(STATUS_JSON_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (json == NULL) json = malloc(STATUS_JSON_BYTES);
+    if (json == NULL) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
     int n;
     // The audio stream shown under "stream": the asking page's own (?stream=<id>, X-Stream-Id), else the newest
     unsigned long want_id = s_st_last_id;
@@ -1231,14 +1239,14 @@ static esp_err_t status_handler(httpd_req_t *req)
         }
     }
     if (usb_audio_get_format(&fmt)) {
-        n = snprintf(json, sizeof(json),
+        n = snprintf(json, STATUS_JSON_BYTES,
                      "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":true,\"sample_rate\":%lu,\"channels\":%u,\"bits\":%u,\"bytes_per_sample\":%u,\"version\":\"%s\",\"build\":\"%s\"",
                      (unsigned long)fmt.sample_rate, fmt.channels, fmt.bit_resolution, fmt.subframe_size,
                      FTX1_VERSION, build_info_get());
     } else {
-        n = snprintf(json, sizeof(json), "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":false,\"version\":\"%s\",\"build\":\"%s\"", FTX1_VERSION, build_info_get());
+        n = snprintf(json, STATUS_JSON_BYTES, "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":false,\"version\":\"%s\",\"build\":\"%s\"", FTX1_VERSION, build_info_get());
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         acc_scope_stats_t acc;
         acc_scope_get_stats(&acc);
         char acc_reason[2 * sizeof(acc.reason) + 1];
@@ -1270,7 +1278,7 @@ static esp_err_t status_handler(httpd_req_t *req)
             }
         }
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
@@ -1316,11 +1324,11 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)acc.gap_min_ms, (unsigned long)acc.gap_max_ms,
                       (unsigned long)acc.short_run, (unsigned long)acc.resyncs);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         // The Opus encoder of that stream's channel mode: encode time per 20 ms frame over the last 10 s
         opus_stream_stats_t op;
         opus_stream_get_stats(ls_opus_mode, &op);
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"opus\":{\"active\":%s,\"rate\":%lu,\"channels\":%lu,\"bitrate\":%lu,\"complexity\":%lu,"
                       "\"packets\":%lu,\"errors\":%lu,\"dropped\":%lu,\"bytes\":%lu,"
                       "\"enc_avg_us\":%lu,\"enc_max_us\":%lu,\"enc_peak_us\":%lu}",
@@ -1329,15 +1337,15 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)op.errors, (unsigned long)op.dropped, (unsigned long)op.bytes,
                       (unsigned long)op.enc_avg_us, (unsigned long)op.enc_max_us, (unsigned long)op.enc_peak_us);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         // Everyone listening now: the count is a resource guard (CONFIG_RX_STREAM_MAX_LISTENERS)
-        n += snprintf(json + n, sizeof(json) - n, ",\"listeners\":%u,\"max_listeners\":%d,\"listeners_refused\":%lu,"
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"listeners\":%u,\"max_listeners\":%d,\"listeners_refused\":%lu,"
                       "\"listener_list\":[", s_hub.listeners, MAX_LISTENERS, (unsigned long)s_st_refused);
         bool first = true;
-        for (int i = 0; i < MAX_LISTENERS && n > 0 && (size_t)n < sizeof(json); i++) {
+        for (int i = 0; i < MAX_LISTENERS && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
             const listener_stats_t st = s_listeners[i].st;
             if (!st.active) continue;
-            n += snprintf(json + n, sizeof(json) - n,
+            n += snprintf(json + n, STATUS_JSON_BYTES - n,
                           "%s{\"id\":%lu,\"codec\":\"%s\",\"rate\":%lu,\"ch\":%u,\"age_s\":%lu,\"chunks\":%lu,"
                           "\"net_drop_ms\":%lu,\"overflows\":%lu}",
                           first ? "" : ",", (unsigned long)st.id, st.codec, (unsigned long)st.rate, st.channels,
@@ -1345,9 +1353,9 @@ static esp_err_t status_handler(httpd_req_t *req)
                           (unsigned long)st.net_drop_ms, (unsigned long)st.overflows);
             first = false;
         }
-        if (n > 0 && (size_t)n < sizeof(json)) n += snprintf(json + n, sizeof(json) - n, "]");
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "]");
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         usb_audio_output_format_t output;
         const bool present = usb_audio_get_output_format(&output);
         char rates[11 * CONFIG_UAC_FREQ_NUM_MAX + 1] = {0};
@@ -1361,11 +1369,11 @@ static esp_err_t status_handler(httpd_req_t *req)
             snprintf(range, sizeof(range), ",\"rate_min\":%lu,\"rate_max\":%lu",
                      (unsigned long)output.rate_min, (unsigned long)output.rate_max);
         }
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx_audio\":{\"present\":%s,\"rates\":[%s],\"channels\":%u,\"bits\":%u,\"mps\":%u%s}}",
                       present ? "true" : "false", rates, output.channels, output.bits, output.mps, range);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const tx_state_t tx = tx_get_state();
         const usb_tx_stats_t audio = usb_audio_tx_stats();
         const usb_tx_transfer_stats_t transfers = usb_audio_tx_transfer_stats();
@@ -1382,7 +1390,7 @@ static esp_err_t status_handler(httpd_req_t *req)
             strcpy(po, "null");
         }
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx\":{\"state\":\"%s\",\"owner\":%lu,\"left_s\":%u,\"reason\":\"%s\","
                       "\"stopping\":%s,\"rx_confirmed\":%s,\"off_attempts\":%u,\"off_error\":%d,"
                       "\"audio_rate\":%u,\"underruns\":%u,\"written_bytes\":%u,"
@@ -1395,7 +1403,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       transfers.pcm_peak, transfers.submit_error,
                       swr, tx.swr_raw, po, tx.po_raw);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const cat_write_stats_t cat = cat_get_write_stats();
         char rejected[CAT_LOG_TEXT_LEN], rejected_json[2 * CAT_LOG_TEXT_LEN + 1], rejected_age[12];
         uint32_t age_s;
@@ -1403,7 +1411,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         json_escape(rejected, rejected_json, sizeof(rejected_json));   // bytes we sent, escaped anyway
         snprintf(rejected_age, sizeof(rejected_age), any_rejected ? "%lu" : "null", (unsigned long)age_s);
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cat_last_rejected\":\"%s\",\"cat_last_rejected_age_s\":%s"
                       ",\"cat_rejected_commands\":%u,\"cat_write\":{\"budget_ms\":%u,\"keyed_poll_budget_ms\":%u,"
                       "\"all\":{\"calls\":%u,\"timeouts\":%u,\"over_budget\":%u,\"max_us\":%u},"
@@ -1413,11 +1421,11 @@ static esp_err_t status_handler(httpd_req_t *req)
                       cat.keyed.calls, cat.keyed.timeouts, cat.keyed.over_budget, cat.keyed.max_us,
                       cat.meters.calls, cat.meters.timeouts, cat.meters.over_budget, cat.meters.max_us);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const ft8_tx_status_t ft8 = ft8_tx_status(0);
         const ft8_audio_stats_t audio = usb_audio_ft8_stats();
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"ft8_tx\":{\"armed\":%s,\"sent\":%u,\"clock\":\"%s\","
                       "\"age_ms\":%" PRId64 ",\"offset_ms\":%" PRId64 ",\"rtt_ms\":%u,\"usb_lead_ms\":%u,"
                       "\"preparing\":%s,\"prepare_ms\":%u,\"reason\":\"%s\",\"audio\":{\"max_task_gap_us\":%u,\"late_threshold_us\":%u",
@@ -1429,31 +1437,31 @@ static esp_err_t status_handler(httpd_req_t *req)
             {"write_failed", audio.write_failed}, {"iso_failed", audio.iso_failed},
             {"iso_short", audio.iso_short}, {"queue_empty", audio.queue_empty},
         };
-        for (size_t i = 0; i < sizeof(events) / sizeof(*events) && n > 0 && (size_t)n < sizeof(json); ++i) {
+        for (size_t i = 0; i < sizeof(events) / sizeof(*events) && n > 0 && (size_t)n < STATUS_JSON_BYTES; ++i) {
             const ft8_audio_event_t event = events[i].event;
-            n += snprintf(json + n, sizeof(json) - n,
+            n += snprintf(json + n, STATUS_JSON_BYTES - n,
                           ",\"%s\":{\"count\":%u,\"first_ms\":%d,\"last_ms\":%d}",
                           events[i].name, event.count, event.count ? event.first_ms : -1,
                           event.count ? event.last_ms : -1);
         }
-        if (n > 0 && (size_t)n < sizeof(json)) {
-            n += snprintf(json + n, sizeof(json) - n, "}}}");
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, "}}}");
         }
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const tx_voice_stats_t voice = tx_voice_stats();
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx_voice\":{\"level_ms\":%u,\"target_ms\":%u,\"underruns\":%u,"
                       "\"dropped_frames\":%u,\"rate_ppm\":%d}}",
                       voice.level_ms, voice.target_ms, voice.underruns, voice.dropped_frames, voice.rate_ppm);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const rigctld_stats_t rigctl = rigctld_stats();
         char last_rejected[2 * sizeof(rigctl.last_rejected) + 1];
         json_escape(rigctl.last_rejected, last_rejected, sizeof(last_rejected));
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"lwip\":{\"sockets_used\":%u,\"socket_limit\":%u},"
                       "\"rigctld\":{\"enabled\":%s,\"listening\":%s,\"port\":%u,"
                       "\"clients\":%u,\"commands\":%u,\"rejected\":%u,\"debug\":%s,\"last_rejected\":\"%s\","
@@ -1466,12 +1474,12 @@ static esp_err_t status_handler(httpd_req_t *req)
                       rigctl.clients + rigctl.listening, rigctl.opened, rigctl.closed,
                       rigctl.accept_errors, rigctl.send_errors, rigctl.send_timeouts);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const yaesu_catd_stats_t yaesu = yaesu_catd_stats();
         char last_rejected[2 * sizeof(yaesu.last_rejected) + 1];
         json_escape(yaesu.last_rejected, last_rejected, sizeof(last_rejected));
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"yaesu_cat\":{\"enabled\":%s,\"listening\":%s,\"port\":%u,\"clients\":%u,"
                       "\"commands\":%u,\"writes\":%u,\"rejected\":%u,\"debug\":%s,\"last_rejected\":\"%s\","
                       "\"opened\":%u,\"closed\":%u,\"accept_errors\":%u,\"send_errors\":%u}}",
@@ -1480,7 +1488,9 @@ static esp_err_t status_handler(httpd_req_t *req)
                       yaesu.debug ? "true" : "false", last_rejected,
                       yaesu.opened, yaesu.closed, yaesu.accept_errors, yaesu.send_errors);
     }
-    return send_json(req, json, n, sizeof(json));
+    const esp_err_t err = send_json(req, json, n, STATUS_JSON_BYTES);
+    free(json);
+    return err;
 }
 
 static esp_err_t tune_post_handler(httpd_req_t *req)

@@ -33,6 +33,11 @@ their codecs); `/status` has `listeners`, `max_listeners`, `listeners_refused` a
 `/status?stream=<id>` (the `X-Stream-Id` the stream answered with) gives that listener's statistics under `stream`.
 TX stays single-user.
 
+One browser plays in at most **4 tabs** at once; a fifth tab says so and waits. A browser keeps only 6
+connections to one host, shared by all its tabs, and each playing tab holds one for its audio: with 6 playing
+tabs, every other request (CAT, `/status`) and the next stream wait forever. For more listeners use other
+browsers or devices. A tab the board refuses (all places taken) asks again after 5 s, then 10, 20, 40 and 60 s.
+
 ## Planned changes in this fork
 
 Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,

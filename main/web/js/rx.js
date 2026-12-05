@@ -292,7 +292,41 @@ refreshAudioDevices();
 try { const r = localStorage.getItem(STREAM_RATE_KEY); if (r) streamRateSel.value = r; } catch (e) {}
 if (!streamRateSel.value) streamRateSel.value = '16000';
 const STREAM_CODEC_KEY = 'ftx1.streamCodec';
-const LISTENERS_FULL_RETRY_MS = 5000;   // the board's listener places were all taken
+const LISTENERS_FULL_RETRY_MS = 5000;   // the board's listener places were all taken: first retry, then doubled
+const LISTENERS_FULL_RETRY_MAX_MS = 60000;
+let listenersFullRetries = 0;
+// A browser keeps at most 6 HTTP/1.1 connections to one host, shared by all its tabs, and each playing tab holds
+// one for its stream. With 6 playing tabs every other request of every tab (CAT, /status) waits forever, and so
+// does the next stream. So at most TAB_STREAMS_MAX tabs of this browser play at once; more listeners need other
+// browsers or devices. The places are Web Locks, which are shared by the tabs of one browser profile.
+const TAB_STREAMS_MAX = 4;
+let tabStreamRelease = null;
+
+async function takeTabStreamPlace() {
+  if (tabStreamRelease || !navigator.locks) return true;
+  for (let i = 0; i < TAB_STREAMS_MAX; i++) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const got = await new Promise((resolve) => {
+      navigator.locks.request('ftx1-stream-' + i, { ifAvailable: true }, (lock) => {
+        resolve(!!lock);
+        return lock ? held : undefined;   // kept until freeTabStreamPlace()
+      }).catch(() => resolve(false));
+    });
+    if (got) { tabStreamRelease = release; return true; }
+  }
+  return false;
+}
+
+function freeTabStreamPlace() {
+  if (tabStreamRelease) { tabStreamRelease(); tabStreamRelease = null; }
+}
+
+function listenersFullDelay() {
+  const ms = Math.min(LISTENERS_FULL_RETRY_MAX_MS, LISTENERS_FULL_RETRY_MS * 2 ** listenersFullRetries);
+  listenersFullRetries++;
+  return ms;
+}
 const streamCodecSel = document.getElementById('streamCodecSel');
 try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
 // Opus needs the browser's own decoder (WebCodecs): the choice is offered only where it exists. If decoding fails
@@ -336,6 +370,14 @@ async function start() {
     const codec = streamCodecSel.value === 'opus' && !streamOpusOpt.disabled ? (opusFailed ? 'adpcm' : 'opus') :
       streamCodecSel.value === 'adpcm' ? 'adpcm' : 'pcm';
     const mono = codec !== 'pcm' && lastCatState?.dual_rx === false;
+    if (!await takeTabStreamPlace()) {
+      if (abort !== myAbort) return;
+      document.getElementById('scopeRateText').textContent =
+        `${TAB_STREAMS_MAX} tabs of this browser already play the audio (use another browser or device)`;
+      if (!isUserStopped) scheduleReconnect(listenersFullDelay());
+      return;
+    }
+    if (abort !== myAbort) return;
     const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(codec === 'opus' ? '16000' : streamRateSel.value) +
       (codec !== 'pcm' ? '&codec=' + codec : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
@@ -347,10 +389,12 @@ async function start() {
         const msg = await res.text().catch(() => '');
         document.getElementById('scopeRateText').textContent = msg || 'The board is full: no more listeners';
       }
-      if (!isUserStopped) scheduleReconnect(full ? LISTENERS_FULL_RETRY_MS : undefined);
+      if (full) freeTabStreamPlace();   // not playing: leave the place to another tab of this browser
+      if (!isUserStopped) scheduleReconnect(full ? listenersFullDelay() : undefined);
       else stop();
       return;
     }
+    listenersFullRetries = 0;
     window.audioStreamId = res.headers.get('X-Stream-Id') || null;   // Settings → Audio asks /status for this stream
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
@@ -561,6 +605,7 @@ function stop() {
   isUserStopped = true;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
+  freeTabStreamPlace();
   if (codecDec) { codecDec.close?.(); codecDec = null; }
   closePlaybackElement();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }

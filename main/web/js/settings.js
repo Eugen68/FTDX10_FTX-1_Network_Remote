@@ -91,7 +91,7 @@ const audioDiagBox = document.createElement('div');
 audioDiagBox.className = 'audio-diag';
 audioDiagBox.innerHTML = '<div class="audio-diag-head">Audio statistics <button type="button" id="audioDiagCopy">Copy</button>' +
   '<span class="audio-diag-copied" id="audioDiagCopied" hidden>Copied</span></div><dl class="settings-about" id="audioDiagList"></dl>';
-let audioDiagTimer = null, audioDiagBoard = null;
+let audioDiagTimer = null, audioDiagBoard = null, audioDiagBoardErr = '';
 
 function audioDiagRows(d, b) {
   const rows = [];
@@ -117,6 +117,7 @@ function audioDiagRows(d, b) {
   }
   const net = navigator.connection;
   if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
+  if (!b && audioDiagBoardErr) rows.push(['Board', `/status: ${audioDiagBoardErr}`]);
   if (b) {
     if (b.listeners !== undefined) {
       const kinds = (b.listenerList || []).map((x) => x.codec).join(', ');
@@ -146,7 +147,12 @@ async function audioDiagLoad() {
     const s = res.ok ? await res.json() : null;
     audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, listeners: s.listeners,
       maxListeners: s.max_listeners, listenerList: s.listener_list } : null;
-  } catch (e) { audioDiagBoard = null; }
+    audioDiagBoardErr = res.ok ? '' : 'HTTP ' + res.status;
+  } catch (e) {
+    audioDiagBoard = null;
+    // Usually: this browser's connections to the board are all taken (6 per host, shared by its tabs)
+    audioDiagBoardErr = e.name === 'TimeoutError' ? 'no answer in 5 s (too many tabs of this browser on the board?)' : e.message;
+  }
   document.getElementById('audioDiagList').replaceChildren(...audioDiagRows(window.audioDiag, audioDiagBoard).flatMap(([k, v]) => {
     const dt = document.createElement('dt');
     dt.textContent = k;
