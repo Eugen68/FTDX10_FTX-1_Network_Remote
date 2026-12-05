@@ -481,8 +481,9 @@ Wi-Fi, passwords and the TX settings cannot be changed from here. While the log 
 ### Recent frequencies (RECENT)
 
 Right of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on
-top (the one you are on now in green). Coming back to one (within 1 kHz) moves it to the top. A click tunes the
-receiver there (the frequency only, the mode is left as it is; on the FTDX10, the VFO the MAIN panel shows), and
+top (the one you are on now in green). Coming back to one (within 1 kHz) moves it to the top. Each one keeps the mode it was used in (not shown; it is in the tooltip,
+and changing the mode while you stay on the newest one updates it). A click tunes the receiver there and sets that
+mode (on the FTDX10, the VFO the MAIN panel shows; a list kept by an earlier version has no mode and tunes only), and
 the small **✕** beside it removes it from the list. The list is kept in this browser. On a phone it sits under
 the meter.
 
