@@ -149,6 +149,8 @@ static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 // the board's resources (CONFIG_RX_STREAM_MAX_LISTENERS), not a feature limit.
 #define MAX_LISTENERS        CONFIG_RX_STREAM_MAX_LISTENERS
 #define LISTENER_STACK       8192    // TLS record encryption runs in the sender, in PSRAM
+#define OPUS_LAG_MAX_MS      300     // the Opus task this far behind the USB audio drops the oldest
+#define OPUS_LAG_KEEP_MS     240     // ... down to this (60 ms, three Opus frames)
 #define OPUS_TASK_CORE       1
 #define OPUS_TASK_PRIO       1
 #define OPUS_TASK_STACK      12288   // SILK keeps some arrays on the stack; internal RAM, only while Opus is used
@@ -375,7 +377,7 @@ static void usb_reader_task(void *arg)
 }
 
 // The Opus task's own load, for /status: per 10 s window, the time spent decimating and in all its work (read,
-// decimate, encode, packets) per 20 ms of audio, and the catch-ups (more than STREAM_FIFO_MAX_MS behind: skipped)
+// decimate, encode, packets) per 20 ms of audio, and the catch-ups (more than OPUS_LAG_MAX_MS behind: skipped)
 typedef struct {
     uint32_t dec_us, busy_us;      // per 20 ms of audio, last window
     uint32_t skips, skipped_ms;    // since the task started
@@ -414,10 +416,11 @@ static void opus_task(void *arg)
                 pk[m] = NULL;
             }
         }
-        // Far behind (the encoder was starved of CPU): go on with the latest audio, the packets show the gap
+        // Behind (the encoder was short of CPU): drop a little early, three frames, rather than 600 ms once it is
+        // far behind; a passing overload then costs a short dropout. The packets' timestamps show the gap.
         uint64_t lost = 0;
-        if (rx_ring_avail(r, pos) > (size_t)s_hub.bytes_per_ms * STREAM_FIFO_MAX_MS) {
-            const size_t skipped = rx_ring_skip(r, &pos, (size_t)s_hub.bytes_per_ms * STREAM_FIFO_KEEP_MS);
+        if (rx_ring_avail(r, pos) > (size_t)s_hub.bytes_per_ms * OPUS_LAG_MAX_MS) {
+            const size_t skipped = rx_ring_skip(r, &pos, (size_t)s_hub.bytes_per_ms * OPUS_LAG_KEEP_MS);
             lost += skipped;
             s_opus_load.skips++;
             s_opus_load.skipped_ms += (uint32_t)(skipped / s_hub.bytes_per_ms);
