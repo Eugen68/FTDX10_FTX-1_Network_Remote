@@ -110,6 +110,9 @@ function audioDiagRows(d, b) {
       if (d.engine) rows.push(['Playout', 'buffers (this browser has no AudioWorklet)']);
       rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
     }
+    if (typeof rxReconnects === 'object' && rxReconnects.count) {
+      rows.push(['Reconnects', `${rxReconnects.count}, ${rxReconnects.stalls} after ${STREAM_STALL_MS / 1000} s without audio`]);
+    }
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
@@ -124,7 +127,8 @@ function audioDiagRows(d, b) {
     rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
     rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
     if (b.backlog_max_ms !== undefined) {
-      rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck`]);
+      rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck` +
+        (b.stuck_ends ? `, ${b.stuck_ends} streams ended (link stuck 4 s)` : '')]);
     }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
   }
