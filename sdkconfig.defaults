@@ -5,6 +5,12 @@ CONFIG_FREERTOS_HZ=1000
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
 # QIO flash: code fetches (Opus encoder) twice as fast as DIO; see platformio.ini
 CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# Larger caches (as in the micro-opus benchmark): the Opus encoder on core 1 shares them with Wi-Fi and TLS on
+# core 0, and with 4 listeners its encode time doubled to tripled. Costs 48 KB of internal RAM (16 KB instruction,
+# 32 KB data). If internal RAM runs short (Settings -> About, "lowest"), remove these three lines.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP_HTTPS_SERVER_ENABLE=y
 # Partitions: partitions.csv (16 MB flash, two 4 MB OTA app slots, NVS where it always was). Changing the
 # table needs one write over the cable (tools/scrie_firmware.bat option 3 keeps the settings); OTA cannot.
