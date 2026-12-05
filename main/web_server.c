@@ -3208,10 +3208,15 @@ static void redirect_server_start(void)
     ESP_LOGI(TAG, "HTTP port 80 redirects to HTTPS");
 }
 
+static bool audio_streaming(void)
+{
+    return s_hub.listeners > 0;
+}
+
 esp_err_t web_server_start(void)
 {
     s_boot_id = esp_random();
-    opus_stream_bench_start();
+    opus_stream_bench_start(audio_streaming);
     if (s_hub.lock == NULL) {
         s_hub.lock = xSemaphoreCreateMutex();
         if (s_hub.lock == NULL) return ESP_ERR_NO_MEM;

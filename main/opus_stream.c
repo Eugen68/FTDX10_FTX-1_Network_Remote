@@ -234,9 +234,18 @@ static void bench_task(void *arg)
     vTaskDelete(NULL);   // Opus's working memory of this task is freed with it
 }
 
+static bool (*s_bench_busy)(void);
+static esp_timer_handle_t s_bench_timer;
+
 static void bench_timer_cb(void *arg)
 {
     (void)arg;
+    // Only on a quiet board: with audio streaming, core 0's TLS and Wi-Fi evict the encoder from the shared cache
+    // and the numbers would not compare (the encoder's live time is in the stream statistics anyway)
+    if (s_bench_busy && s_bench_busy()) {
+        esp_timer_start_once(s_bench_timer, 30 * 1000000ULL);
+        return;
+    }
     // Core 1 at the lowest priority, like the stream's encoder; the stack is internal (SILK uses it), only for the
     // second or so the benchmark runs
     if (xTaskCreatePinnedToCore(bench_task, "opus_bench", 12288, NULL, 1, NULL, 1) != pdPASS) {
@@ -244,13 +253,13 @@ static void bench_timer_cb(void *arg)
     }
 }
 
-void opus_stream_bench_start(void)
+void opus_stream_bench_start(bool (*busy)(void))
 {
-    static esp_timer_handle_t timer;
-    if (timer) return;   // once per boot
+    if (s_bench_timer) return;   // once per boot
+    s_bench_busy = busy;
     const esp_timer_create_args_t args = {.callback = bench_timer_cb, .name = "opus_bench"};
-    if (esp_timer_create(&args, &timer) == ESP_OK) {
-        esp_timer_start_once(timer, (uint64_t)BENCH_DELAY_S * 1000000u);
+    if (esp_timer_create(&args, &s_bench_timer) == ESP_OK) {
+        esp_timer_start_once(s_bench_timer, (uint64_t)BENCH_DELAY_S * 1000000u);
     }
 }
 

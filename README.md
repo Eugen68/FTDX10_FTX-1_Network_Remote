@@ -1585,8 +1585,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   receive audio with Opus (speech mode, 20 ms packets): 16 kHz, 24 kbit/s for MAIN alone, 32 kbit/s for two
   channels (MAIN left, SUB right), about 3-4 KB/s instead of 64 KB/s of 16 kHz stereo PCM. The stereo encoder
   runs on the second core (away from Wi-Fi and TLS) at the lowest priority, at complexity 0. A minute after boot
-  the board measures its own Opus speed once (SILK and CELT, mono and stereo, 1 s of a test signal each) and
-  shows it in Settings → Audio ("Board: Opus bench") and in `/status` under `opus_bench`; it has to stay well
+  (later, once no audio streams) the board measures its own Opus speed once (SILK and CELT, mono and stereo,
+  1 s of a test signal each) and shows it in Settings → Audio ("Board: Opus bench") and in `/status` under `opus_bench`; it has to stay well
   under 20 ms per frame. The browser decodes it itself (WebCodecs), so the choice appears only in
   browsers that can (current Chrome, Edge, Firefox and Safari); if decoding fails, the page goes on with
   Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel

@@ -35,7 +35,7 @@ void opus_stream_note(unsigned mode, uint32_t bytes);
 
 void opus_stream_get_stats(unsigned mode, opus_stream_stats_t *st);
 
-/** Encode time per 20 ms frame at 16 kHz, complexity 0, measured once a minute after boot (SILK / CELT, mono /
+/** Encode time per 20 ms frame at 16 kHz, complexity 0, measured once, a minute after boot or later when no audio streams (SILK / CELT, mono /
  *  stereo), so the board's own Opus speed shows in /status and the serial log: the best of three passes (avg, max)
  *  and the fastest frame (min) */
 #define OPUS_BENCH_CASES 4
@@ -45,6 +45,7 @@ typedef struct {
     uint32_t avg_us[OPUS_BENCH_CASES], max_us[OPUS_BENCH_CASES], min_us[OPUS_BENCH_CASES];
 } opus_bench_t;
 
-void opus_stream_bench_start(void);
+/** `busy` (may be NULL): true while audio streams; the benchmark then waits, 30 s at a time */
+void opus_stream_bench_start(bool (*busy)(void));
 void opus_stream_get_bench(opus_bench_t *b);
 const char *opus_stream_bench_name(unsigned i);
