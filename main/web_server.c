@@ -415,6 +415,15 @@ static void build_wav_header(uint8_t *h, const usb_audio_format_t *fmt)
     put_le32(h + 40, 0xFFFFFFFF);
 }
 
+/** Send without Nagle's wait for the ACK of the previous segment (the audio stream, the TX WebSocket) */
+static void tcp_nodelay(httpd_req_t *req)
+{
+    const int one = 1;
+    if (setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
+        ESP_LOGW(TAG, "TCP_NODELAY not set (errno %d)", errno);
+    }
+}
+
 /** One HTTP chunk in one send. `data` has CHUNK_HEAD bytes free before it and CHUNK_TAIL after it. The first
  *  chunk goes through httpd_resp_send_chunk, which sends the response headers first. */
 static esp_err_t send_framed(httpd_req_t *req, uint8_t *data, size_t n)
@@ -481,10 +490,7 @@ static void stream_task(void *arg)
 
     // Audio goes out as soon as it is sent: with Nagle, a chunk waited for the ACK of the one before, which tied
     // the audio's timing to the round trip (worst on mobile data and a VPN)
-    const int one = 1;
-    if (setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one)) != 0) {
-        ESP_LOGW(TAG, "Stream: TCP_NODELAY not set (errno %d)", errno);
-    }
+    tcp_nodelay(req);
     s_stream_headers_sent = false;
     esp_err_t err = ESP_OK;
     if (ctx->wav) {
@@ -1616,8 +1622,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
             req->sess_ctx = session;
             req->free_ctx = free_tx_session;
             // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
-            const int one = 1;
-            setsockopt(httpd_req_to_sockfd(req), IPPROTO_TCP, TCP_NODELAY, &one, sizeof(one));
+            tcp_nodelay(req);
             ESP_LOGI(TAG, "TX WebSocket authorized");
         }
     } else if (!session) {
