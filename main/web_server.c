@@ -146,6 +146,8 @@ static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 // the board's resources (CONFIG_RX_STREAM_MAX_LISTENERS), not a feature limit.
 #define MAX_LISTENERS        CONFIG_RX_STREAM_MAX_LISTENERS
 #define LISTENER_STACK       8192    // TLS record encryption runs in the sender, in PSRAM
+#define OPUS_TASK_CORE       1
+#define OPUS_TASK_PRIO       1
 #define OPUS_TASK_STACK      12288   // SILK keeps some arrays on the stack; internal RAM, only while Opus is used
 #define RING_MS_SMALL        100     // without PSRAM (internal RAM)
 #define IDLE_POLL_MS         5
@@ -893,9 +895,12 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
                 s_hub.opus_stop = false;
                 s_hub.opus_done = false;
                 // Next to the senders on the web core, below the reader; internal stack (SILK's arrays)
-                // One above the senders and httpd (5): every Opus listener waits for this one encoder, while a
-                // sender that waits only delays its own packets (they stay in the packet ring)
-                if (xTaskCreatePinnedToCore(opus_task, "opus", OPUS_TASK_STACK, NULL, 6, NULL, WEB_CORE) == pdPASS) {
+                // Core 1, lowest priority: core 0 carries Wi-Fi, lwIP, httpd and the TLS of every listener, which
+                // preempted the encoder there until it ran slower than real time (37 ms per 20 ms frame, stereo,
+                // 4 listeners). On core 1 only the USB audio tasks (short, priority 19-20), the ACC scope and
+                // FT8 TX run; they all stay above the encoder, which takes the time they leave.
+                if (xTaskCreatePinnedToCore(opus_task, "opus", OPUS_TASK_STACK, NULL, OPUS_TASK_PRIO, NULL,
+                                            OPUS_TASK_CORE) == pdPASS) {
                     s_hub.opus_running = true;
                 } else {
                     s_hub.opus_users[m]--;

@@ -333,13 +333,17 @@ try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c ===
 // during a stream, this page goes on with the ADPCM stream until it is reloaded.
 let opusFailed = false;
 let codecDec = null;   // the ADPCM or Opus decoder of the running stream
+// Opus is one channel (MAIN) by default: the stereo encoder costs the board about twice the CPU of the mono one
 const streamOpusOpt = streamCodecSel.querySelector('option[value="opus"]');
+const streamOpus2Opt = streamCodecSel.querySelector('option[value="opus2"]');
 opusSupported().then((ok) => {
   streamOpusOpt.hidden = streamOpusOpt.disabled = !ok;
+  if (streamOpus2Opt) streamOpus2Opt.hidden = streamOpus2Opt.disabled = !ok;
   if (!ok) return;
   try {
-    if (localStorage.getItem(STREAM_CODEC_KEY) === 'opus' && streamCodecSel.value !== 'opus') {
-      streamCodecSel.value = 'opus';
+    const saved = localStorage.getItem(STREAM_CODEC_KEY);
+    if ((saved === 'opus' || saved === 'opus2') && streamCodecSel.value !== saved) {
+      streamCodecSel.value = saved;
       if (abort) { stop(); start(); }
     }
   } catch (e) {}
@@ -367,9 +371,10 @@ async function start() {
   try {
     // Compressed: ADPCM or Opus, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores
     // both and sends PCM (no X-Codec). Opus always asks for 16 kHz: its encoder is set up for that rate.
-    const codec = streamCodecSel.value === 'opus' && !streamOpusOpt.disabled ? (opusFailed ? 'adpcm' : 'opus') :
-      streamCodecSel.value === 'adpcm' ? 'adpcm' : 'pcm';
-    const mono = codec !== 'pcm' && lastCatState?.dual_rx === false;
+    const opusSel = (streamCodecSel.value === 'opus' || streamCodecSel.value === 'opus2') && !streamOpusOpt.disabled;
+    const codec = opusSel ? (opusFailed ? 'adpcm' : 'opus') : streamCodecSel.value === 'adpcm' ? 'adpcm' : 'pcm';
+    const mono = (codec !== 'pcm' && lastCatState?.dual_rx === false) ||
+      (codec === 'opus' && streamCodecSel.value !== 'opus2');
     if (!await takeTabStreamPlace()) {
       if (abort !== myAbort) return;
       document.getElementById('scopeRateText').textContent =

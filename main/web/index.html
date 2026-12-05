@@ -457,7 +457,8 @@
           <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. Opus: 16 kHz, 24-32 kbit/s, for a slow link; offered only where the browser can decode it (WebCodecs). The FTDX10 (one receiver) also gets one channel instead of two">
             <option value="pcm">PCM</option>
             <option value="adpcm">Compressed (¼ data)</option>
-            <option value="opus" hidden disabled>Opus (16 kHz, ~1/20 data)</option>
+            <option value="opus" hidden disabled>Opus (16 kHz, ~1/20 data, MAIN only)</option>
+            <option value="opus2" hidden disabled>Opus stereo (MAIN + SUB, more board CPU)</option>
           </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">

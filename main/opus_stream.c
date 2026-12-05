@@ -87,6 +87,7 @@ opus_pkt_t *opus_stream_open(unsigned mode, uint32_t rate)
     opus_encoder_ctl(s->enc, OPUS_SET_VBR(1));
     opus_encoder_ctl(s->enc, OPUS_SET_VBR_CONSTRAINT(1));    // a steady rate for the TCP stream
     opus_encoder_ctl(s->enc, OPUS_SET_SIGNAL(OPUS_SIGNAL_VOICE));
+    opus_encoder_ctl(s->enc, OPUS_SET_MAX_BANDWIDTH(OPUS_BANDWIDTH_WIDEBAND));   // SILK only, never hybrid/CELT
     opus_pkt_init(s->pkt, rate, channels, encode_frame, s);
 
     opus_stream_stats_t *st = &s_st[mode];
