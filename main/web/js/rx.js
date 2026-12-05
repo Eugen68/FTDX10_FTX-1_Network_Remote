@@ -303,6 +303,12 @@ streamRateSel.addEventListener('change', () => {
   if (abort) { stop(); start(); }   // a new rate needs a new stream and a new AudioContext
 });
 
+// No audio for this long (the request or the stream hangs, e.g. after the phone changed its mobile or VPN address,
+// when TCP would wait minutes for the old path): abort and reconnect. The board sends audio or a keep-alive every
+// second, and ends a stream whose link stays stuck for 4 s (STREAM_STUCK_END_US).
+const STREAM_STALL_MS = 4000;
+const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Settings → Audio statistics)
+
 async function start() {
   isUserStopped = false;
   if (txNetworkQuiet) {
@@ -311,6 +317,16 @@ async function start() {
   }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const myAbort = abort = new AbortController();
+  let lastData = performance.now();
+  const watchdog = pageInterval(() => {
+    if (abort !== myAbort) { clearPageInterval(watchdog); return; }
+    if (performance.now() - lastData > STREAM_STALL_MS) {
+      clearPageInterval(watchdog);
+      rxReconnects.stalls++;
+      console.warn('Audio stream: no data for ' + STREAM_STALL_MS / 1000 + ' s, reconnecting');
+      myAbort.abort();
+    }
+  }, 500);
   btnPlay.textContent = 'PWR OFF / STOP';
   btnPlay.classList.add('running');
   try {
@@ -403,6 +419,7 @@ async function start() {
       const { done, value } = await reader.read();
       if (done) break;
       const tGot = performance.now();
+      lastData = tGot;
       const readMs = tGot - tRead;
       diag.chunks++;
       if (readMs > diag.maxReadMs) diag.maxReadMs = readMs;
@@ -494,6 +511,8 @@ async function start() {
     }
   } catch (e) {
     if (e.name !== 'AbortError') console.error('Stream error:', e);
+  } finally {
+    clearPageInterval(watchdog);
   }
 
   if (abort !== myAbort) return;   // replaced by a newer stream (e.g. the rate was changed)
@@ -514,6 +533,7 @@ function scheduleReconnect() {
         return;
       }
       console.log('Reconnecting audio stream...');
+      rxReconnects.count++;
       start();
     }
   }, 500);

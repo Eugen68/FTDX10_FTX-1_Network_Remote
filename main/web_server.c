@@ -70,6 +70,9 @@
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
 #define STREAM_MAX_BACKLOG_MS 800
+// A link stuck that long ends the stream (as the 5 s send timeout did before audio was skipped): the page then
+// reconnects, also from a new mobile or VPN address
+#define STREAM_STUCK_END_US  (4 * 1000 * 1000)
 // The same rule for the board's own buffer: when a send has blocked (the board's Wi-Fi link stalled) and more than
 // this has gathered, only the last STREAM_FIFO_KEEP_MS is kept. Measured on 4G: the buffer reached 1.3 s, all of
 // which went out late afterwards.
@@ -146,6 +149,7 @@ static volatile uint32_t s_st_buf_max_ms;   // most audio held in it (how long t
 static volatile uint32_t s_st_overflows;    // times it filled up and the oldest audio was dropped
 static volatile uint32_t s_st_backlog_max_ms;   // most audio seen waiting in the TCP send buffer
 static volatile uint32_t s_st_net_drop_ms;      // audio skipped because the network was not taking it
+static volatile uint32_t s_st_stuck_ends;       // streams ended because the link stayed stuck (since boot)
 
 // Single reader (USB, core 0) / single sender (network, core 1) byte FIFO, protected by a mutex.
 // The stream is a byte stream of whole frames; dropping is done in whole frames, so the alignment the
@@ -601,6 +605,7 @@ static void stream_task(void *arg)
     uint64_t sent_bytes = 0, sent_audio_ms = 0;    // on the wire so far, for the backlog in ms
     const int fd = httpd_req_to_sockfd(req);
     uint32_t idle_waits = 0;
+    int64_t stuck_since_us = 0;
     while (err == ESP_OK) {
         // Wait until a paced chunk has gathered (or its time has come), then send what is there
         if (last_send_us && !f->reader_done && fifo_fill(f) < pace_bytes) {
@@ -644,8 +649,15 @@ static void stream_task(void *arg)
         }
         if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
             s_st_net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
+            if (stream_stuck_too_long(&stuck_since_us, true, t0, STREAM_STUCK_END_US)) {
+                s_st_stuck_ends++;
+                ESP_LOGW(TAG, "Stream link stuck for %d s: ending it", STREAM_STUCK_END_US / 1000000);
+                err = ESP_ERR_TIMEOUT;
+                break;
+            }
             continue;
         }
+        stream_stuck_too_long(&stuck_since_us, false, t0, STREAM_STUCK_END_US);
         size_t wire = 0;
         err = send_audio(req, ctx, s_chunk, n, &wire);
         sent_bytes += wire + TLS_RECORD_BYTES;
@@ -932,7 +944,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     usb_audio_format_t fmt;
     char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip
+              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends
     int n;
     if (usb_audio_get_format(&fmt)) {
         n = snprintf(json, sizeof(json),
@@ -980,7 +992,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
-                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
+                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
@@ -1004,6 +1016,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)s_st_max_send_ms,
                       (unsigned long)s_st_buf_ms, (unsigned long)s_st_buf_max_ms, (unsigned long)s_st_overflows,
                       (unsigned long)s_st_backlog_max_ms, (unsigned long)s_st_net_drop_ms,
+                      (unsigned long)s_st_stuck_ends,
                       (unsigned long)s_st_rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
                       acc.enabled ? "true" : "false", (unsigned long)acc.fps, (unsigned long)acc.frames,
