@@ -502,7 +502,7 @@ link) and are kept in that browser:
 - **Page:** the VFO display font (*board*), **Reset UI settings**.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
   Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
-  wait for data, the cushion, skipped blocks and catch-ups, the received rate, this device's audio clock and output
+  wait for data, the cushion, the playout engine with its cuts, catch-ups and slow-downs, the received rate, this device's audio clock and output
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
@@ -1527,6 +1527,14 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
   once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
   instead of a click.
+- **Playout engine:** the receive audio is played by an AudioWorklet on the browser's audio thread, from its own
+  4 s buffer, instead of one scheduled buffer per block. It keeps the cushion without changing the pitch: after a
+  burst it catches up by leaving out a few milliseconds at a time where the waveform repeats (WSOLA), crossfaded,
+  instead of playing 2 % faster; a burst far beyond the cushion is cut at once with a 5 ms crossfade, keeping the
+  newest audio; a sound card whose clock runs faster than the stream (common on phones) is slowed the same way by
+  repeating a few milliseconds, instead of running dry and leaving a gap. A gap still fades out and in. Settings →
+  Audio shows **Playout** and the count of cuts, catch-ups and slow-downs. A browser without AudioWorklet falls
+  back to the old scheduling. The decoders (FT8, CW, RTTY), the recorder and the squelch still get every sample.
 - **AUDIO → Compressed (¼ data):** the board sends the receive audio as IMA ADPCM (4 bits a sample instead of 16),
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
