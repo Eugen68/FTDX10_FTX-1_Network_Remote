@@ -63,6 +63,8 @@ wl_result_t wl_classify_other(int status, const char *body, bool v2, char *why, 
 
 /** The station profiles of a station list answer as "id call (name); ..." Count, or -1 if none parse. */
 int wl_format_stations(const char *body, bool v2, char *out, size_t cap);
+/** The station profiles as a JSON array [{"id","call","name"},...] (as many as fit). Count, -1 if no list. */
+int wl_stations_json(const char *body, bool v2, char *out, size_t cap);
 /** The scopes a v2 token lacks of station:read, qso:write and radio:write, comma separated ("" = none) */
 void wl_token_missing_scopes(const char *body, char *out, size_t cap);
 

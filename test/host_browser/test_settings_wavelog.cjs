@@ -10,7 +10,8 @@ const state = (cfg) => ({ enabled: true, configured: true, radio_push: true, qso
   radio: { ok: true, age: 12, why: '', pushes: 7 }, qso: { ok: false, age: 30, call: 'YO9VA', why: 'no connection to Wavelog', sent: 3,
   failed: 1, received: 6 }, test: { busy: false, age: -1, result: '' }, qsy: { on: true, port: 54321, count: 1, refused: 0, age: 40,
   last: '14074000 Hz PKTUSB from 192.168.1.5' }, ws: { on: false, port: 0, clients: 0 }, udp: { on: true, port: 2333, count: 4 },
-  listen_err: '', cfg });
+  listen_err: '', cfg, stations: cfg ? [{ id: '3', call: 'YO9VA', name: 'Home' }, { id: '7', call: 'YO9VA/P', name: 'Portable' }] : null,
+  stations_busy: false, stations_age: 1, stations_err: '' });
 const adminCfg = { enabled: true, radio_push: true, qso_upload: true, verify: true, url: 'https://log.example.com/index.php', key_set: true,
   key_hint: 'c123', key_v2: false, station: '3', radio: 'FTX-1', qsy_on: true, qsy_port: 54321, ws_on: false, ws_port: 54322, udp_on: true,
   udp_port: 2333, allow: '192.168.1.0/24' };
@@ -74,7 +75,12 @@ async function run(role) {
     assert.match(await page.evaluate(() => wlForm.elements.key.placeholder), /…c123/);
     assert.equal(await page.evaluate(() => wlForm.elements.ws_on.checked), false);
     // A poll does not overwrite what the admin is typing
-    await page.fill('input[name="station"]', '7');
+    // The station list from the board, the saved one selected; a station picked is kept over the refreshes
+    assert.equal(await page.evaluate(() => wlForm.elements.station.value), '3');
+    assert.deepEqual(await page.evaluate(() => [...wlForm.elements.station.options].map((o) => o.textContent)),
+      ['—', 'Home · YO9VA · id 3', 'Portable · YO9VA/P · id 7']);
+    assert.ok(posts.some(x => x.path === '/wavelog/op' && JSON.parse(x.body).op === 'stations'), 'the list is asked for');
+    await page.selectOption('select[name="station"]', '7');
     await page.waitForTimeout(3500);
     assert.equal(await page.evaluate(() => wlForm.elements.station.value), '7');
     await page.check('input[name="ws_on"]');
@@ -94,7 +100,7 @@ async function run(role) {
     assert.equal(JSON.parse(posts.filter(x => x.path === '/wavelog')[2].body).key, 'newkey99');
     await page.click('#wlTest');
     await page.waitForFunction(() => /Testing/.test(document.getElementById('wlInfo').textContent));
-    assert.equal(JSON.parse(posts.find(x => x.path === '/wavelog/op').body).op, 'test');
+    assert.ok(posts.some(x => x.path === '/wavelog/op' && JSON.parse(x.body).op === 'test'));
   }
   assert.deepEqual(errors, []);
   await browser.close();

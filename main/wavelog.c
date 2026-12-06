@@ -47,7 +47,8 @@ static const char *TAG = "wavelog";
 #define WL_BODY_BYTES     (WL_ADIF_MAX * 2 + 256)
 #define WL_UDP_BYTES      4096
 #define WL_QSO_POST_MAX   8192          // POST /wavelog/qso: ADIF text, one or more records
-#define WL_STATUS_BYTES   2048
+#define WL_STATUS_BYTES   4096
+#define WL_STATIONS_BYTES 1536          // the station profiles as JSON (about 25)
 #define WL_WS_MAX_CLIENTS 3
 #define WL_QSY_CTRL_PORT  (ESP_HTTPD_DEF_CTRL_PORT + 3)   // + 0 redirect, + 1 HTTPS, + 2 ACC page
 #define WL_WS_CTRL_PORT   (ESP_HTTPD_DEF_CTRL_PORT + 4)
@@ -69,6 +70,11 @@ typedef struct {
     bool test_req, test_busy;
     int64_t test_ms;
     char test_result[360];
+    // Station profiles from Wavelog (for the page's list; admin only)
+    bool stations_req, stations_busy;
+    int64_t stations_ms;
+    char *stations;            // JSON array, "" before the first answer
+    char stations_err[200];
     // Radio status
     wl_radio_t radio_sent;     // the last one Wavelog accepted
     int64_t radio_ok_ms, radio_try_ms, radio_next_ms;
@@ -332,6 +338,52 @@ static void tls_hint(const wl_cfg_t *cfg, int status, char *why, size_t size)
     snprintf(why + n, size - n, " (or its certificate is not trusted: a self-signed one needs \"Check the certificate\" off)");
 }
 
+/* Keep the station list of the answer in c->resp for the page; false if there is none */
+static bool keep_stations(wl_ctx_t *c, bool v2)
+{
+    char *list = psram_calloc(1, WL_STATIONS_BYTES);
+    if (!list) return false;
+    const int n = wl_stations_json(c->resp.buf, v2, list, WL_STATIONS_BYTES);
+    lock();
+    if (n >= 0) {
+        memcpy(c->stations, list, strlen(list) + 1);
+        c->stations_err[0] = '\0';
+    } else {
+        snprintf(c->stations_err, sizeof(c->stations_err), "No station profile in Wavelog's answer (key refused?)");
+    }
+    c->stations_ms = now_ms();
+    unlock();
+    free(list);
+    return n >= 0;
+}
+
+/* The station profiles only (the page's list), without the token check of the test */
+static void fetch_stations(wl_ctx_t *c, const wl_cfg_t *cfg)
+{
+    char url[WL_URL_MAX + WL_KEY_MAX + 32], why[200] = "";
+    const bool v2 = wl_key_is_v2(cfg->key);
+    if (!cfg->url[0] || !cfg->key[0]) {
+        snprintf(why, sizeof(why), "Set the Wavelog URL and the API key first");
+    } else if (wl_build_url(url, sizeof(url), cfg->url, cfg->key, WL_EP_STATIONS) < 0) {
+        snprintf(why, sizeof(why), "The URL and key do not fit");
+    } else {
+        const int st = http_do(c, cfg, HTTP_METHOD_GET, url, NULL);
+        if (wl_classify_other(st, c->resp.buf, v2, why, sizeof(why)) != WL_OK) {
+            tls_hint(cfg, st, why, sizeof(why));
+        } else {
+            why[0] = '\0';
+            keep_stations(c, v2);
+        }
+    }
+    lock();
+    if (why[0]) {
+        snprintf(c->stations_err, sizeof(c->stations_err), "%s", why);
+        c->stations_ms = now_ms();
+    }
+    c->stations_busy = false;
+    unlock();
+}
+
 static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
 {
     char url[WL_URL_MAX + WL_KEY_MAX + 32], why[200], out[sizeof(c->test_result)];
@@ -361,6 +413,7 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
         snprintf(out, sizeof(out), "Station list failed: %s", why);
         goto done;
     }
+    keep_stations(c, v2);
     char stations[240];
     const int n = wl_format_stations(c->resp.buf, v2, stations, sizeof(stations));
     if (n < 0) {
@@ -812,6 +865,8 @@ static void worker(void *arg)
         c->cfg_changed = false;
         const bool test = c->test_req;
         c->test_req = false;
+        const bool stations = c->stations_req;
+        c->stations_req = false;
         unlock();
 
         if (c->udp_fd >= 0 && (!cfg.udp_on || c->udp_port_running != cfg.udp_port)) udp_close(c);
@@ -821,6 +876,7 @@ static void worker(void *arg)
             memset(&c->radio_sent, 0, sizeof(c->radio_sent));
         }
         if (test) run_test(c, &cfg);
+        if (stations) fetch_stations(c, &cfg);
         radio_step(c, &cfg, force);
         qso_step(c, &cfg);
         if (c->http && now_ms() - c->http_last_ms > WL_IDLE_CLOSE_MS) http_close(c);
@@ -878,7 +934,8 @@ esp_err_t wavelog_start(void)
     c->body = psram_calloc(1, WL_BODY_BYTES);
     c->adif = psram_calloc(1, WL_ADIF_MAX + 1);
     c->udp_buf = psram_calloc(1, WL_UDP_BYTES);
-    if (!c->resp.buf || !c->body || !c->adif || !c->udp_buf) return ESP_ERR_NO_MEM;
+    c->stations = psram_calloc(1, WL_STATIONS_BYTES);
+    if (!c->resp.buf || !c->body || !c->adif || !c->udp_buf || !c->stations) return ESP_ERR_NO_MEM;
     if (xTaskCreatePinnedToCoreWithCaps(worker, "wavelog", WL_TASK_STACK, NULL, WL_TASK_PRIO, &c->task,
                                         tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         return ESP_ERR_NO_MEM;
@@ -903,13 +960,13 @@ static esp_err_t send_status(httpd_req_t *req, bool admin)
 {
     wl_ctx_t *c = s_wl;
     char *out = psram_calloc(1, WL_STATUS_BYTES);
-    char *tmp = psram_calloc(1, 4 * 400);
+    char *tmp = psram_calloc(1, 5 * 400);
     if (!out || !tmp) {
         free(out);
         free(tmp);
         return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "Out of memory");
     }
-    char *radio_why = tmp, *qso_why = tmp + 400, *test = tmp + 800, *misc = tmp + 1200;
+    char *radio_why = tmp, *qso_why = tmp + 400, *test = tmp + 800, *misc = tmp + 1200, *stations_err = tmp + 1600;
     char cfg_json[WL_CFG_OUT_BYTES] = "null";
     int ws_clients = 0;
     lock();
@@ -918,6 +975,7 @@ static esp_err_t send_status(httpd_req_t *req, bool admin)
     wl_json_escape(qso_why, 400, c->qso_why);
     wl_json_escape(test, 400, c->test_result);
     wl_json_escape(misc, 400, c->listen_err);
+    wl_json_escape(stations_err, 400, c->stations_err);
     if (admin && wl_cfg_format(cfg, cfg_json, sizeof(cfg_json)) < 0) snprintf(cfg_json, sizeof(cfg_json), "null");
     httpd_handle_t ws = c->ws_srv;
     unlock();
@@ -937,7 +995,8 @@ static esp_err_t send_status(httpd_req_t *req, bool admin)
         "\"test\":{\"busy\":%s,\"age\":%d,\"result\":\"%s\"},"
         "\"qsy\":{\"on\":%s,\"port\":%u,\"count\":%u,\"refused\":%u,\"age\":%d,\"last\":\"%s\"},"
         "\"ws\":{\"on\":%s,\"port\":%u,\"clients\":%d},\"udp\":{\"on\":%s,\"port\":%u,\"count\":%u},"
-        "\"listen_err\":\"%s\",\"cfg\":%s}",
+        "\"listen_err\":\"%s\",\"cfg\":%s,\"stations\":%s,\"stations_busy\":%s,\"stations_age\":%d,"
+        "\"stations_err\":\"%s\"}",
         jb(cfg->enabled), jb(configured(cfg) && cfg->station[0]), jb(cfg->radio_push), jb(cfg->qso_upload),
         c->queue.count, (unsigned)WL_QUEUE_MAX, c->queue.dropped,
         jb(c->radio_ok), age_s(c->radio_ok_ms), radio_why, c->radio_pushes,
@@ -945,7 +1004,8 @@ static esp_err_t send_status(httpd_req_t *req, bool admin)
         jb(c->test_busy), age_s(c->test_ms), test,
         jb(c->qsy_srv != NULL), c->qsy_port_running, c->qsy_count, c->qsy_refused, age_s(c->qsy_ms), c->qsy_last,
         jb(c->ws_srv != NULL), c->ws_port_running, ws_clients, jb(c->udp_fd >= 0), c->udp_port_running, c->udp_count,
-        misc, cfg_json);
+        misc, cfg_json, admin && c->stations && c->stations[0] ? c->stations : "null", jb(c->stations_busy),
+        age_s(c->stations_ms), admin ? stations_err : "");
     unlock();
     esp_err_t err;
     if (n < 0 || n >= WL_STATUS_BYTES) {
@@ -1050,7 +1110,8 @@ out:
     return err;
 }
 
-/* POST /wavelog/op {"op":"test"|"retry"|"clear"}: test (admin), retry now (operator), empty the queue (admin) */
+/* POST /wavelog/op {"op":"test"|"stations"|"retry"|"clear"}: test or reload the station list (admin), retry now
+ * (operator), empty the queue (admin) */
 static esp_err_t op_handler(httpd_req_t *req)
 {
     web_user_t who;
@@ -1067,6 +1128,9 @@ static esp_err_t op_handler(httpd_req_t *req)
         s_wl->test_req = true;
         s_wl->test_busy = true;
         snprintf(s_wl->test_result, sizeof(s_wl->test_result), "Testing ...");
+    } else if (!strcmp(op, "stations") && admin) {
+        s_wl->stations_req = true;
+        s_wl->stations_busy = true;
     } else if (!strcmp(op, "retry")) {
         for (unsigned i = 0; i < s_wl->queue.count; ++i) s_wl->queue.e[(s_wl->queue.head + i) % WL_QUEUE_MAX].due_ms = 0;
         s_wl->radio_next_ms = 0;

@@ -102,6 +102,18 @@ static void test_classify(void)
                               sizeof(s)) == 1);
     assert(!strcmp(s, "3 DL1X (Home)"));
     assert(wl_format_stations("{\"status\":\"failed\"}", false, s, sizeof(s)) < 0);
+    char js[256];
+    assert(wl_stations_json("[{\"station_profile_name\":\"Home \\\"A\\\"\",\"station_callsign\":\"YO9VA\",\"station_id\":\"1\"},"
+                            "{\"station_id\":\"x\"},{\"station_id\":\"12\",\"station_callsign\":\"YO9VA/P\"}]", false, js,
+                            sizeof(js)) == 2);
+    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"Home \\\"A\\\"\"},"
+                       "{\"id\":\"12\",\"call\":\"YO9VA/P\",\"name\":\"\"}]"));
+    assert(wl_stations_json("{\"data\":[{\"id\":3,\"name\":\"H\",\"callsign\":\"DL1X\"}],\"error\":null}", true, js,
+                            sizeof(js)) == 1 && !strcmp(js, "[{\"id\":\"3\",\"call\":\"DL1X\",\"name\":\"H\"}]"));
+    assert(wl_stations_json("[]", false, js, sizeof(js)) == 0 && !strcmp(js, "[]"));
+    assert(wl_stations_json("{\"status\":\"failed\"}", false, js, sizeof(js)) < 0);
+    assert(wl_stations_json("[{\"station_id\":\"1\",\"station_callsign\":\"YO9VA\"},{\"station_id\":\"2\"}]", false, js, 40) == 1);
+    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"\"}]"));
     wl_token_missing_scopes("{\"data\":{\"scopes\":[\"station:read\",\"qso:write\"]}}", s, sizeof(s));
     assert(!strcmp(s, "radio:write"));
     wl_token_missing_scopes("{\"data\":{\"scopes\":[\"station:read\",\"qso:write\",\"radio:write\"]}}", s, sizeof(s));

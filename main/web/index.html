@@ -167,8 +167,9 @@
           <label>API key <input type="password" name="key" class="wl-key" maxlength="96" autocomplete="off"
                  title="Wavelog: account menu → API keys (read/write), or a v2 token (wl2_…). Empty: keep the stored one"></label>
           <label><input type="checkbox" name="key_clear"> Remove the key</label>
-          <label>Station id <input type="text" name="station" maxlength="10" pattern="[0-9]*" style="width:5em"
-                 title="The station profile's id (Test lists them)"></label>
+          <label title="The station profile QSOs are logged to (Wavelog's list)">Station
+            <select name="station" class="wl-station"><option value="">—</option></select>
+            <button type="button" id="wlStationsReload" title="Load the station profiles from Wavelog again">↻</button></label>
           <label>Radio name <input type="text" name="radio" maxlength="32" title="The radio's name in Wavelog"></label>
           <label title="Off for a Wavelog with a self-signed certificate (as WaveLogGate)"><input type="checkbox" name="verify"> Check the certificate</label>
         </fieldset>

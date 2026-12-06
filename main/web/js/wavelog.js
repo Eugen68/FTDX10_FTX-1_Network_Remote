@@ -12,6 +12,25 @@ const WL_BOOLS = ['enabled', 'radio_push', 'qso_upload', 'verify', 'qsy_on', 'ws
 const WL_PORTS = ['qsy_port', 'ws_port', 'udp_port'];
 const WL_TEXTS = ['url', 'station', 'radio', 'allow'];
 let wlFormFilled = false;
+let wlStationsKey = '';
+const wlStation = wlForm.elements.station;
+
+// The station list from Wavelog (the board fetches it: the key stays on the board). The saved id stays selectable
+// even when Wavelog cannot be reached; what the admin picked is kept across the 3 s refreshes.
+function wlStationsShow(d, saved) {
+  const list = Array.isArray(d.stations) ? d.stations : [];
+  const keep = saved !== undefined ? saved : wlStation.value;
+  const key = JSON.stringify(list) + '|' + keep;
+  if (key === wlStationsKey) return;
+  wlStationsKey = key;
+  const opts = [new Option('—', '')];
+  for (const s of list) opts.push(new Option(`${s.name || '(no name)'} · ${s.call || '?'} · id ${s.id}`, s.id));
+  if (keep && !list.some((s) => s.id === keep)) {
+    opts.push(new Option(`id ${keep} (saved${d.stations ? ', not in Wavelog\'s list' : ''})`, keep));
+  }
+  wlStation.replaceChildren(...opts);
+  wlStation.value = keep;
+}
 
 function wlAge(s) {
   if (s < 0) return 'never';
@@ -59,16 +78,31 @@ function wlShow(d) {
     const f = wlForm.elements;
     WL_BOOLS.forEach((k) => { f[k].checked = !!d.cfg[k]; });
     WL_PORTS.forEach((k) => { f[k].value = d.cfg[k]; });
-    WL_TEXTS.forEach((k) => { f[k].value = d.cfg[k] || ''; });
+    WL_TEXTS.forEach((k) => { if (k !== 'station') f[k].value = d.cfg[k] || ''; });
     f.key.value = '';
     f.key_clear.checked = false;
     f.key.placeholder = d.cfg.key_set ? `stored (…${d.cfg.key_hint}${d.cfg.key_v2 ? ', v2' : ''})` : 'not set';
+    wlStationsShow(d, d.cfg.station || '');
     wlFormFilled = true;
+  } else if (admin) {
+    wlStationsShow(d);
+  }
+  if (admin) {
+    const reload = document.getElementById('wlStationsReload');
+    reload.disabled = !!d.stations_busy;
+    wlStation.title = d.stations_busy ? 'Loading the station profiles …'
+      : d.stations_err ? 'Station list: ' + d.stations_err : 'The station profile QSOs are logged to';
+    if (d.stations_err && !d.stations_busy && wlInfo.textContent === 'Loading the station list …') wlInfo.textContent = d.stations_err;
   }
 }
 
 async function wlLoad(fresh) {
-  if (fresh === true) wlFormFilled = false;
+  if (fresh === true) {
+    wlFormFilled = false;
+    wlStationsKey = '';
+    // Ask the board for Wavelog's station list each time the tab opens (admin; the answer comes with the refreshes)
+    if (authRoleAtLeast('admin') && authMe) wlPost('/wavelog/op', { op: 'stations' }).catch(() => {});
+  }
   try {
     const res = await fetch('/wavelog', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -124,6 +158,7 @@ async function wlOp(op, done) {
   }
 }
 
+document.getElementById('wlStationsReload').addEventListener('click', () => wlOp('stations', 'Loading the station list …'));
 document.getElementById('wlTest').addEventListener('click', () => wlOp('test', 'Testing the saved settings …'));
 document.getElementById('wlRetry').addEventListener('click', () => wlOp('retry', 'Retrying'));
 document.getElementById('wlClear').addEventListener('click', () => {

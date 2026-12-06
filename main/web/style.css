@@ -1310,6 +1310,7 @@
   .net-form input.net-acl { width: 17em; }
   .net-form input.wl-url { width: 22em; }
   .net-form input.wl-key { width: 14em; }
+  .net-form select.wl-station { max-width: 22em; }
   .net-form .wl-adif { width: 100%; min-height: 3.5em; font: .75rem 'JetBrains Mono', monospace; background: #020617;
     color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; }
   .net-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }

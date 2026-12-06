@@ -364,7 +364,9 @@ static const char *next_object(const char *p, const char *stop, const char **obj
     return NULL;
 }
 
-int wl_format_stations(const char *body, bool v2, char *out, size_t cap)
+/* Calls fn for each station profile of a station list answer; the number found, -1 if the answer has no list */
+static int each_station(const char *body, bool v2, void (*fn)(void *, const char *, const char *, const char *),
+                        void *arg)
 {
     const char *stop = body + strlen(body);
     const char *p = body;
@@ -377,21 +379,74 @@ int wl_format_stations(const char *body, bool v2, char *out, size_t cap)
     if (p >= stop) return -1;
     ++p;
     int count = 0;
-    size_t n = 0;
-    out[0] = '\0';
     const char *end;
     for (const char *o; (o = next_object(p, stop, &end)) != NULL; p = end) {
-        char id[16], call[24], name[48];
+        char id[16], call[24], name[64];
         const size_t olen = (size_t)(end - o);
-        if (!wl_json_get(o, olen, v2 ? "id" : "station_id", id, sizeof(id))) continue;
+        if (!wl_json_get(o, olen, v2 ? "id" : "station_id", id, sizeof(id)) || !id[0]) continue;
+        bool digits = true;
+        for (const char *d = id; *d; ++d) digits &= *d >= '0' && *d <= '9';
+        if (!digits) continue;
         if (!wl_json_get(o, olen, v2 ? "callsign" : "station_callsign", call, sizeof(call))) call[0] = '\0';
         if (!wl_json_get(o, olen, v2 ? "name" : "station_profile_name", name, sizeof(name))) name[0] = '\0';
-        const int k = snprintf(out + n, cap - n, "%s%s %s (%s)", count ? "; " : "", id, call, name);
-        if (k < 0 || n + (size_t)k >= cap) break;
-        n += (size_t)k;
+        fn(arg, id, call, name);
         ++count;
     }
-    return count ? count : -1;
+    return count;
+}
+
+typedef struct {
+    char *out;
+    size_t cap, n;
+    int count;
+    bool full;
+} st_out_t;
+
+static void st_text(void *arg, const char *id, const char *call, const char *name)
+{
+    st_out_t *o = arg;
+    if (o->full) return;
+    const int k = snprintf(o->out + o->n, o->cap - o->n, "%s%s %s (%s)", o->count ? "; " : "", id, call, name);
+    if (k < 0 || o->n + (size_t)k >= o->cap) { o->out[o->n] = '\0'; o->full = true; return; }
+    o->n += (size_t)k;
+    ++o->count;
+}
+
+int wl_format_stations(const char *body, bool v2, char *out, size_t cap)
+{
+    st_out_t o = {.out = out, .cap = cap};
+    out[0] = '\0';
+    const int n = each_station(body, v2, st_text, &o);
+    return n > 0 && o.count > 0 ? o.count : -1;
+}
+
+static void st_json(void *arg, const char *id, const char *call, const char *name)
+{
+    st_out_t *o = arg;
+    if (o->full) return;
+    char c[24 * 6 + 1], m[64 * 6 + 1];
+    if (wl_json_escape(c, sizeof(c), call) < 0 || wl_json_escape(m, sizeof(m), name) < 0) return;
+    const int k = snprintf(o->out + o->n, o->cap - o->n, "%s{\"id\":\"%s\",\"call\":\"%s\",\"name\":\"%s\"}",
+                           o->count ? "," : "", id, c, m);
+    // Keep room for the closing ']'
+    if (k < 0 || o->n + (size_t)k + 2 > o->cap) { o->full = true; return; }
+    o->n += (size_t)k;
+    ++o->count;
+}
+
+int wl_stations_json(const char *body, bool v2, char *out, size_t cap)
+{
+    if (cap < 3) return -1;
+    st_out_t o = {.out = out, .cap = cap, .n = 1};
+    out[0] = '[';
+    out[1] = '\0';
+    if (each_station(body, v2, st_json, &o) < 0) {
+        out[0] = '\0';
+        return -1;
+    }
+    out[o.n++] = ']';
+    out[o.n] = '\0';
+    return o.count;
 }
 
 void wl_token_missing_scopes(const char *body, char *out, size_t cap)
