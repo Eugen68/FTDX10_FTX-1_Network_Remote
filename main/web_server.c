@@ -1185,10 +1185,10 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tune_start(-1);
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
-    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
-    if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
-    if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
+    const char *why = cat_tune_why();   // fixed ASCII strings, no JSON escaping needed
+    char body[96];
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", why[0] ? why : "TUNE failed");
+    return httpd_resp_sendstr(req, body);
 }
 
 static esp_err_t antenna_post_handler(httpd_req_t *req)

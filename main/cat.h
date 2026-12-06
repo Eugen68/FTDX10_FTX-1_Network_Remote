@@ -235,6 +235,8 @@ esp_err_t cat_set_tx_power(unsigned watts);
 
 /** Start the radio's selected antenna tuner. FTX-1: -1 auto-select, 0 internal, 1 external. */
 esp_err_t cat_tune_start(int ftx1_tuner_p1);
+/** Why the last cat_tune_start() refused ("" when it started) */
+const char *cat_tune_why(void);
 /** FTX-1 OPTIMA only: select ANT1 (0) or ANT2 (1), from the authenticated web page. */
 esp_err_t cat_set_hf_ant(int ant);
 /** FTX-1 only: explicit tuner ON/OFF from the authenticated web page; OPTIMA follows the selected antenna, FIELD uses EX030104.

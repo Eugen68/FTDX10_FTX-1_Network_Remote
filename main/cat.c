@@ -3096,29 +3096,50 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
     return ESP_OK;
 }
 
+static const char *s_tune_why = "";   // why the last cat_tune_start() refused, for the page
+
+const char *cat_tune_why(void)
+{
+    return s_tune_why;
+}
+
+static esp_err_t tune_refuse(esp_err_t err, const char *why)
+{
+    s_tune_why = why;
+    ESP_LOGW(TAG, "TUNE refused: %s", why);
+    return err;
+}
+
 esp_err_t cat_tune_start(int ftx1_tuner_p1)
 {
-    if (!app_config_tx_enabled() || !s_rig->can_tx) return ESP_ERR_INVALID_STATE;
+    s_tune_why = "";
+    if (!app_config_tx_enabled() || !s_rig->can_tx) return tune_refuse(ESP_ERR_INVALID_STATE, "TX disabled");
     if (ftx1_tuner_p1 < -1 || ftx1_tuner_p1 > 1) return ESP_ERR_INVALID_ARG;
     cat_state_t state;
     cat_get_state(&state);
-    if (!state.connected || !state.can_control) return ESP_ERR_INVALID_STATE;
+    if (!state.connected || !state.can_control) return tune_refuse(ESP_ERR_INVALID_STATE, "radio unavailable");
     // The radio's TX state must be fresh: never start a tune while it may already transmit
-    if (!state.tx_radio_known || state.tx_cat || state.tx_radio) return ESP_ERR_INVALID_STATE;
-    if (state.tune_active) return ESP_ERR_INVALID_STATE;
+    if (!state.tx_radio_known) return tune_refuse(ESP_ERR_INVALID_STATE, "radio TX state not read yet");
+    if (state.tx_cat || state.tx_radio) return tune_refuse(ESP_ERR_INVALID_STATE, "radio transmitting");
+    if (state.tune_active) return tune_refuse(ESP_ERR_INVALID_STATE, "tuning");
 
     const char *cmd = "AC002;";
     if (state.rig == CAT_RIG_FTX1) {
         int tuner = ftx1_tuner_p1;
         if (tuner < 0) {
             tuner = cat_ftx1_tuner_type(&state);
-            if (tuner < 0) return ESP_ERR_INVALID_STATE;
+            if (tuner < 0) return tune_refuse(ESP_ERR_INVALID_STATE, "tuner selection not read yet");
         }
         cmd = cat_ftx1_tune_command(tuner);
-        if (!cmd) return tuner == 3 ? ESP_ERR_NOT_SUPPORTED : ESP_ERR_INVALID_STATE;
-        if (!cat_tuner_band_ok(&state)) return ESP_ERR_INVALID_SIZE;   // 144 / 430 MHz: no tuner there
+        if (!cmd) {
+            return tuner == 3 ? tune_refuse(ESP_ERR_NOT_SUPPORTED, "ATAS is not supported")
+                              : tune_refuse(ESP_ERR_INVALID_STATE, "unknown tuner");
+        }
+        if (!cat_tuner_band_ok(&state)) {   // 144 / 430 MHz: no tuner there
+            return tune_refuse(ESP_ERR_INVALID_SIZE, "tuner: HF/50 MHz only");
+        }
     } else if (state.rig != CAT_RIG_FTDX10) {
-        return ESP_ERR_NOT_SUPPORTED;
+        return tune_refuse(ESP_ERR_NOT_SUPPORTED, "radio not supported");
     }
 
     const esp_err_t err = cat_enqueue_item_auth(cmd, 0, false, false, CAT_AUTH_TUNE);
@@ -3129,6 +3150,9 @@ esp_err_t cat_tune_start(int ftx1_tuner_p1)
         s_state.tune_swr = 0;
         cat_tune_begin(&s_tune, esp_timer_get_time());
         xSemaphoreGive(s_lock);
+    } else {
+        tune_refuse(err, err == ESP_ERR_INVALID_STATE ? "CAT busy (TX requested or link starting)"
+                         : err == ESP_ERR_TIMEOUT ? "CAT queue full" : "TUNE command refused");
     }
     return err;
 }
