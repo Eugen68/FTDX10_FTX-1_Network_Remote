@@ -1475,6 +1475,34 @@ the new log, never a broken one. If the log changed meanwhile (another browser),
 the list reloads.
 
 
+### CW keyer (board side)
+
+The page's CW keyer (paddles and macros; the panel comes in the next update) keys the radio through the **DTR or
+RTS line of the radio's Standard COM Port**, the second USB serial port of the radio. The page's keyer times each
+element (dot or dash) and sends whole elements over the authenticated TX WebSocket; the board plays them 200 ms
+(100–450 ms) after the first one arrives, so Wi-Fi or mobile network jitter below that delay does not change the
+sent CW. It needs, on the radio:
+
+| Radio | Menu | Setting |
+| --- | --- | --- |
+| FTDX10 | **PC KEYING** (CW SETTING, `EX020116`) | **DTR** or **RTS** |
+| FTX-1 | **PC KEYING** (CW SETTING, `EX020114`) | **DTR** or **RTS** |
+| both | **BK-IN** | **ON** (semi break-in: the line keys the radio, no `TX1;`) |
+| both | MAIN mode (SUB when it transmits) | **CW-U** or **CW-L** |
+
+The board only reads these (`EX` read and `BI;`); it never changes them. With TX enabled in the serial menu it
+opens the Standard COM Port (the CP210x that is not the CAT port) and keeps DTR and RTS low. On the FTDX10, keep
+in mind the warning above: with PC KEYING on DTR / RTS, unplugging or plugging the radio's USB cable can key the
+radio briefly. Set PC KEYING back to OFF when the keyer is not used.
+
+Every over is a TX session, opened by its first element (TX password, TX enabled) and closed 1 s after its last
+element, with TX0 and the RX confirmation as for PTT. Every TX stop applies and **first raises the line and empties
+the queue**: heartbeat lost, the TX time limit (per over), the WebSocket closed, SWR above the limit or rising,
+SWR / power readings missing, CAT or USB lost, mode no longer CW. PC KEYING and BK-IN are read every 5 s
+between overs and checked when an over starts. A key-down
+longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
+TX time left or than 512 elements.
+
 ## Input validation and build settings
 
 - The request body length, the JSON, and the USB audio format (channels, sample size, sample rate) are validated, and values outside the limits are rejected.

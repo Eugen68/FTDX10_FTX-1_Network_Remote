@@ -118,6 +118,8 @@
 #define CP210X_SET_BAUDRATE 0x1E
 #define CP210X_LINE_8N1     0x0800   // 8 data bits, no parity, 1 stop bit
 #define CP210X_MHS_DTR_RTS_LOW 0x0300 // write mask for DTR and RTS, both cleared
+#define CP210X_MHS_DTR_KEY   0x0301   // DTR set, RTS cleared: CW key down on a radio with PC KEYING = DTR
+#define CP210X_MHS_RTS_KEY   0x0302   // RTS set, DTR cleared
 
 static const char *TAG = "cat";
 
@@ -270,6 +272,8 @@ typedef struct {
     const char *ex_rtty_mark; // RADIO SETTING / MODE RTTY / MARK FREQUENCY (read only, for the RTTY decoder)
     const char *ex_rtty_pol;  // ... / POLARITY-RX (FTDX10; the FTX-1 has none); NULL = none
     bool roofing;             // RF0: roofing filter choice (FTDX10; the FTX-1 has no RF command)
+    const char *ex_pc_keying; // CW SETTING / MODE CW / PC KEYING (read only, for the web CW keyer)
+    char pc_keying_rts;       // its answer for RTS; DTR is the next digit
 } rig_profile_t;
 
 // No port open yet: only the identification query may be sent
@@ -282,7 +286,7 @@ static const rig_profile_t s_profiles[] = {
         .rig = CAT_RIG_FTX1, .name = "FTX-1", .id = "0840",
         .freq_min = 30000U, .freq_max = 470000000U,
         .can_tx = true, .ex_read = {"010413", "010414", "010113", "010114", "010213", "010214", "010312", "010313", "010514",
-                                    "030704", "030701", "030702", "030703", "030104"},
+                                    "030704", "030701", "030702", "030703", "030104", "020114"},
         .dual_rx = true, .can_control = true, .c4fm = true, .has_ri = true, .has_by_tx = false,
         .meter_side = '0', .sq_max = 255,
         .ex_data_out = "010411",      // RADIO SETTING / MODE DATA / USB OUT LEVEL
@@ -295,13 +299,14 @@ static const rig_profile_t s_profiles[] = {
         .nb_switch = false, .dnr_max = 10,
         .sync_filter = "SH0;SH1;",
         .ex_rtty_mark = "010514",
+        .ex_pc_keying = "020114", .pc_keying_rts = '1',   // 0 OFF, 1 RTS, 2 DTR
         .resync_vfo = "FA;FB;MD0;MD1;",
     },
     {
         .rig = CAT_RIG_FTDX10, .name = "FTDX10", .id = "0761",
         .freq_min = 30000U, .freq_max = 75000000U,
         .can_tx = true, .ex_read = {"010415", "010416", "010417", "010113", "010114", "010115", "010213", "010215", "010216",
-                                    "010515", "010507"},
+                                    "010515", "010507", "020116"},
         .dual_rx = false, .can_control = true, .c4fm = false, .has_ri = false, .has_by_tx = true,
         .meter_side = '1', .sq_max = 100,
         .ex_data_out = "010413",      // RADIO SETTING / MODE PSK/DATA / DATA OUT LEVEL
@@ -315,6 +320,7 @@ static const rig_profile_t s_profiles[] = {
         .scope_span = true,
         .sync_filter = "SH0;RF0;", .roofing = true,
         .ex_rtty_mark = "010515", .ex_rtty_pol = "010507",
+        .ex_pc_keying = "020116", .pc_keying_rts = '2',   // 0 OFF, 1 DAKY, 2 RTS, 3 DTR
         .resync_vfo = "FA;FB;MD0;MD1;",
     },
 };
@@ -504,6 +510,18 @@ static void event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
             xTaskNotifyGive(s_task);
         }
     }
+}
+
+// The radio's Standard COM Port, for the web CW keyer's DTR / RTS keying (no UART data)
+static cdc_acm_dev_hdl_t s_cw_port;
+static SemaphoreHandle_t s_cw_lock;
+static atomic_bool s_cw_gone, s_cw_session;
+static void cw_port_open(void);
+
+static void cw_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
+{
+    (void)arg;
+    if (event->type == CDC_ACM_HOST_DEVICE_DISCONNECTED) atomic_store(&s_cw_gone, true);
 }
 
 static void cat_usb_event(const usb_host_client_event_msg_t *event, void *arg)
@@ -714,6 +732,8 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
             (rig->dual_rx ? is_side(p[0]) : (p[0] == '2' || p[0] == '3'))));
     case CAT_TWO('V', 'S'):         // active VFO
         return ctl && (pl == 0 || (pl == 1 && is_side(p[0])));
+    case CAT_TWO('B', 'I'):         // break-in (read only), for the web CW keyer
+        return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
     case CAT_TWO('R', 'F'):         // roofing filter: read, or set P2 1 12 kHz, 2 3 kHz, 4 500 Hz, 5 300 Hz
@@ -1226,6 +1246,7 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_state.rx_vfo_sub = false;
         s_state.width_code[0] = s_state.width_code[1] = -1;
         s_state.key_pitch = -1;
+        s_state.cw_line = s_state.bk_in = -1;
         s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
         frontend_unread();
         s_state.scope_level_known = false;
@@ -1565,6 +1586,15 @@ static void handle_cat_packet(const char *pkt)
         const bool tuner2 = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030702", 6) == 0;
         const bool ant2op = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030703", 6) == 0;
         const bool tuner_select = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030104", 6) == 0;
+        const bool pc_keying = s_rig->ex_pc_keying && memcmp(pkt + 2, s_rig->ex_pc_keying, 6) == 0;
+        if (pc_keying) {
+            if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+                s_state.cw_line = pkt[8] == s_rig->pc_keying_rts ? 1 : pkt[8] == s_rig->pc_keying_rts + 1 ? 2 : 0;
+                s_last_answer_us = now_pkt_us;
+                xSemaphoreGive(s_lock);
+            }
+            return;
+        }
         if ((mark || pol || antenna || tuner1 || tuner2 || ant2op || tuner_select) && xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
             if (mark) s_state.rtty_mark_code = (int8_t)(pkt[8] - '0');
             else if (pol) s_state.rtty_pol_code = (int8_t)(pkt[8] - '0');
@@ -1757,6 +1787,13 @@ static void handle_cat_packet(const char *pkt)
             xSemaphoreGive(s_lock);
             return;
         }
+    }
+    if (pkt[0] == 'B' && s_rig->can_control && strncmp(pkt, "BI", 2) == 0 && strlen(pkt) == 4 &&
+        (pkt[2] == '0' || pkt[2] == '1') && xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+        s_state.bk_in = (int8_t)(pkt[2] - '0');
+        s_last_answer_us = now_pkt_us;
+        xSemaphoreGive(s_lock);
+        return;
     }
     if (pkt[0] == 'K' && s_rig->can_control && strncmp(pkt, "KP", 2) == 0 && strlen(pkt) == 5 &&
         all_digits(pkt + 2, 2) && digits_value(pkt + 2, 2) <= 75 &&
@@ -2232,6 +2269,13 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             // CW pitch (read only): the page's CW decoder decodes this tone (RIG), and OmniRig reads it in
             // every cycle from the Yaesu CAT server, which answers from this value.
             if (rig->can_control) send_poll(dev, "KP;");
+            // Web CW keyer (read only): which line PC KEYING uses, and BK-IN; the Standard COM Port for its lines
+            if (rig->can_tx && rig->ex_pc_keying && app_config_tx_enabled()) {
+                char ex[16];
+                snprintf(ex, sizeof(ex), "EX%s;BI;", rig->ex_pc_keying);
+                send_poll(dev, ex);
+                cw_port_open();
+            }
             // RTTY menus (read only): the page's RTTY decoder centres on the radio's MARK (RIG)
             if (rig->can_control && rig->ex_rtty_mark) {
                 char ex[32];
@@ -2352,6 +2396,93 @@ static void close_cat_port(cdc_acm_dev_hdl_t *dev)
     atomic_store(&s_rx_restart, true);
     s_rejected_count = 0;
     s_split_keyed_polls = false;
+}
+
+static bool is_cp210x(uint8_t addr);
+
+/** Open the CP210x that is not the CAT port, keep its DTR / RTS low. Called from the CAT task while CAT runs. */
+static void cw_port_open(void)
+{
+    if (s_cw_port) {
+        if (!atomic_load(&s_cw_gone)) return;
+        xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+        cdc_acm_host_close(s_cw_port);
+        s_cw_port = NULL;
+        xSemaphoreGive(s_cw_lock);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_state.cw_port = false;
+        xSemaphoreGive(s_lock);
+    }
+    uint8_t addrs[10];
+    int count = 0;
+    if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK) return;
+    const unsigned cat_addr = atomic_load(&s_cat_addr);
+    for (int i = 0; i < count; i++) {
+        const uint8_t addr = addrs[i];
+        if (!addr || addr >= 128 || addr == cat_addr || !cat_usb_address_ready(addr) || !is_cp210x(addr)) continue;
+        const cdc_acm_host_open_config_t cfg = {
+            .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = 0, .dev_addr = addr,
+            .connection_timeout_ms = 500, .out_buffer_size = 64, .in_buffer_size = 0,
+            .event_cb = cw_event_cb, .data_cb = NULL, .user_arg = NULL,
+        };
+        cdc_acm_dev_hdl_t dev = NULL;
+        if (cdc_acm_host_open(&cfg, &dev) != ESP_OK) continue;
+        atomic_store(&s_cw_gone, false);
+        if (cp210x_setup(dev, 0, 9600) != ESP_OK) {   // enables the UART: DTR / RTS low
+            cdc_acm_host_close(dev);
+            continue;
+        }
+        xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+        s_cw_port = dev;
+        xSemaphoreGive(s_cw_lock);
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        s_state.cw_port = true;
+        xSemaphoreGive(s_lock);
+        ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u", addr);
+        return;
+    }
+}
+
+static void cw_port_close(void)
+{
+    if (!s_cw_lock) return;
+    xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+    if (s_cw_port) {
+        if (!atomic_load(&s_cw_gone)) {
+            cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, CP210X_MHS_DTR_RTS_LOW, 0, 0, NULL);
+        }
+        cdc_acm_host_close(s_cw_port);
+        s_cw_port = NULL;
+    }
+    xSemaphoreGive(s_cw_lock);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_state.cw_port = false;
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
+{
+    if (!s_cw_lock) return ESP_ERR_INVALID_STATE;
+    uint16_t value = CP210X_MHS_DTR_RTS_LOW;
+    if (down) {
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        const int8_t menu = s_state.cw_line;
+        xSemaphoreGive(s_lock);
+        const bool rts = line == CAT_CW_LINE_AUTO ? menu == 1 : line == CAT_CW_LINE_RTS;
+        if (line == CAT_CW_LINE_AUTO && menu != 1 && menu != 2) return ESP_ERR_INVALID_STATE;
+        value = rts ? CP210X_MHS_RTS_KEY : CP210X_MHS_DTR_KEY;
+    }
+    xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+    const esp_err_t err = s_cw_port && !atomic_load(&s_cw_gone)
+        ? cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, value, 0, 0, NULL)
+        : ESP_ERR_INVALID_STATE;
+    xSemaphoreGive(s_cw_lock);
+    return err;
+}
+
+void cat_cw_session(bool on)
+{
+    atomic_store(&s_cw_session, on);
 }
 
 static bool is_cp210x(uint8_t addr)
@@ -2615,6 +2746,7 @@ static void cat_task(void *arg)
             atomic_store(&s_link_starting, false);
             poll_loop(dev);
             ESP_LOGW(TAG, "CAT port lost");
+            cw_port_close();   // lines low, before a new scan probes it as a CAT port
             xSemaphoreTake(s_ptt_lock, portMAX_DELAY);
             s_ptt_port = NULL;
             s_ptt_ready = false;
@@ -2638,10 +2770,12 @@ esp_err_t cat_init(void)
     s_lock = xSemaphoreCreateMutex();
     s_ptt_lock = xSemaphoreCreateMutex();
     s_wire_lock = xSemaphoreCreateMutex();
-    ESP_RETURN_ON_FALSE(s_lock && s_ptt_lock && s_wire_lock, ESP_ERR_NO_MEM, TAG, "no memory");
+    s_cw_lock = xSemaphoreCreateMutex();
+    ESP_RETURN_ON_FALSE(s_lock && s_ptt_lock && s_wire_lock && s_cw_lock, ESP_ERR_NO_MEM, TAG, "no memory");
     // Values not read yet, the same as after a disconnect.
     s_state.width_code[0] = s_state.width_code[1] = -1;
     s_state.key_pitch = -1;
+    s_state.cw_line = s_state.bk_in = -1;
     s_state.antenna_select = -1;
     s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
     s_state.ant2_op = s_state.tuner_select = s_state.tuner_on = -1;
@@ -2798,7 +2932,7 @@ bool cat_radio_tx(void)
 static bool cat_tx_requested(void)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const bool requested = s_state.tx_cat;
+    const bool requested = s_state.tx_cat || atomic_load(&s_cw_session);
     xSemaphoreGive(s_lock);
     return requested;
 }
@@ -2836,7 +2970,7 @@ esp_err_t cat_ptt(bool on)
     return err;
 }
 
-const char *cat_ptt_fault(int64_t started, int64_t grace_us)
+static const char *keyed_fault(int64_t started, int64_t grace_us, bool cat_keyed)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const int64_t now = esp_timer_get_time();
@@ -2854,7 +2988,7 @@ const char *cat_ptt_fault(int64_t started, int64_t grace_us)
     } else if (now - started >= KEYED_CAT_MAX_AGE_US &&
                now - s_last_answer_us >= KEYED_CAT_MAX_AGE_US) {
         reason = "CAT lost";
-    } else if (now - started >= grace_us && s_last_ptt_status_us >= started && s_ptt_mode != '1') {
+    } else if (cat_keyed && now - started >= grace_us && s_last_ptt_status_us >= started && s_ptt_mode != '1') {
         reason = "Radio TX status unexpected";
     } else if (now - started >= KEYED_CAT_MAX_AGE_US &&
                (now - s_last_ptt_status_us >= KEYED_CAT_MAX_AGE_US ||
@@ -2865,15 +2999,31 @@ const char *cat_ptt_fault(int64_t started, int64_t grace_us)
     return reason;
 }
 
+const char *cat_ptt_fault(int64_t started, int64_t grace_us)
+{
+    return keyed_fault(started, grace_us, true);
+}
+
+const char *cat_cw_fault(int64_t started)
+{
+    // Keyed by the CW line with BK-IN: between words the radio is in RX, so its TX status is not checked
+    return keyed_fault(started, 0, false);
+}
+
 /** Only sideband modes are allowed while remote PTT has no audio. */
 static bool ptt_sideband_mode(char mode)
 {
     return mode == '1' || mode == '2' || mode == '8' || mode == 'C';
 }
 
-const char *cat_ptt_mode_error(int64_t keyed_at)
+static bool cw_mode(char mode)
 {
-    xSemaphoreTake(s_lock, portMAX_DELAY);
+    return mode == '3' || mode == '7';   // CW-U, CW-L
+}
+
+static const char *tx_mode_error_locked(int64_t keyed_at, bool cw)
+{
+    bool (*const mode_ok)(char) = cw ? cw_mode : ptt_sideband_mode;
     const int64_t now = esp_timer_get_time();
     const char *reason = NULL;
     const int64_t oldest = keyed_at && now - keyed_at < KEYED_CAT_MAX_AGE_US
@@ -2890,8 +3040,8 @@ const char *cat_ptt_mode_error(int64_t keyed_at)
     } else if (!s_mode_status_us[0] || s_mode_status_us[0] < oldest ||
         s_state.mode_main_raw != s_reported_mode[0]) {
         reason = "Waiting for MAIN mode confirmation";
-    } else if (!ptt_sideband_mode(s_reported_mode[0])) {
-        reason = "Set MAIN mode to USB, LSB, DATA-USB or DATA-LSB";
+    } else if (!mode_ok(s_reported_mode[0])) {
+        reason = cw ? "Set MAIN mode to CW" : "Set MAIN mode to USB, LSB, DATA-USB or DATA-LSB";
     } else if (s_state.tx_vfo == CAT_TX_VFO_UNKNOWN || !s_tx_vfo_status_us ||
                s_tx_vfo_status_us < oldest) {
         reason = "Waiting for TX VFO confirmation";
@@ -2901,9 +3051,40 @@ const char *cat_ptt_mode_error(int64_t keyed_at)
         } else if (!s_mode_status_us[1] || s_mode_status_us[1] < oldest ||
             s_state.mode_sub_raw != s_reported_mode[1]) {
             reason = "Waiting for SUB mode confirmation";
-        } else if (!ptt_sideband_mode(s_reported_mode[1])) {
-            reason = "Set SUB mode to USB, LSB, DATA-USB or DATA-LSB";
+        } else if (!mode_ok(s_reported_mode[1])) {
+            reason = cw ? "Set SUB mode to CW" : "Set SUB mode to USB, LSB, DATA-USB or DATA-LSB";
         }
+    }
+    return reason;
+}
+
+const char *cat_ptt_mode_error(int64_t keyed_at)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *reason = tx_mode_error_locked(keyed_at, false);
+    xSemaphoreGive(s_lock);
+    return reason;
+}
+
+const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *reason = NULL;
+    const int8_t menu = s_state.cw_line;
+    if (!s_state.cw_port) {
+        reason = "The radio's Standard COM Port (CW keying) is not open";
+    } else if (menu < 0) {
+        reason = "Waiting for the PC KEYING menu";
+    } else if (menu == 0) {
+        reason = "Set PC KEYING to DTR or RTS (CW SETTING menu)";
+    } else if (line != CAT_CW_LINE_AUTO && (line == CAT_CW_LINE_RTS) != (menu == 1)) {
+        reason = menu == 1 ? "PC KEYING is RTS: choose RTS or Auto" : "PC KEYING is DTR: choose DTR or Auto";
+    } else if (s_state.bk_in < 0) {
+        reason = "Waiting for BK-IN";
+    } else if (s_state.bk_in == 0) {
+        reason = "Turn BK-IN on";
+    } else {
+        reason = tx_mode_error_locked(keyed_at, true);
     }
     xSemaphoreGive(s_lock);
     return reason;

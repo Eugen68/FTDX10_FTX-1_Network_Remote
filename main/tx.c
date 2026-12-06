@@ -12,6 +12,7 @@
 #include "tx_swr.h"
 #include "adpcm.h"
 #include "tx_voice.h"
+#include "cw_key.h"
 
 #define HEARTBEAT_US 1500000LL
 #define CONFIRM_US 1500000LL
@@ -25,6 +26,8 @@ static bool s_stopping, s_inhibited, s_waiting_for_audio_cleanup;
 static tx_swr_guard_t s_swr_guard;
 static unsigned s_swr_max;
 static tx_tone_t s_tone;
+static bool s_cw;                 // a CW keyer session: keyed by the DTR / RTS line, not by TX1
+static cat_cw_line_t s_cw_line;
 // The audio task reads this without taking the TX lock while holding its USB lock.
 static int64_t s_ft8_feed_at, s_ft8_utc_offset; // published by the release/acquire USB request
 
@@ -42,6 +45,10 @@ static void finish_stop(void)
     s_waiting_for_audio_cleanup = false;
     s_state.stopping = false;
     s_off_sent = 0;
+    if (s_cw) {
+        s_cw = false;
+        cat_cw_session(false);
+    }
 }
 
 static void stop_locked(const char *reason)
@@ -49,6 +56,7 @@ static void stop_locked(const char *reason)
     if (s_state.phase == TX_IDLE) {
         return;
     }
+    if (s_cw && !s_stopping) cw_key_abort();   // line up first, then TX0 as for PTT
     if (!s_stopping) {
         s_state.reason = reason;
         ESP_LOGI("tx", "PTT stop requested: %s", reason);
@@ -211,6 +219,41 @@ bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset)
     return key_audio(owner, TX_TONE_FT8, TX_TONE_DEFAULT_DBFS, feed_at, utc_offset);
 }
 
+bool tx_key_cw(uint32_t owner, cat_cw_line_t line)
+{
+    app_config_t cfg;
+    app_config_get(&cfg);
+    cat_state_t radio;
+    cat_get_state(&radio);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    bool keyed = false;
+    const char *refusal = "CW keying unavailable";
+    if (s_state.phase == TX_ARMED && s_state.owner == owner && !s_inhibited && cat_radio_rx_after(0)) {
+        const char *error = cat_cw_error(0, line);
+        if (error) {
+            refusal = error;
+        } else {
+            s_keyed_at = esp_timer_get_time();
+            s_deadline = s_keyed_at + (int64_t)cfg.tx_max_seconds * 1000000;
+            s_state.phase = TX_KEYED;
+            s_tone = TX_TONE_OFF;
+            s_cw = true;
+            s_cw_line = line;
+            s_swr_max = cfg.swr_max * 10;
+            s_swr_guard = (tx_swr_guard_t){.rig = radio.rig};
+            cat_cw_session(true);   // keyed meter and status polls, as while PTT is on
+            cw_key_open(owner, line, s_deadline);
+            keyed = true;
+            ESP_LOGI("tx", "CW keyer session on");
+        }
+    }
+    if (!keyed && s_state.owner == owner) {
+        stop_locked(refusal);
+    }
+    xSemaphoreGive(s_lock);
+    return keyed;
+}
+
 bool tx_ft8_restart(uint32_t owner, int64_t feed_at, int64_t utc_offset)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
@@ -350,12 +393,12 @@ static void watchdog_tick(void)
         } else if (s_state.phase == TX_KEYED) {
             if (now >= s_deadline) {
                 stop_locked("TX time limit");
-            } else if (!usb_audio_get_format(NULL) || (s_tone != TX_TONE_OFF && !usb_audio_tx_available())) {
+            } else if (!s_cw && (!usb_audio_get_format(NULL) || (s_tone != TX_TONE_OFF && !usb_audio_tx_available()))) {
                 stop_locked("USB audio lost");
             } else {
-                const char *reason = cat_ptt_fault(s_keyed_at, CONFIRM_US);
+                const char *reason = s_cw ? cat_cw_fault(s_keyed_at) : cat_ptt_fault(s_keyed_at, CONFIRM_US);
                 if (!reason) {
-                    reason = cat_ptt_mode_error(s_keyed_at);
+                    reason = s_cw ? cat_cw_error(s_keyed_at, s_cw_line) : cat_ptt_mode_error(s_keyed_at);
                 }
                 if (!reason && s_tone == TX_TONE_VOICE) reason = cat_voice_mode_error(false);
                 if (!reason && s_tone == TX_TONE_FT8) reason = current_ft8_mode_error(false);
