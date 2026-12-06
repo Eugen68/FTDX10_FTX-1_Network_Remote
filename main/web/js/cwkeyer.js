@@ -19,13 +19,22 @@ const CwKeyerCore = (() => {
   const FRAME_MAX = 64, BURST_IDLE_MS = 1000;
 
   // Text to elements [{start, down}] in ms from the first, at wpm (PARIS: a dot is 1200 / wpm ms).
-  // Unknown characters are skipped; spaces are word gaps.
+  // Unknown characters are skipped; spaces are word gaps. A prosign in angle brackets (<AR>, <SK>, <BT>, <KN>, or
+  // any letters, e.g. <SOS>) is sent as one character: its letters run together, without the letter space.
   function textElements(text, wpm) {
     const dot = Math.floor(1200 / wpm), dah = Math.floor(3600 / wpm), out = [];   // whole ms, as the keyer
+    const chars = [...String(text).toUpperCase()];
     let t = 0, gap = 0;
-    for (const ch of String(text).toUpperCase()) {
+    for (let k = 0; k < chars.length; k++) {
+      const ch = chars[k];
       if (ch === ' ') { if (out.length) gap = 7 * dot; continue; }
-      const code = MORSE[ch];
+      let code = MORSE[ch];
+      if (ch === '<') {
+        const end = chars.indexOf('>', k + 1);
+        if (end < 0) continue;   // no closing bracket: '<' is skipped, the letters after it are sent as text
+        code = chars.slice(k + 1, end).map((c) => MORSE[c] || '').join('');
+        k = end;
+      }
       if (!code) continue;
       if (out.length) t += Math.max(gap, 3 * dot);
       for (let i = 0; i < code.length; i++) {
@@ -526,7 +535,7 @@ cwkForm.addEventListener('input', (e) => {
   cwkCfg.pitch = Number(f.pitch.value);
   cwkCfg.vol = Number(f.vol.value);
   // Macro text: the characters the board keeps (main/cw_cfg.c), in capitals
-  const clean = (s, max) => s.replace(/[^A-Za-z0-9 .,?/=+\-'():;@!&{}]/g, '').slice(0, max);
+  const clean = (s, max) => s.replace(/[^A-Za-z0-9 .,?/=+\-'():;@!&{}<>]/g, '').slice(0, max);
   cwkCfg.macros = cwkCfg.macros.map((m, i) => ({ t: clean(f[`t${i}`].value, 8), x: clean(f[`x${i}`].value, 120) }));
   if (e.target.name[0] === 't' || e.target.name[0] === 'x') {
     const v = clean(e.target.value, e.target.maxLength);
