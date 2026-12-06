@@ -514,6 +514,7 @@ static void event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
 
 // The radio's Standard COM Port, for the web CW keyer's DTR / RTS keying (no UART data)
 static cdc_acm_dev_hdl_t s_cw_port;
+static uint8_t s_cw_intf;   // the port's interface: 1 on the radio's CP2105 (0 is the Enhanced COM Port, CAT)
 static SemaphoreHandle_t s_cw_lock;
 static atomic_bool s_cw_gone, s_cw_session;
 static void cw_port_open(void);
@@ -2400,7 +2401,9 @@ static void close_cat_port(cdc_acm_dev_hdl_t *dev)
 
 static bool is_cp210x(uint8_t addr);
 
-/** Open the CP210x that is not the CAT port, keep its DTR / RTS low. Called from the CAT task while CAT runs. */
+/** Open the radio's Standard COM Port and keep its DTR / RTS low. Called from the CAT task while CAT runs.
+ *  Both radios have one CP2105 with two ports: interface 0 the Enhanced COM Port (CAT), interface 1 the Standard
+ *  COM Port. A separate CP210x at another USB address (interface 0) is tried after it. */
 static void cw_port_open(void)
 {
     if (s_cw_port) {
@@ -2417,28 +2420,31 @@ static void cw_port_open(void)
     int count = 0;
     if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK) return;
     const unsigned cat_addr = atomic_load(&s_cat_addr);
-    for (int i = 0; i < count; i++) {
-        const uint8_t addr = addrs[i];
-        if (!addr || addr >= 128 || addr == cat_addr || !cat_usb_address_ready(addr) || !is_cp210x(addr)) continue;
+    if (!cat_addr) return;
+    for (int i = -1; i < count; i++) {
+        const uint8_t addr = i < 0 ? (uint8_t)cat_addr : addrs[i];
+        const uint8_t intf = i < 0 ? 1 : 0;
+        if (!addr || addr >= 128 || (i >= 0 && addr == cat_addr) || !cat_usb_address_ready(addr) || !is_cp210x(addr)) continue;
         const cdc_acm_host_open_config_t cfg = {
-            .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = 0, .dev_addr = addr,
+            .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = intf, .dev_addr = addr,
             .connection_timeout_ms = 500, .out_buffer_size = 64, .in_buffer_size = 0,
             .event_cb = cw_event_cb, .data_cb = NULL, .user_arg = NULL,
         };
         cdc_acm_dev_hdl_t dev = NULL;
         if (cdc_acm_host_open(&cfg, &dev) != ESP_OK) continue;
         atomic_store(&s_cw_gone, false);
-        if (cp210x_setup(dev, 0, 9600) != ESP_OK) {   // enables the UART: DTR / RTS low
+        if (cp210x_setup(dev, intf, 9600) != ESP_OK) {   // enables the UART: DTR / RTS low
             cdc_acm_host_close(dev);
             continue;
         }
         xSemaphoreTake(s_cw_lock, portMAX_DELAY);
         s_cw_port = dev;
+        s_cw_intf = intf;
         xSemaphoreGive(s_cw_lock);
         xSemaphoreTake(s_lock, portMAX_DELAY);
         s_state.cw_port = true;
         xSemaphoreGive(s_lock);
-        ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u", addr);
+        ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u, interface %u", addr, intf);
         return;
     }
 }
@@ -2449,7 +2455,7 @@ static void cw_port_close(void)
     xSemaphoreTake(s_cw_lock, portMAX_DELAY);
     if (s_cw_port) {
         if (!atomic_load(&s_cw_gone)) {
-            cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, CP210X_MHS_DTR_RTS_LOW, 0, 0, NULL);
+            cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, CP210X_MHS_DTR_RTS_LOW, s_cw_intf, 0, NULL);
         }
         cdc_acm_host_close(s_cw_port);
         s_cw_port = NULL;
@@ -2474,7 +2480,7 @@ esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
     }
     xSemaphoreTake(s_cw_lock, portMAX_DELAY);
     const esp_err_t err = s_cw_port && !atomic_load(&s_cw_gone)
-        ? cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, value, 0, 0, NULL)
+        ? cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, value, s_cw_intf, 0, NULL)
         : ESP_ERR_INVALID_STATE;
     xSemaphoreGive(s_cw_lock);
     return err;

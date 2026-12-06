@@ -1478,7 +1478,7 @@ the list reloads.
 ### CW keyer (board side)
 
 The page's CW keyer (paddles and macros; the panel comes in the next update) keys the radio through the **DTR or
-RTS line of the radio's Standard COM Port**, the second USB serial port of the radio. The page's keyer times each
+RTS line of the radio's Standard COM Port**, the second port of the radio's USB serial chip. The page's keyer times each
 element (dot or dash) and sends whole elements over the authenticated TX WebSocket; the board plays them 200 ms
 (100–450 ms) after the first one arrives, so Wi-Fi or mobile network jitter below that delay does not change the
 sent CW. It needs, on the radio:
@@ -1491,7 +1491,8 @@ sent CW. It needs, on the radio:
 | both | MAIN mode (SUB when it transmits) | **CW-U** or **CW-L** |
 
 The board only reads these (`EX` read and `BI;`); it never changes them. With TX enabled in the serial menu it
-opens the Standard COM Port (the CP210x that is not the CAT port) and keeps DTR and RTS low. On the FTDX10, keep
+opens the Standard COM Port (interface 1 of the radio's CP2105 USB serial chip, the same USB device as the CAT
+port on interface 0) and keeps DTR and RTS low. On the FTDX10, keep
 in mind the warning above: with PC KEYING on DTR / RTS, unplugging or plugging the radio's USB cable can key the
 radio briefly. Set PC KEYING back to OFF when the keyer is not used.
 
