@@ -1672,7 +1672,7 @@ static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session
                            "\"alc_raw\":%u,\"alc_valid\":%s, "
                            "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\","
                            "\"cw\":%s,\"cw_line\":\"%s\",\"cw_delay_ms\":%u,\"cw_late\":%u,\"cw_queued\":%u,"
-                           "\"cw_port\":%s,\"cw_menu\":\"%s\",\"bk_in\":%d}",
+                           "\"cw_port\":%s,\"cw_port_why\":\"%s\",\"cw_menu\":\"%s\",\"bk_in\":%d}",
                            phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
                            state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
                            usb_audio_rx_paused() ? "true" : "false", tx_vfo,
@@ -1682,7 +1682,7 @@ static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session
                            ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
                            ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock,
                            cw.open ? "true" : "false", cw.line, cw.delay_ms, cw.late, cw.queued,
-                           cat.cw_port ? "true" : "false", cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in);
+                           cat.cw_port ? "true" : "false", cat.cw_port_why, cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in);
     if (n < 0 || (size_t)n >= sizeof(json)) {
         return ESP_FAIL;
     }

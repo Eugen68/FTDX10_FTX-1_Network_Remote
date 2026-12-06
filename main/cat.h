@@ -94,6 +94,7 @@ typedef struct {
     int8_t cw_line;         /*!< PC KEYING menu (CW SETTING / MODE CW): 0 OFF or DAKY, 1 RTS, 2 DTR, -1 unread */
     int8_t bk_in;           /*!< BI: 0 break-in off, 1 on, -1 unread */
     bool cw_port;           /*!< The radio's Standard COM Port (CW keying by DTR / RTS) is open */
+    char cw_port_why[64];   /*!< Why it is not open (the last attempt), for the page and the serial log */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */
     uint8_t s_sub;          /*!< S meter, SUB side, 0-255 */
     uint32_t freq_main;     /*!< Frequency in Hz (MAIN/VFO-A) */

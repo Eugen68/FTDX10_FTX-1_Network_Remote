@@ -2399,7 +2399,31 @@ static void close_cat_port(cdc_acm_dev_hdl_t *dev)
     s_split_keyed_polls = false;
 }
 
-static bool is_cp210x(uint8_t addr);
+/** The device's product ID and its number of interfaces (CP2105: 2), for the keying port's diagnostics */
+static void usb_dev_info(uint8_t addr, unsigned *vid, unsigned *pid, unsigned *interfaces)
+{
+    *vid = *pid = *interfaces = 0;
+    usb_device_handle_t dev;
+    if (usb_host_device_open(s_usb_observer, addr, &dev) != ESP_OK) return;
+    const usb_device_desc_t *desc;
+    const usb_config_desc_t *config;
+    if (usb_host_get_device_descriptor(dev, &desc) == ESP_OK) {
+        *vid = desc->idVendor;
+        *pid = desc->idProduct;
+    }
+    if (usb_host_get_active_config_descriptor(dev, &config) == ESP_OK) *interfaces = config->bNumInterfaces;
+    usb_host_device_close(s_usb_observer, dev);
+}
+
+/** Record why the keying port is not open; logged when it changes */
+static void cw_port_why(const char *why)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool changed = strcmp(s_state.cw_port_why, why) != 0;
+    if (changed) snprintf(s_state.cw_port_why, sizeof(s_state.cw_port_why), "%s", why);
+    xSemaphoreGive(s_lock);
+    if (changed && why[0]) ESP_LOGW(TAG, "Standard COM Port (CW keying) not opened: %s", why);
+}
 
 /** Open the radio's Standard COM Port and keep its DTR / RTS low. Called from the CAT task while CAT runs.
  *  Both radios have one CP2105 with two ports: interface 0 the Enhanced COM Port (CAT), interface 1 the Standard
@@ -2421,19 +2445,37 @@ static void cw_port_open(void)
     if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK) return;
     const unsigned cat_addr = atomic_load(&s_cat_addr);
     if (!cat_addr) return;
+    char why[64] = "no second CP210x port found";
+    unsigned vid, pid, interfaces;
+    usb_dev_info((uint8_t)cat_addr, &vid, &pid, &interfaces);
+    if (interfaces < 2) {
+        snprintf(why, sizeof(why), "CAT chip PID %04x has %u interface(s)", pid, interfaces);
+    }
     for (int i = -1; i < count; i++) {
         const uint8_t addr = i < 0 ? (uint8_t)cat_addr : addrs[i];
         const uint8_t intf = i < 0 ? 1 : 0;
-        if (!addr || addr >= 128 || (i >= 0 && addr == cat_addr) || !cat_usb_address_ready(addr) || !is_cp210x(addr)) continue;
+        if (!addr || addr >= 128 || (i >= 0 && addr == cat_addr) || !cat_usb_address_ready(addr)) continue;
+        if (i >= 0) {   // another device (the radio's USB audio is one): silently skipped unless a CP210x
+            unsigned other_vid, other_pid, other_intf;
+            usb_dev_info(addr, &other_vid, &other_pid, &other_intf);
+            if (other_vid != SILABS_VID) continue;
+        }
         const cdc_acm_host_open_config_t cfg = {
             .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = intf, .dev_addr = addr,
             .connection_timeout_ms = 500, .out_buffer_size = 64, .in_buffer_size = 0,
             .event_cb = cw_event_cb, .data_cb = NULL, .user_arg = NULL,
         };
         cdc_acm_dev_hdl_t dev = NULL;
-        if (cdc_acm_host_open(&cfg, &dev) != ESP_OK) continue;
+        esp_err_t err = cdc_acm_host_open(&cfg, &dev);
+        if (err != ESP_OK) {
+            snprintf(why, sizeof(why), "addr %u intf %u (PID %04x, %u intf): open %s", addr, intf, pid, interfaces,
+                     esp_err_to_name(err));
+            continue;
+        }
         atomic_store(&s_cw_gone, false);
-        if (cp210x_setup(dev, intf, 9600) != ESP_OK) {   // enables the UART: DTR / RTS low
+        err = cp210x_setup(dev, intf, 9600);   // enables the UART: DTR / RTS low
+        if (err != ESP_OK) {
+            snprintf(why, sizeof(why), "addr %u intf %u: setup %s", addr, intf, esp_err_to_name(err));
             cdc_acm_host_close(dev);
             continue;
         }
@@ -2445,8 +2487,10 @@ static void cw_port_open(void)
         s_state.cw_port = true;
         xSemaphoreGive(s_lock);
         ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u, interface %u", addr, intf);
+        cw_port_why("");
         return;
     }
+    cw_port_why(why);
 }
 
 static void cw_port_close(void)
