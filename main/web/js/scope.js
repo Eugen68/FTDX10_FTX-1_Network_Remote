@@ -141,6 +141,7 @@ async function accStreamLoop() {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        dataUseAdd('scope', value.length);
         waitForData();
         const nb = new Uint8Array(buf.length + value.length);
         nb.set(buf); nb.set(value, buf.length);
