@@ -15,6 +15,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    passes every command to the radio, TX included. The board then still sends TX0 after the TX time limit and when
    the client that keyed the radio disconnects. Keep it opt-in and off by default. It covers the COM port too when that
    port answers Yaesu CAT (serial menu `o`, owner 2026-12-04).
+   Exception (owner's decision, 2026-12-06): the TCI server may transmit (TRX, TUNE, DRIVE, TX audio) only with its
+   "TCI transmit" switch (serial menu `x` → `TX`, off by default, never with TCI read-only) and remote TX on. It keys
+   only through `tx.c`, like the web TX panel: one source at a time, the TX time limit, SWR stop, heartbeat (its TX
+   audio, or WebSocket pongs for PTT / TUNE) and TX off when the client disconnects all apply. Keep it opt-in.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in

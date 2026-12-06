@@ -45,7 +45,7 @@ browsers or devices. A tab the board refuses (all places taken) asks again after
 
 ## Planned changes in this fork
 
-Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1 (receive only; done, see
+Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1 (transmit opt-in; done, see
 "TCI over Wi-Fi"), a Wavelog client (radio status, QSY,
 QSO upload with a RAM queue; done, see "Wavelog (instead of WaveLogGate)"), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
 and an on-device FT8 decoder. See the project plan for details.
@@ -808,9 +808,9 @@ protocol 2.1** document of September 2026 (`docs/TCI Protocol 2.1.pdf`): a plain
 password) that carries the radio's frequency, mode and split, and its **receive audio**, to programs that speak TCI.
 It is **off by default**.
 
-**Turning it on.** Serial menu **x**: `ON` / `OFF`, `RO` (read-only on/off), `CLIENTS` (the allowed client IPv4
-addresses or CIDR ranges, e.g. `192.168.1.0/24`; empty = any on the LAN), or a number for the port (default
-**40001**; not 80, 443 or the port of another server). Save with `6`. Or in the page: Settings → Network → TCI
+**Turning it on.** Serial menu **x**: `ON` / `OFF`, `RO` (read-only on/off), `TX` (TCI transmit on/off, see below),
+`CLIENTS` (the allowed client IPv4 addresses or CIDR ranges, e.g. `192.168.1.0/24`; empty = any on the LAN), or a
+number for the port (default **40001**; not 80, 443 or the port of another server). Save with `6`. Or in the page: Settings → Network → TCI
 (needs the TX password) and **Restart the board now**. Applied at the next start. The log then shows
 `TCI 2.1 on ws://<board>:40001/`.
 
@@ -829,8 +829,30 @@ addresses or CIDR ranges, e.g. `192.168.1.0/24`; empty = any on the LAN), or a n
 - **At most 4 TCI clients**, beside the web listeners; a fifth is refused at once. A new client is also refused while
   the main internal RAM is below 16 KB, and audio blocks are not sent below 12 KB.
 
-**What it does not serve.** **No transmit**: `TRX`, `TUNE`, `DRIVE` and TX audio are answered with the current
-state and `TX_ENABLE:0,false` (safety rule 1 of this project). No IQ stream, no CW macros or spots, no lineout.
+**Transmit (opt-in).** Off by default: then `TRX`, `TUNE`, `DRIVE` and TX audio are answered with the current state
+and `TX_ENABLE:0,false`. With **x → TX** on (serial menu only; not with read-only) and remote TX on (serial menu),
+the board says `TX_ENABLE:0,true` and a TCI client may transmit:
+
+- `TRX:0,true,tci` keys the radio with the client's **TX audio**: the board asks for it with `TX_CHRONO` (real time,
+  plus `TX_STREAM_AUDIO_BUFFERING`, default 50 ms) and takes the client's `TX_AUDIO_STREAM` blocks (its
+  `AUDIO_SAMPLERATE`, sample type and channels; the first channel is used), converted to the board's 16 kHz TX audio
+  path, as the web TX panel's microphone. Allowed in USB / LSB (SSB MOD SOURCE = USB or AUTO) and in DATA-USB /
+  DATA-LSB (DATA MOD SOURCE = USB, as for FT8).
+- `TRX:0,true` (no `tci`) is PTT only: the radio sends its own modulation source.
+- `TUNE:0,true` sends a steady tone (the web panel's single tone) for an antenna tuner; `TUNE_DRIVE` answers the
+  power, it is not set separately.
+- `DRIVE:0,<0-100>` sets the radio's power as a percentage of its maximum (FTX-1 field head 10 W, SPA-1 and FTDX10
+  100 W), at least the radio's 5 W.
+
+It keys only through the board's TX control, exactly like the web TX panel: one transmitting source at a time (the
+web page, FT8, another TCI client or a Yaesu CAT program keying the radio make it refuse, `TRX:0,false`), the radio
+confirmed in RX first, the TX time limit, the SWR stop and the mode checks. It ends when the client sends
+`TRX:0,false` / `TUNE:0,false`, when it disconnects (TX0 at once), and when it goes quiet for 1.5 s: with TCI audio
+its audio blocks are the heartbeat, for PTT and TUNE the board pings it every 0.5 s and its pongs (or any message)
+are. `/status` → `tci` shows `tx_allowed`, `tx_keyed`, `tx_starts`, `tx_refused`, `tx_blocks` and `tx_last` (why the
+last transmission was refused or ended). Use it only on a trusted LAN or VPN with the allowed clients set.
+
+**What it does not serve.** No IQ stream, no CW macros or spots, no lineout.
 
 **Bandwidth.** TCI audio is uncompressed: 48 kHz float32 stereo is 3 Mbit/s per client. On the test board, one
 client at 48 kHz stereo beside 4 Opus web listeners got about 97 % of its audio (the rest skipped); four
@@ -840,8 +862,8 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
 **Programs.**
 
 - **WSJT-X / JTDX / MSHV** (versions with TCI): Radio = **TCI Client RX1**, server `ws://<board-IPv4>:40001`; Audio
-  input = TCI. They read and set the frequency and mode. Transmitting from them does not work (TX is not served):
-  use the page's FT8 for transmit.
+  input and output = TCI. They read and set the frequency and mode; with TCI transmit on they transmit too (PTT
+  method CAT, mode DATA-USB with DATA MOD SOURCE = USB). With it off, use the page's FT8 to transmit.
 - **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 
