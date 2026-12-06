@@ -46,7 +46,7 @@ browsers or devices. A tab the board refuses (all places taken) asks again after
 ## Planned changes in this fork
 
 Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
-QSO upload with offline queue), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
+QSO upload with a RAM queue; done, see "Wavelog (instead of WaveLogGate)"), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
 and an on-device FT8 decoder. See the project plan for details.
 
 ---
@@ -577,6 +577,8 @@ link) and are kept in that browser:
   owner's decision of 2026-12-04). They are saved on the board and used from the next restart (**Restart the
   board now**). Not saved while transmitting (the page retries after the frame). Wi-Fi, passwords, remote TX, the
   TX and SWR limits, the host name and Yaesu CAT full access stay in the serial menu; the tab shows them.
+- **Wavelog:** the board's Wavelog client (see "Wavelog (instead of WaveLogGate)"). Everyone logged in sees its
+  state; an operator can retry and send ADIF; the settings and Test connection are the admin's.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON.
@@ -672,6 +674,10 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `POST /logout` | End the session |
 | `GET /me` | Who is logged in: `user` (`id`, `name`, `role`, `tx`, `may_tx`, `token`), `via` (`session`, `token`, `basic`); 401 with `"setup":true` while the first admin has to be created |
 | `GET /users`, `POST /users` | User administration (admin): JSON `op` = `add` (`name`, `pass`, `role`, `tx`), `edit` (`id`, any of `role`, `tx`, `pass`), `delete` (`id`), `token` (`id`; answers the new token once), `untoken` (`id`). Any user: `password` (`old`, `pass`) for their own password |
+| `GET /wavelog` | The Wavelog client's state (JSON: `queue`, `radio`, `qso`, `test`, `qsy`, `ws`, `udp` …); for an admin also `cfg`, the settings without the key (`key_set`, `key_hint`: its last 4 characters) |
+| `POST /wavelog` | Change the Wavelog settings (admin; JSON: any of `enabled`, `radio_push`, `qso_upload`, `verify`, `url`, `key`, `key_clear`, `station`, `radio`, `qsy_on`, `qsy_port`, `ws_on`, `ws_port`, `udp_on`, `udp_port`, `allow`). Saved in NVS, used at once; 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /wavelog/op` | `{"op":"test"}` checks the saved URL and key and lists the station profiles (admin), `"retry"` sends the waiting QSOs now (operator), `"clear"` empties the queue (admin) |
+| `POST /wavelog/qso` | ADIF text (a header and up to 8 KB of records) queued for upload to Wavelog (operator; `X-Requested-With: ftx1` required). 409 while QSO uploads are off |
 | `http://…` (port 80) | Redirects every request to the same host over `https://` (so typing just the IP or `trx-remote.local` works). Serves nothing else and asks for no login |
 
 Example with an external player (48 kHz / 16 bit / mono):
@@ -793,7 +799,54 @@ the latest rejected command. Use **g** in the serial menu to trace every command
 Like NET rigctl, this is plain TCP with no password: use it only on a trusted local network or
 over a VPN.
 
-## The FTDX10's own scope from the ACC socket
+### Wavelog (instead of WaveLogGate)
+
+The board does what [WaveLogGate](https://github.com/wavelog/WaveLogGate) does on a PC, for the radio on its USB
+port, with no PC running. Settings → **Wavelog** (admin):
+
+- **URL** of the Wavelog installation, usually ending in `/index.php` (`https://log.example.com/index.php`), an
+  **API key** (Wavelog: account menu → API keys, read/write) or a v2 token (`wl2_…`, scopes `station:read`,
+  `qso:write`, `radio:write`), the **station profile id** and the **radio name** shown in Wavelog (default
+  `WLGate`). **Test connection** checks the saved URL and key and lists the station profiles with their ids.
+  The key is stored in NVS and never sent back to a browser (the tab shows its last 4 characters only).
+- **Check the certificate:** on by default (public CAs, e.g. Let's Encrypt). Off for a Wavelog with a
+  self-signed certificate, as WaveLogGate does (then the connection is encrypted but not authenticated).
+- **Radio status:** the frequency, mode and power setting go to Wavelog's `/api/radio` on each change (at most
+  every 2 s while the VFO turns) and at least every 5 minutes. In split (TX on SUB / VFO-B) the TX frequency is
+  sent as `frequency` and the receiver's as `frequency_rx`, as WaveLogGate does. The radio then appears in
+  Wavelog's radio list (QSO entry, bandmap).
+- **QSOs:** each QSO of the page's FT8 log, the ADIF pasted in the tab (**Log QSOs**) and, with UDP on, the QSOs
+  WSJT-X, JTDX, GridTracker or JTAlert send (plain ADIF, or WSJT-X's "Logged ADIF" message; set the program's UDP
+  server, or its secondary UDP server for ADIF, to the board's address and port 2333) are uploaded to
+  `/api/qso`. One the board could not send (no Wi-Fi, Wavelog down, a 5xx or 429 answer) waits in a queue of
+  up to 50 QSOs in RAM (PSRAM) and is tried again after 30 s, then after twice as long each time, up to every 10
+  minutes; **Retry now** sends at once. A QSO Wavelog refuses (a duplicate, a wrong station id) is not retried:
+  the tab shows why. **The queue is never written to flash** (no flash wear): a restart or power loss empties it.
+  The same QSO from two sources within 10 s (ADIF and WSJT-X message) is sent once.
+- **Listeners** (off by default, for the **allowed clients** only, IPv4 addresses or CIDR ranges, empty = any;
+  LAN / VPN only, do not forward them to the Internet). They start and stop when saved:
+  - **QSY** (port **54321**, HTTPS with the board's own certificate): Wavelog's "CAT URL" of a radio. In Wavelog
+    edit the radio the board created (its radio list, under the account menu) and set its CAT URL to
+    `https://trx-remote.local:54321` (your host name). A click on a spot or a DX cluster entry then sends
+    `GET /{Hz}/{mode}` and the board sets MAIN's frequency and mode (`lsb`, `usb`, `cw`, `fm`, `am`, `rtty`,
+    `pkt` / `dig` / `pktusb` = DATA-USB, `pktlsb`, `pktfm`; an unknown mode sets the frequency only). The answer
+    carries the CORS and Private Network Access headers a Wavelog page on another host needs. Open
+    `https://trx-remote.local:54321/` once in the browser to accept the certificate if it is not trusted (see
+    "Trusting the board certificate"). A Wavelog page on `http://` works too (Wavelog tries the other scheme).
+    A QSY never keys the radio and is refused (409) while it transmits. It needs the board's own certificate
+    (menu `c`), not the embedded fallback.
+  - **WebSocket** (port **54322**, plain `ws://`): the radio status as WaveLogGate's hub sends it
+    (`{"type":"welcome",…}`, then `{"type":"radio_status","frequency":…,"mode":…,"power":…,"radio":…,
+    "timestamp":…}` on every change). Wavelog's own "WebSocket" radio connects to `127.0.0.1` only: forward the
+    port from the PC (e.g. `ssh -L 54322:trx-remote.local:54322 …`) or use the QSY URL above instead.
+  - **UDP** (port **2333**): logged QSOs, as above.
+- The tab shows the state: when the radio status was last accepted, the last QSO and why it failed, how many
+  QSOs wait, the QSY and UDP counts, WebSocket clients and the last test.
+
+Memory: the client's buffers and its task's stack are in PSRAM; a connection to Wavelog takes about 4 KB of
+internal RAM while open and is closed after 30 s idle. The QSY and WebSocket servers have their stacks in PSRAM.
+
+
 
 With an FTDX10, the page can show the radio's own spectrum and waterfall (up to a 1 MHz span) instead of the audio
 scope. The radio clocks its scope out of the ACC socket as SPI, 25 frames a second; this board reads it directly.

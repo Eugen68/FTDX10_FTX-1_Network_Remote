@@ -1070,10 +1070,10 @@ static esp_err_t qso_handler(httpd_req_t *req)
         p += len;
     }
     free(text);
-    char out[96];
+    char out[160];
     lock();
-    snprintf(out, sizeof(out), "{\"ok\":%s,\"queued\":%u,\"skipped\":%u,\"queue\":%u}", jb(queued > 0), queued, skipped,
-             s_wl->queue.count);
+    snprintf(out, sizeof(out), "{\"ok\":%s,\"queued\":%u,\"skipped\":%u,\"queue\":%u%s}", jb(queued > 0), queued,
+             skipped, s_wl->queue.count, queued ? "" : ",\"error\":\"No QSO queued (no CALL, or a duplicate)\"");
     unlock();
     if (!queued) httpd_resp_set_status(req, "400 Bad Request");
     httpd_resp_set_type(req, "application/json");

@@ -246,6 +246,9 @@ function settingsShowTab(tab) {
   }
   if (tab === 'network') netLoad();
   if (tab === 'users') authReady.then(usersLoad);
+  clearInterval(wlTimer);
+  wlTimer = null;
+  if (tab === 'wavelog') authReady.then(() => { wlLoad(true); wlTimer = setInterval(wlLoad, 3000); });
   if (tab === 'about') {
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
@@ -306,6 +309,8 @@ document.getElementById('btnSettings').addEventListener('click', () => {
 });
 document.getElementById('settingsClose').addEventListener('click', () => settingsDlg.close());
 settingsDlg.addEventListener('close', () => {
+  clearInterval(wlTimer);
+  wlTimer = null;
   clearInterval(settingsAboutTimer);
   settingsAboutTimer = null;
   clearInterval(audioDiagTimer);

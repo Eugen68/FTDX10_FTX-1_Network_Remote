@@ -1308,6 +1308,10 @@
   .net-form input[type="number"] { width: 6.5em; }
   .net-form input[type="text"] { width: 9.5em; }
   .net-form input.net-acl { width: 17em; }
+  .net-form input.wl-url { width: 22em; }
+  .net-form input.wl-key { width: 14em; }
+  .net-form .wl-adif { width: 100%; min-height: 3.5em; font: .75rem 'JetBrains Mono', monospace; background: #020617;
+    color: #e2e8f0; border: 1px solid #334155; border-radius: 4px; }
   .net-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   .board-log { max-height: 320px; overflow: auto; margin: 0; padding: .4rem .6rem; background: #020617;
     border: 1px solid #1e293b; border-radius: 4px; color: #cbd5e1; font: .72rem/1.35 'JetBrains Mono', monospace;

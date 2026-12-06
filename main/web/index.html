@@ -65,6 +65,7 @@
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="network">Network</button>
       <button type="button" role="tab" data-tab="users">Users</button>
+      <button type="button" role="tab" data-tab="wavelog">Wavelog</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
     <div class="settings-pane" data-pane="page" role="tabpanel"></div>
@@ -147,6 +148,56 @@
           Admin: also settings, users, updates and reboot. TX lets an operator or admin transmit (with the TX password).
           An API token is shown once: use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
       </div>
+    </div>
+    <div class="settings-pane" data-pane="wavelog" role="tabpanel" hidden>
+      <dl class="settings-about" id="wlStatus"></dl>
+      <div class="net-save">
+        <button type="button" id="wlRetry" title="Send the waiting QSOs and the radio status now">Retry now</button>
+        <button type="button" id="wlClear" class="wl-admin" title="Forget the QSOs waiting for an upload">Empty the queue</button>
+      </div>
+      <p class="settings-note">QSOs that could not be sent wait in the board's RAM and are retried (30 s, doubling up
+        to 10 min). The queue is never written to flash: a restart or power loss empties it.</p>
+      <form id="wlForm" class="net-form wl-admin" autocomplete="off">
+        <fieldset><legend>Wavelog</legend>
+          <label><input type="checkbox" name="enabled"> Uploads on</label>
+          <label><input type="checkbox" name="radio_push"> Radio status</label>
+          <label><input type="checkbox" name="qso_upload"> QSOs</label>
+          <label class="wl-wide">URL <input type="text" name="url" class="wl-url" maxlength="160"
+                 placeholder="https://log.example.com/index.php" title="Wavelog's address, usually ending in /index.php"></label>
+          <label>API key <input type="password" name="key" class="wl-key" maxlength="96" autocomplete="off"
+                 title="Wavelog: account menu → API keys (read/write), or a v2 token (wl2_…). Empty: keep the stored one"></label>
+          <label><input type="checkbox" name="key_clear"> Remove the key</label>
+          <label>Station id <input type="text" name="station" maxlength="10" pattern="[0-9]*" style="width:5em"
+                 title="The station profile's id (Test lists them)"></label>
+          <label>Radio name <input type="text" name="radio" maxlength="32" title="The radio's name in Wavelog"></label>
+          <label title="Off for a Wavelog with a self-signed certificate (as WaveLogGate)"><input type="checkbox" name="verify"> Check the certificate</label>
+        </fieldset>
+        <fieldset><legend>Listeners (LAN / VPN; Wavelog radio CAT URL: https://&lt;board&gt;:54321)</legend>
+          <label title="Wavelog's QSY (click on a spot): HTTPS with the board's certificate"><input type="checkbox" name="qsy_on"> QSY</label>
+          <label>port <input type="number" name="qsy_port" min="1" max="65535" required></label>
+          <label title="The radio status for WebSocket clients (ws://)"><input type="checkbox" name="ws_on"> WebSocket</label>
+          <label>port <input type="number" name="ws_port" min="1" max="65535" required></label>
+          <label title="Logged QSOs from WSJT-X, JTDX, GridTracker, JTAlert (ADIF or WSJT-X Logged ADIF)"><input type="checkbox" name="udp_on"> UDP</label>
+          <label>port <input type="number" name="udp_port" min="1" max="65535" required></label>
+          <label>Allowed clients <input type="text" name="allow" class="net-acl" placeholder="any" maxlength="111"
+                 title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
+                 pattern="^[0-9.\/, ]*$"></label>
+        </fieldset>
+        <div class="net-save">
+          <button type="submit">Save</button>
+          <button type="button" id="wlTest" title="Check the URL and key and list the station profiles">Test connection</button>
+        </div>
+        <output id="wlInfo" class="settings-note" role="status"></output>
+      </form>
+      <form id="wlAdifForm" class="net-form" autocomplete="off">
+        <fieldset><legend>Log QSOs (ADIF)</legend>
+          <textarea name="adif" rows="3" class="wl-adif" maxlength="8000"
+                    placeholder="&lt;CALL:5&gt;YO9VA &lt;QSO_DATE:8&gt;20261206 &lt;TIME_ON:4&gt;1015 &lt;BAND:3&gt;20m &lt;MODE:3&gt;FT8 &lt;EOR&gt;"></textarea>
+          <button type="submit">Send to Wavelog</button></fieldset>
+        <output id="wlAdifInfo" class="settings-note" role="status"></output>
+      </form>
+      <p class="settings-note">The FT8 log's QSOs go to Wavelog too while QSO uploads are on. Settings: admin only;
+        the API key is never shown again.</p>
     </div>
     <div class="settings-pane" data-pane="about" role="tabpanel" hidden>
       <dl id="settingsAbout" class="settings-about"></dl>
@@ -1084,6 +1135,7 @@
 <!-- #include js/qsolog.js -->
 <!-- #include js/settings.js -->
 <!-- #include js/users.js -->
+<!-- #include js/wavelog.js -->
 <!-- #include js/boardlog.js -->
 <!-- #include js/hamnoise.js -->
 <!-- #include js/mobile.js -->
