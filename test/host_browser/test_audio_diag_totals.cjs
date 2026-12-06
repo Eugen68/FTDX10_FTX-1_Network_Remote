@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test: the audio statistics are kept over an automatic reconnect (an hour on mobile data with
-// one reconnect showed only the last 10 minutes) and start again with Play. Run with: sh test/host_browser/run.sh
+// one reconnect showed only the last 10 minutes) and over a reload of the page (Chrome on a phone with the screen
+// off), and start again with Stop / Play. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const html = require('../page.cjs');
@@ -49,6 +50,19 @@ const pcm = (secs) => Buffer.alloc(Math.round(secs * RATE) * 4);
   assert.equal(rows['Gaps (underruns)'], '3');
   assert.equal(rows['Late reads (> 150 ms)'], '7, longest wait 400 ms');
 
+  // Chrome on a phone reloads a page it closed with the screen off: the first Play after it goes on
+  await page.reload();
+  assert.equal(await page.evaluate(() => rxDiagSession.reloads), 1);
+  starts = 1;
+  await page.click('#btnPlay');
+  await page.waitForFunction(() => window.audioDiag && audioDiag.prev && audioDiag.chunks > 0, null, { timeout: 5000 });
+  const reloaded = await page.evaluate(() => ({ prev: audioDiag.prev, rows: Object.fromEntries(audioDiagRows(audioDiag, null)) }));
+  assert.equal(reloaded.prev.maxReadMs, 400, JSON.stringify(reloaded.prev));
+  assert.ok(reloaded.prev.underruns >= 3 && reloaded.prev.slowReads >= 7, JSON.stringify(reloaded.prev));
+  assert.match(reloaded.rows['Stream'], /, for 50 min, this connection 0 min$/);
+  assert.match(reloaded.rows['Page reloads'], /^1 /);
+  assert.match(reloaded.rows['Reconnects'] || '', /^[1-9]/, 'the reconnects of the page before');
+
   // Stop and Play start the statistics again
   await page.evaluate(() => stop());
   starts = 1;
@@ -61,7 +75,8 @@ const pcm = (secs) => Buffer.alloc(Math.round(secs * RATE) * 4);
   assert.ok(again.first >= played, 'the time counts from the new Play');
   assert.ok(!again.prev || (again.prev.slowReads < 5 && again.prev.maxReadMs < 400), JSON.stringify(again.prev));
   await page.evaluate(() => stop());
+  assert.equal(await page.evaluate(() => sessionStorage.getItem('ftx1.audioDiagSession')), null, 'Stop forgets them');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('Audio statistics kept over an automatic reconnect, started again by Play: browser test passed');
+  console.log('Audio statistics kept over an automatic reconnect and a page reload, started again by Play: browser test passed');
 })().catch((e) => { console.error(e); process.exit(1); });

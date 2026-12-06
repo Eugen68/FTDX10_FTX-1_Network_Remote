@@ -341,6 +341,36 @@ const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Se
 // with one reconnect still shows the whole hour. Play / stop and a settings change start them again.
 let rxDiagCarry = null;
 const RX_DIAG_SUMS = ['underruns', 'slowReads', 'dropped', 'catchups', 'stretches'];
+// A phone's Chrome reloads a page it closed while the screen was off: the statistics of the stream that was playing
+// are kept in this tab (sessionStorage) and the first Play after the reload goes on with them, as after a reconnect.
+const RX_DIAG_SAVE_KEY = 'ftx1.audioDiagSession', RX_DIAG_SAVE_MAX_MS = 3600000;
+const rxDiagSession = { reloads: 0 };
+function rxDiagSave() {
+  const d = window.audioDiag;
+  if (!abort || !d) return;
+  const now = performance.now(), sums = {};
+  for (const k of RX_DIAG_SUMS) sums[k] = d[k] + (d.prev ? d.prev[k] : 0);
+  const rec = { saved: Date.now(), firstWall: Date.now() - (now - (d.first || d.since)), sums,
+    maxReadMs: Math.max(d.maxReadMs, d.prev ? d.prev.maxReadMs : 0), reconnects: { ...rxReconnects },
+    reloads: rxDiagSession.reloads };
+  try { sessionStorage.setItem(RX_DIAG_SAVE_KEY, JSON.stringify(rec)); } catch (e) {}
+}
+function rxDiagRestore() {
+  let rec = null;
+  try { rec = JSON.parse(sessionStorage.getItem(RX_DIAG_SAVE_KEY) || 'null'); } catch (e) {}
+  if (!rec || !rec.sums || !(Date.now() - rec.saved < RX_DIAG_SAVE_MAX_MS)) return;
+  const first = performance.now() - (Date.now() - rec.firstWall);
+  rxDiagCarry = { first, since: first, prev: null, maxReadMs: Number(rec.maxReadMs) || 0 };
+  for (const k of RX_DIAG_SUMS) rxDiagCarry[k] = Number(rec.sums[k]) || 0;
+  rxReconnects.count = Number(rec.reconnects?.count) || 0;
+  rxReconnects.stalls = Number(rec.reconnects?.stalls) || 0;
+  rxDiagSession.reloads = (Number(rec.reloads) || 0) + 1;
+}
+rxDiagRestore();
+setInterval(rxDiagSave, 5000);
+window.addEventListener('pagehide', rxDiagSave);
+document.addEventListener('freeze', rxDiagSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rxDiagSave(); });
 
 async function start() {
   isUserStopped = false;
@@ -614,6 +644,7 @@ function scheduleReconnect() {
 function stop() {
   isUserStopped = true;
   rxDiagCarry = null;
+  try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
   closePlaybackElement();

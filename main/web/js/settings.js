@@ -118,6 +118,9 @@ function audioDiagRows(d, b) {
     if (typeof rxReconnects === 'object' && rxReconnects.count) {
       rows.push(['Reconnects', `${rxReconnects.count}, ${rxReconnects.stalls} after ${STREAM_STALL_MS / 1000} s without audio`]);
     }
+    if (typeof rxDiagSession === 'object' && rxDiagSession.reloads) {
+      rows.push(['Page reloads', `${rxDiagSession.reloads} (the browser closed the page, e.g. with the screen off)`]);
+    }
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
