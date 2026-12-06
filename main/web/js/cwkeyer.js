@@ -362,12 +362,13 @@ function cwkExpand(text) {
   return String(text).replace(/\{mycall\}/gi, decMyCall()).replace(/\{call\}/gi, call)
     .replace(/\{rig\}/gi, (lastCatState?.rig || '').replace('-', ''));
 }
-// A macro button's tooltip: the text with {mycall}, {call} and {rig} filled in where they are known
-// (My call in Settings, the To field, the radio); an unknown one stays as written
+// A macro button's tooltip: the text with {mycall}, {call}, {qth} and {rig} filled in where they are known
+// (My call and QTH in Settings, the To field, the radio); an unknown one stays as written
 function cwkMacroTitle(text) {
   const fill = (value) => (match) => value || match;
   return String(text).replace(/\{mycall\}/gi, fill(decMyCall()))
     .replace(/\{call\}/gi, fill(cwkCall.value.trim().toUpperCase()))
+    .replace(/\{qth\}/gi, fill((document.getElementById('stationQth')?.value || '').trim().toUpperCase()))
     .replace(/\{rig\}/gi, fill((lastCatState?.rig || '').replace('-', '')));
 }
 function cwkSendText(text) {
