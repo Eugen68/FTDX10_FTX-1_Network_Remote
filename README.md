@@ -437,6 +437,12 @@ S9+60 dB on the rest. A faint red **peak needle**
 follows the needle up, holds the highest point for 1.5 s, then falls back to it; the reading then adds the peak
 (`S5 · pk S9+35dB`). Double-click a meter to hide or show the peak needle (remembered in this browser).
 
+### SWAP, A→B and A←B
+
+**SWAP (A↔B)** (**A / B** on the FTDX10), **A→B (A=B)** and **A←B (B=A)** overwrite a VFO, so they act only on a
+**double click** (a double tap on a phone): a single click or tap does nothing but outline the button in amber
+for half a second, waiting for the second one.
+
 ### Split
 
 **SPLIT** (beside SWAP and A→B) turns split on or off: receive on MAIN, transmit on SUB. It
@@ -1657,7 +1663,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 - `trx-remote.local` does not open: check that it is on the same LAN / subnet, and try opening the IP address from the log directly.
 - The browser refuses the connection: check that you opened `https://`, not `http://`.
 - The device is not recognized: it may not be UAC 1.0, or a hub may not supply enough power.
-- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and press the **A→B (A=B)** button to set the frequencies again.
+- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and double-click the **A→B (A=B)** button to set the frequencies again.
 
 ## Source layout
 
