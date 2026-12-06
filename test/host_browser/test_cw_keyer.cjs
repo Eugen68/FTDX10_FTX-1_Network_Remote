@@ -111,6 +111,9 @@ function parseFrame(buf) {
   assert.equal(await page.textContent('[data-cwk-macro="0"]'), 'CQ');
   assert.equal(await page.textContent('[data-cwk-macro="3"]'), 'M4');
   assert.equal(await page.isDisabled('[data-cwk-macro="3"]'), true, 'an empty macro is off');
+  assert.equal(await page.evaluate(() => { document.getElementById('stationQth').value = 'Bacau';
+    const out = cwkExpand('QTH {qth} {QTH}'); document.getElementById('stationQth').value = ''; return out; }),
+    'QTH BACAU BACAU', '{qth} is the QTH of Settings → Station');
   // Training: the keyer runs, nothing is sent
   await page.check('#cwkTraining');
   await page.dispatchEvent('#cwkDit', 'pointerdown', { pointerId: 1, button: 0 });

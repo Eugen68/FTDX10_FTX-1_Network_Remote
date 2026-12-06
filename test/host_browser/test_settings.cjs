@@ -63,6 +63,10 @@ const status = { ip: '192.168.1.42', version: '1.9.150-yo9va', build: 'Dec  2 20
   assert.equal(await page.textContent('.settings-tabs [data-tab="ft8"]'), 'Station', 'the My call tab is named Station');
   await page.click('.settings-tabs [data-tab="ft8"]');
   await page.fill('#ft8TxCall', 'YO9VA');
+  // Station: My call, My grid (6 characters allowed), then QTH
+  assert.deepEqual(await page.evaluate(() => [...document.querySelectorAll('[data-pane="ft8"] input')].map((i) => i.id)),
+    ['ft8TxCall', 'ft8TxGrid', 'stationQth']);
+  assert.equal(await page.getAttribute('#ft8TxGrid', 'maxlength'), '6');
   // One My call for every decoder: the CW / RTTY field is gone, the decoders use the FT8 one
   assert.equal(await page.evaluate(() => document.getElementById('decMyCall').closest('label').hidden), true);
   assert.equal(await page.evaluate(() => decMyCall()), 'YO9VA');

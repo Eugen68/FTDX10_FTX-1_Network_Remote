@@ -291,6 +291,7 @@ const ft8Log = Object.fromEntries(['Entry', 'Call', 'Grid', 'Sent', 'Rcvd', 'Sav
   .map(k => [k, document.getElementById('ft8Log' + k)]));
 const FT8_CALL_RE = /^(?=[A-Z0-9/]*[0-9])(?=[A-Z0-9/]*[A-Z])[A-Z0-9][A-Z0-9/]{1,9}[A-Z0-9]$/;
 const FT8_GRID_RE = /^[A-R]{2}[0-9]{2}$/;
+const MY_GRID_RE = /^[A-R]{2}[0-9]{2}(?:[A-X]{2})?$/;   // Settings → Station: 4 or 6 characters (the log keeps 6)
 const FT8_REPORT_RE = /^R?([+-][0-9]{1,2})$/;
 let ft8Qso = null;
 // The QSO in the log row keeps another caller out only while it is alive: an unfinished one until it has
@@ -333,7 +334,7 @@ function showFt8Qso() {
 function ft8AutoLog(q) {
   const myCall = ft8MyCall(), myGrid = ft8Tx.Grid.value.trim().toUpperCase();
   if (!/^[+-][0-9]{1,2}$/.test(q.sent) || !/^[+-][0-9]{1,2}$/.test(q.rcvd) || !(q.freq > 0) ||
-      !FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) return;
+      !FT8_CALL_RE.test(myCall) || (myGrid && !MY_GRID_RE.test(myGrid))) return;
   q.logged = true;
   ft8PostLog({call: q.call, grid: q.grid, sent: q.sent, rcvd: q.rcvd, freq: Math.round(q.freq),
               on: ft8UtcStamp(q.on), off: ft8UtcStamp(q.off || Date.now()), mycall: myCall, mygrid: myGrid})
@@ -502,7 +503,7 @@ ft8Tx.Clear.addEventListener('click', () => {
   ft8Qso = null;
   showFt8Qso();
   ft8Log.Info.textContent = '';
-  const call = ft8MyCall(), grid = ft8Tx.Grid.value.trim().toUpperCase();
+  const call = ft8MyCall(), grid = ft8Tx.Grid.value.trim().toUpperCase().slice(0, 4);   // FT8 sends 4 characters
   ft8Tx.Message.value = FT8_CALL_RE.test(call) ? `CQ ${call}${FT8_GRID_RE.test(grid) ? ' ' + grid : ''}` : '';
 });
 ft8Log.Clear.addEventListener('click', () => {
@@ -525,7 +526,7 @@ ft8Log.Save.addEventListener('click', async () => {
     ft8Log.Info.textContent = 'Check the call, grid and reports (e.g. -10, +05)';
     return;
   }
-  if (!FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) {
+  if (!FT8_CALL_RE.test(myCall) || (myGrid && !MY_GRID_RE.test(myGrid))) {
     ft8Log.Info.textContent = 'Enter your callsign and grid in the TX panel';
     return;
   }

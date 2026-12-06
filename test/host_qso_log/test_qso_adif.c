@@ -55,6 +55,13 @@ int main(void)
     assert(qso_adif_format(&qso, record, (size_t)n) == -1);   // no room for the NUL
     assert(qso_adif_format(&qso, record, 0) == -1);
 
+    // My grid may have 6 characters (Settings → Station); the other station's grid stays 4 (FT8 sends 4)
+    assert(qso_adif_parse("{" BASE ",\"freq\":14075500,\"mygrid\":\"KN27OK\"}", &qso));
+    assert(qso_adif_format(&qso, record, sizeof(record)) > 0 && strstr(record, "<MY_GRIDSQUARE:6>KN27OK <EOR>"));
+    assert(!qso_adif_parse("{" BASE ",\"freq\":14075500,\"mygrid\":\"KN27OY\"}", &qso));
+    assert(!qso_adif_parse("{" BASE ",\"freq\":14075500,\"mygrid\":\"KN27O\"}", &qso));
+    assert(!qso_adif_parse("{" BASE ",\"freq\":14075500,\"grid\":\"KN27OK\"}", &qso));
+
     // Optional grids are left out of the record
     assert(qso_adif_parse("{" BASE ",\"freq\":7074000,\"grid\":\"\"}", &qso));
     assert(qso_adif_format(&qso, record, sizeof(record)) > 0);
