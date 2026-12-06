@@ -1290,6 +1290,9 @@
     .scope-spans { flex-wrap: wrap; row-gap: .25rem; }
     .scope-span-btn { min-height: 1.9rem; min-width: 2.2rem; }
     .scope-vol { width: 90px; height: 18px; }
+    /* Phone, audio scope: REC, MUTE, AI NR and the 1k / 3.5k / 6k buttons on one row, the volume slider under them
+       across the width. The ACC scope (FTDX10) keeps its SPAN drop-down and its layout */
+    .scope-container:not(.acc-on) .scope-vol { order: 1; flex: 1 1 100%; width: auto; margin: 0; }
     .scope-rate-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .3rem; }
     .ft8-header { flex-wrap: wrap; row-gap: .3rem; }
     .ft8-ctrls { flex-wrap: wrap; }
@@ -1350,4 +1353,12 @@
     /* Phone: the whole screen */
     .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
     .settings-pane input, .settings-pane select, .cwk-row input { font-size: 16px; }   /* no zoom on focus */
+    /* CW keyer: buttons large enough for a finger; To on its own line across the width */
+    .cwk-row { gap: .4rem; font-size: .8rem; }
+    .cwk-macros .ft8-btn { min-height: 2.3rem; }
+    .cwk-row .ft8-btn { min-height: 2.3rem; min-width: 2.6rem; font-size: .8rem; }
+    .cwk-row input[type="checkbox"] { width: 1.2rem; height: 1.2rem; vertical-align: middle; }
+    .cwk-to { display: flex; flex: 1 1 100%; align-items: center; gap: .4rem; }
+    .cwk-to input { flex: 1 1 auto; min-width: 0; min-height: 2.2rem; }
+    #cwkText { min-height: 2.3rem; }
   }
