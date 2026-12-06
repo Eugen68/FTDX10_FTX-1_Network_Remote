@@ -25,6 +25,7 @@ static bool s_stopping, s_inhibited, s_waiting_for_audio_cleanup;
 static tx_swr_guard_t s_swr_guard;
 static unsigned s_swr_max;
 static tx_tone_t s_tone;
+static bool s_voice_data;   // keyed for TCI audio: DATA-USB / DATA-LSB are allowed besides USB / LSB
 // The audio task reads this without taking the TX lock while holding its USB lock.
 static int64_t s_ft8_feed_at, s_ft8_utc_offset; // published by the release/acquire USB request
 
@@ -125,7 +126,20 @@ static const char *current_ft8_mode_error(bool starting)
     return ft8_mode_error(&radio, starting);
 }
 
-static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at, int64_t utc_offset)
+/** The mode check of the voice path. TCI audio (data_ok) may also go out in DATA-USB / DATA-LSB (WSJT-X, JTDX),
+ *  with the DATA modulation source on USB, as FT8 needs. */
+static const char *voice_mode_error(bool starting, bool data_ok)
+{
+    if (data_ok) {
+        cat_state_t radio;
+        cat_get_state(&radio);
+        const char mode = radio.tx_vfo == CAT_TX_VFO_SUB ? radio.mode_sub_raw : radio.mode_main_raw;
+        if (mode == '8' || mode == 'C') return starting ? cat_data_mode_error() : NULL;
+    }
+    return cat_voice_mode_error(starting);
+}
+
+static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at, int64_t utc_offset, bool data_ok)
 {
     if (tone < TX_TONE_OFF || tone > TX_TONE_FT8 || dbfs < TX_TONE_MIN_DBFS || dbfs > TX_TONE_MAX_DBFS) {
         tx_release(owner, "Invalid TX audio settings");
@@ -142,7 +156,7 @@ static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at,
         cat_state_t radio;
         cat_get_state(&radio);
         const char *mode_error = cat_ptt_mode_error(0);
-        if (!mode_error && tone == TX_TONE_VOICE) mode_error = cat_voice_mode_error(true);
+        if (!mode_error && tone == TX_TONE_VOICE) mode_error = voice_mode_error(true, data_ok);
         if (!mode_error && tone == TX_TONE_FT8) {
             mode_error = cfg.tx_max_seconds < 15 ? "FT8 needs a TX limit of at least 15 seconds"
                                                 : ft8_mode_error(&radio, true);
@@ -168,7 +182,7 @@ static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at,
                    (esp_timer_get_time() - s_heartbeat >= HEARTBEAT_US ||
                     !usb_audio_tx_available() || !usb_audio_get_format(NULL) ||
                     !cat_radio_rx_after(0) || cat_ptt_mode_error(0) ||
-                    (tone == TX_TONE_VOICE && cat_voice_mode_error(true)) ||
+                    (tone == TX_TONE_VOICE && voice_mode_error(true, data_ok)) ||
                     (tone == TX_TONE_FT8 && current_ft8_mode_error(true)))) {
             usb_audio_tx_finished();
             refusal = "PTT conditions changed during USB audio setup";
@@ -177,6 +191,7 @@ static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at,
             s_deadline = s_keyed_at + (int64_t)cfg.tx_max_seconds * 1000000;
             s_state.phase = TX_KEYED;  // even a failed write may have reached the radio
             s_tone = tone;
+            s_voice_data = data_ok;
             s_swr_max = cfg.swr_max * 10;
             s_swr_guard = (tx_swr_guard_t){.rig = radio.rig};
             keyed = cat_ptt(true) == ESP_OK;
@@ -203,12 +218,17 @@ static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at,
 bool tx_key_tone(uint32_t owner, tx_tone_t tone, int dbfs)
 {
     if (tone == TX_TONE_FT8) return false;
-    return key_audio(owner, tone, dbfs, 0, 0);
+    return key_audio(owner, tone, dbfs, 0, 0, false);
+}
+
+bool tx_key_tci_audio(uint32_t owner)
+{
+    return key_audio(owner, TX_TONE_VOICE, TX_TONE_DEFAULT_DBFS, 0, 0, true);
 }
 
 bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset)
 {
-    return key_audio(owner, TX_TONE_FT8, TX_TONE_DEFAULT_DBFS, feed_at, utc_offset);
+    return key_audio(owner, TX_TONE_FT8, TX_TONE_DEFAULT_DBFS, feed_at, utc_offset, false);
 }
 
 bool tx_ft8_restart(uint32_t owner, int64_t feed_at, int64_t utc_offset)
@@ -357,7 +377,7 @@ static void watchdog_tick(void)
                 if (!reason) {
                     reason = cat_ptt_mode_error(s_keyed_at);
                 }
-                if (!reason && s_tone == TX_TONE_VOICE) reason = cat_voice_mode_error(false);
+                if (!reason && s_tone == TX_TONE_VOICE) reason = voice_mode_error(false, s_voice_data);
                 if (!reason && s_tone == TX_TONE_FT8) reason = current_ft8_mode_error(false);
                 if (!reason) {
                     const cat_tx_meters_t meters = cat_get_tx_meters();

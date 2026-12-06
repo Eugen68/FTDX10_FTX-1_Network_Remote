@@ -175,7 +175,6 @@ void tci_emit_state(const tci_state_t *p, const tci_state_t *c, tci_emit_fn emit
     }
     if (all) {
         EMIT("rx_enable:0,true;");
-        EMIT("tx_enable:0,false;");
         EMIT("rit_enable:0,false;");
         EMIT("xit_enable:0,false;");
         EMIT("rit_offset:0,0;");
@@ -183,6 +182,7 @@ void tci_emit_state(const tci_state_t *p, const tci_state_t *c, tci_emit_fn emit
         EMIT("mute:false;");
         EMIT("rx_mute:0,false;");
     }
+    if (all || p->tx_allowed != c->tx_allowed) EMIT("tx_enable:0,%s;", tf(c->tx_allowed));
     if (all || p->split != c->split) {
         EMIT("split_enable:0,%s;", tf(c->split));
         EMIT("rx_channel_enable:0,1,%s;", tf(c->split));
@@ -205,6 +205,7 @@ void tci_client_defaults(tci_client_t *c)
     c->format = TCI_FLOAT32;
     c->channels = 2;
     c->sensors_ms = 200;
+    c->tx_buffer_ms = 50;
 }
 
 unsigned tci_client_length(const tci_client_t *c)
@@ -305,19 +306,31 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
             return;
         }
         EMIT("volume:%d;", st->volume_db);
-    } else if (!strcmp(n, "trx")) {
-        // Transmit is never served over TCI: the current state answers a set too
+    } else if (!strcmp(n, "trx") || !strcmp(n, "tune")) {
+        // Transmit only with TCI transmit on (tx_allowed): the caller keys and answers; otherwise the state answers
         if (!rx0(c)) return;
-        EMIT("trx:0,%s;", tf(st->tx));
-    } else if (!strcmp(n, "tune")) {
-        if (!rx0(c)) return;
-        EMIT("tune:0,%s;", tf(st->tune));
+        const bool trx = n[0] == 't' && n[1] == 'r';
+        if (c->argc >= 2 && st->tx_allowed && !read_only) {
+            act->kind = trx ? TCI_ACT_TRX : TCI_ACT_TUNE;
+            act->on = tci_arg_bool(c->arg[1]);
+            act->tci_audio = trx && c->argc >= 3 && !strcasecmp(c->arg[2], "tci");
+            return;
+        }
+        EMIT("%s:0,%s;", n, tf(trx ? st->tx : st->tune));
     } else if (!strcmp(n, "drive") || !strcmp(n, "tune_drive")) {
-        if (!rx0(c) || st->drive < 0) return;
-        EMIT("%s:0,%d;", n, st->drive);
+        // One power setting (the radio's PC): TUNE_DRIVE answers it, only DRIVE sets it
+        if (!rx0(c)) return;
+        if (n[0] == 'd' && c->argc >= 2 && st->tx_allowed && !read_only && tci_arg_int(c->arg[1], &v) && v >= 0 &&
+            v <= 100) {
+            act->kind = TCI_ACT_DRIVE;
+            act->percent = (uint8_t)v;
+            EMIT("drive:0,%d;", (int)v);
+            return;
+        }
+        if (st->drive >= 0) EMIT("%s:0,%d;", n, st->drive);
     } else if (!strcmp(n, "tx_enable")) {
         if (!rx0(c)) return;
-        EMIT("tx_enable:0,false;");
+        EMIT("tx_enable:0,%s;", tf(st->tx_allowed));
     } else if (!strcmp(n, "rit_enable") || !strcmp(n, "xit_enable")) {
         if (!rx0(c)) return;
         EMIT("%s:0,false;", n);
@@ -360,7 +373,8 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
         if (c->argc >= 1) cl->sensors = tci_arg_bool(c->arg[0]);
         if (c->argc >= 2 && tci_arg_int(c->arg[1], &v)) cl->sensors_ms = v < 30 ? 30 : v > 1000 ? 1000 : (uint16_t)v;
     } else if (!strcmp(n, "tx_stream_audio_buffering")) {
-        EMIT("tx_stream_audio_buffering:50;");
+        if (c->argc >= 1 && tci_arg_int(c->arg[0], &v)) cl->tx_buffer_ms = v < 50 ? 50 : v > 500 ? 500 : (uint16_t)v;
+        EMIT("tx_stream_audio_buffering:%u;", cl->tx_buffer_ms);
     }
     // Everything else (IQ, spots, CW macros, line out, TX sensors ...) is ignored
 }
@@ -501,4 +515,83 @@ size_t tci_decim_run(tci_decim_t *d, const int16_t *in, size_t frames, int16_t *
         ++n;
     }
     return n;
+}
+
+// ---- TX audio --------------------------------------------------------------------------------------------------
+
+static uint32_t get32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/** One sample of a format as int16 */
+static int16_t get_sample(const uint8_t *p, unsigned format)
+{
+    switch (format) {
+    case TCI_INT16: return (int16_t)(p[0] | p[1] << 8);
+    case TCI_INT24: return (int16_t)(p[1] | p[2] << 8);   // the high 16 of 24 bits
+    case TCI_INT32: return (int16_t)(p[2] | p[3] << 8);
+    default: {
+        float f;
+        const uint32_t u = get32(p);
+        memcpy(&f, &u, sizeof(f));
+        if (!(f == f)) return 0;   // NaN
+        const float v = f * 32768.0f;
+        return (int16_t)(v > 32767.0f ? 32767 : v < -32768.0f ? -32768 : lrintf(v));
+    }
+    }
+}
+
+void tci_txconv_reset(tci_txconv_t *c)
+{
+    memset(c, 0, sizeof(*c));
+}
+
+static void tx_put(tci_txconv_t *c, int16_t v, tci_frame_fn out, void *arg)
+{
+    c->frame[c->n++] = v;
+    if (c->n == TCI_TX_FRAME) {
+        c->n = 0;
+        out(arg, c->frame);
+    }
+}
+
+int tci_txconv_block(tci_txconv_t *c, const uint8_t *msg, size_t len, tci_frame_fn out, void *arg)
+{
+    if (len < TCI_HEADER_BYTES) return -1;
+    if (get32(msg + 24) != TCI_STREAM_TX_AUDIO) return 0;
+    const uint32_t rate = get32(msg + 4), format = get32(msg + 8), channels = get32(msg + 28);
+    if ((rate != 8000 && rate != 12000 && rate != 24000 && rate != 48000) || format > TCI_FLOAT32 || channels < 1 ||
+        channels > 2) {
+        return -1;
+    }
+    const unsigned frame_bytes = tci_sample_bytes(format) * channels;
+    const size_t payload = len - TCI_HEADER_BYTES;
+    if (payload % frame_bytes) return -1;
+    if (c->rate != rate) {
+        // A new stream or a new rate: start over (the partial frame goes)
+        tci_txconv_reset(c);
+        c->rate = rate;
+        if (rate == 48000) tci_decim_init(&c->dec, 3, 1);
+        else c->step_q16 = (uint32_t)(((uint64_t)rate << 16) / TCI_TX_RATE);
+    }
+    const uint8_t *p = msg + TCI_HEADER_BYTES;
+    const size_t frames = payload / frame_bytes;
+    for (size_t i = 0; i < frames; ++i, p += frame_bytes) {
+        const int16_t x = get_sample(p, format);   // the first channel
+        if (rate == 48000) {
+            int16_t y;
+            if (tci_decim_run(&c->dec, &x, 1, &y)) tx_put(c, y, out, arg);
+            continue;
+        }
+        // Linear interpolation between prev (at 0) and x (at 1 << 16): every output position below x's
+        while (c->t_q16 < 65536u) {
+            const int32_t y = c->prev + (int32_t)(((int64_t)(x - c->prev) * c->t_q16) >> 16);
+            tx_put(c, (int16_t)y, out, arg);
+            c->t_q16 += c->step_q16;
+        }
+        c->t_q16 -= 65536u;
+        c->prev = x;
+    }
+    return (int)frames;
 }

@@ -55,7 +55,9 @@ static const char *fault;
 static const char *mode_error;
 
 const char *cat_ptt_mode_error(int64_t keyed_at) { return mode_error; }
-const char *cat_voice_mode_error(bool starting) { return NULL; }
+static const char *voice_error;
+static char stub_mode = 'C';
+const char *cat_voice_mode_error(bool starting) { return voice_error; }
 const char *cat_data_mode_error(void) { return NULL; }
 
 bool app_config_tx_enabled(void) { return enabled; }
@@ -65,7 +67,7 @@ bool usb_audio_tx_available(void) { return output_available; }
 bool usb_audio_tx_idle(void) { return output_idle; }
 bool usb_audio_tx_cleanup_pending(void) { return cleanup_pending; }
 void usb_audio_tx_request(tx_tone_t tone, int dbfs) { audio_request = tone; }
-void cat_get_state(cat_state_t *state) { *state = (cat_state_t){.rig = radio_model, .mode_main_raw = 'C'}; }
+void cat_get_state(cat_state_t *state) { *state = (cat_state_t){.rig = radio_model, .mode_main_raw = stub_mode}; }
 esp_err_t usb_audio_tx_prepare(bool shared)
 {
     assert(!radio_on && output_idle);
@@ -372,6 +374,35 @@ int main(void)
     watchdog_tick();
     assert(tx_get_state().stopping && strcmp(tx_get_state().reason, "Heartbeat lost") == 0);
     confirm_rx();
+    // TCI audio: the voice path, and DATA-USB / DATA-LSB allowed as well (the SSB source check does not apply)
+    voice_error = "Select USB or LSB for microphone TX";
+    const unsigned po_keep = po_raw, swr_keep = swr_raw;
+    po_raw = swr_raw = 0;   // no SWR stop from the earlier tests' meters
+    rx_us = g_now_us;
+    assert(tx_acquire(1) && !tx_key_tone(1, TX_TONE_VOICE, -24));
+    assert(tx_get_state().phase == TX_IDLE && tx_get_state().reason == voice_error);
+    assert(tx_acquire(1) && tx_key_tci_audio(1) && audio_request == TX_TONE_VOICE);
+    watchdog_tick();
+    assert(tx_get_state().phase == TX_KEYED && !tx_get_state().stopping);
+    uint8_t tci_frame[TX_VOICE_FRAME_BYTES] = {3, 2};
+    const unsigned frames_before = voice_frames;
+    assert(tx_submit_voice(1, tci_frame, sizeof(tci_frame)) && voice_frames == frames_before + 1);
+    // A switch to a voice mode while keyed: the SSB check applies again and stops it
+    stub_mode = '2';
+    watchdog_tick();
+    assert(tx_get_state().stopping && tx_get_state().reason == voice_error);
+    stub_mode = 'C';
+    voice_error = NULL;
+    confirm_rx();
+    // In USB (not DATA) it keys as the voice path does
+    stub_mode = '2';
+    rx_us = g_now_us;
+    assert(tx_acquire(1) && tx_key_tci_audio(1));
+    tx_release(1, "TCI TRX off");
+    confirm_rx();
+    stub_mode = 'C';
+    po_raw = po_keep;
+    swr_raw = swr_keep;
     tx_limit = 15;
     radio_model = CAT_RIG_FTX1;
     const unsigned last_on = on_writes;

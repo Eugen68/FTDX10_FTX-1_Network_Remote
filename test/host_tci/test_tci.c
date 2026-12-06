@@ -142,7 +142,7 @@ static void test_handle(void)
     handle("volume:-12", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_VOLUME && a.af == tci_volume_af(-12));
 
-    // Transmit is never served: TRX / TUNE sets answer the current state, nothing to do
+    // Transmit off (tx_allowed false, the default): TRX / TUNE / DRIVE sets answer the current state, nothing to do
     handle("trx:0,true,tci", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "trx:0,false;"));
     handle("tune:0,true", &st, &cl, false, &a, &s);
@@ -153,6 +153,34 @@ static void test_handle(void)
     assert(!strcmp(s.text, "tx_enable:0,false;"));
     handle("rx_smeter:0,0", &st, &cl, false, &a, &s);
     assert(!strcmp(s.text, "rx_smeter:0,0,-73;"));
+
+    // TCI transmit on: the caller keys and answers TRX / TUNE; DRIVE is echoed; never when read-only
+    st.tx_allowed = true;
+    handle("trx:0,true,TCI", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && a.on && a.tci_audio && s.count == 0);
+    handle("trx:0,true", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && a.on && !a.tci_audio);
+    handle("trx:0,false", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && !a.on);
+    handle("trx:0", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "trx:0,false;"));
+    handle("trx:1,true", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_NONE && s.count == 0);
+    handle("trx:0,true,tci", &st, &cl, true, &a, &s);
+    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "trx:0,false;"));
+    handle("tune:0,true", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TUNE && a.on && !a.tci_audio);
+    handle("drive:0,30", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_DRIVE && a.percent == 30 && !strcmp(s.text, "drive:0,30;"));
+    handle("drive:0,101", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "drive:0,50;"));
+    handle("tune_drive:0,20", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "tune_drive:0,50;"));
+    handle("tx_enable:0", &st, &cl, false, &a, &s);
+    assert(!strcmp(s.text, "tx_enable:0,true;"));
+    handle("tx_stream_audio_buffering:1000", &st, &cl, false, &a, &s);
+    assert(cl.tx_buffer_ms == 500 && !strcmp(s.text, "tx_stream_audio_buffering:500;"));
+    st.tx_allowed = false;
 
     // Per client audio settings
     assert(tci_client_length(&cl) == 2048);
@@ -236,12 +264,102 @@ static void test_audio(void)
     assert(tci_decim_run(&d, sig, 10, res) == 10 && res[19] == -2000);
 }
 
+static void test_tx_enable_push(void)
+{
+    const tci_state_t a = radio();
+    tci_state_t b = a;
+    b.tx_allowed = true;
+    sink_t s;
+    memset(&s, 0, sizeof(s));
+    tci_emit_state(&a, &b, emit, &s);
+    assert(!strcmp(s.text, "tx_enable:0,true;"));
+    memset(&s, 0, sizeof(s));
+    tci_emit_state(NULL, &b, emit, &s);
+    assert(strstr(s.text, "tx_enable:0,true;"));
+}
+
+static int16_t tx_out[8 * TCI_TX_FRAME];
+static int tx_frames;
+static void tx_sink(void *arg, const int16_t f[TCI_TX_FRAME])
+{
+    (void)arg;
+    if (tx_frames < 8) memcpy(tx_out + tx_frames * TCI_TX_FRAME, f, sizeof(int16_t) * TCI_TX_FRAME);
+    ++tx_frames;
+}
+
+/** A TX audio block of a 1 kHz tone at amplitude amp (and its negative on a second channel) */
+static size_t tx_block(uint8_t *b, uint32_t rate, unsigned format, unsigned ch, unsigned frames, unsigned *phase,
+                       int amp)
+{
+    int16_t v[2 * 2048];
+    for (unsigned i = 0; i < frames; ++i, ++*phase) {
+        const int16_t x = (int16_t)lrint(amp * sin(2 * M_PI * 1000.0 * *phase / rate));
+        v[i * ch] = x;
+        if (ch == 2) v[i * ch + 1] = (int16_t)-x;
+    }
+    tci_audio_header(b, 0, rate, format, frames * ch, TCI_STREAM_TX_AUDIO, ch, 0);
+    return TCI_HEADER_BYTES + tci_put_samples(b + TCI_HEADER_BYTES, v, frames * ch, format);
+}
+
+static void test_tx_audio(void)
+{
+    static uint8_t b[TCI_HEADER_BYTES + 2 * 2048 * 4];
+    static tci_txconv_t c;
+    const uint32_t rates[] = {48000, 24000, 12000, 8000};
+    for (unsigned r = 0; r < 4; ++r) {
+        for (unsigned format = 0; format < 4; ++format) {
+            for (unsigned ch = 1; ch <= 2; ++ch) {
+                tci_txconv_reset(&c);
+                tx_frames = 0;
+                unsigned phase = 0;
+                // 200 ms in blocks of 20 ms: 10 frames of 20 ms at 16 kHz (the filter delay may hold back one)
+                for (int k = 0; k < 10; ++k) {
+                    const size_t len = tx_block(b, rates[r], format, ch, rates[r] / 50, &phase, 16000);
+                    assert(tci_txconv_block(&c, b, len, tx_sink, NULL) == (int)(rates[r] / 50));
+                }
+                assert(tx_frames >= 9 && tx_frames <= 10);
+                // The first channel, a 1 kHz tone at about the same level, after the filter's start
+                int peak = 0, cross = 0;
+                for (int i = 2 * TCI_TX_FRAME; i < 8 * TCI_TX_FRAME; ++i) {
+                    peak = abs(tx_out[i]) > peak ? abs(tx_out[i]) : peak;
+                    cross += (tx_out[i - 1] < 0) != (tx_out[i] < 0);
+                }
+                assert(peak > 15000 && peak < 16800);
+                assert(cross >= 236 && cross <= 244);   // 1 kHz over 120 ms at 16 kHz: 240 zero crossings
+            }
+        }
+    }
+    // Other stream types are not TX audio; bad blocks are refused
+    unsigned phase = 0;
+    size_t len = tx_block(b, 48000, TCI_INT16, 1, 960, &phase, 1000);
+    b[24] = TCI_STREAM_RX_AUDIO;
+    assert(tci_txconv_block(&c, b, len, tx_sink, NULL) == 0);
+    b[24] = TCI_STREAM_TX_AUDIO;
+    assert(tci_txconv_block(&c, b, 63, tx_sink, NULL) == -1);
+    assert(tci_txconv_block(&c, b, len - 1, tx_sink, NULL) == -1);   // not whole samples
+    b[4] = 0x44; b[5] = 0xAC; b[6] = 0; b[7] = 0;                       // 44100 Hz
+    assert(tci_txconv_block(&c, b, len, tx_sink, NULL) == -1);
+    // A float NaN or one beyond full scale is clipped, not wrapped
+    tci_txconv_reset(&c);
+    tx_frames = 0;
+    tci_audio_header(b, 0, 16000 * 0 + 8000, TCI_FLOAT32, 160, TCI_STREAM_TX_AUDIO, 1, 0);
+    for (int i = 0; i < 160; ++i) {
+        const float f = i % 3 == 0 ? NAN : i % 3 == 1 ? 4.0f : -4.0f;
+        memcpy(b + TCI_HEADER_BYTES + 4 * i, &f, 4);
+    }
+    assert(tci_txconv_block(&c, b, TCI_HEADER_BYTES + 640, tx_sink, NULL) == 160);
+    assert(tx_frames == 1);
+    for (int i = 0; i < TCI_TX_FRAME; ++i) assert(tx_out[i] >= -32768 && tx_out[i] <= 32767);
+}
+
 int main(void)
 {
     test_parse();
     test_state();
     test_handle();
     test_audio();
+    test_tx_audio();
+    test_tx_enable_push();
     printf("host_tci: OK\n");
     return 0;
 }
