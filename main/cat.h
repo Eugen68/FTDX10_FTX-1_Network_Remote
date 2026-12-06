@@ -91,6 +91,10 @@ typedef struct {
     int8_t ant2_op;         /*!< FTX-1 OPTIMA EX030703: 0 TRX, 1 TX-ANT1/RX-ANT2, 2 TRX-ANT1/RX-ANT2, -1 unread */
     int8_t tuner_select;    /*!< FTX-1 FIELD EX030104: 0 INT, 1 INT(FAST), 2 EXT, 3 ATAS, -1 unread */
     int8_t tuner_on;        /*!< FTX-1 AC readback: 0 OFF, 1 ON, -1 unread */
+    int8_t cw_line;         /*!< PC KEYING menu (CW SETTING / MODE CW): 0 OFF or DAKY, 1 RTS, 2 DTR, -1 unread */
+    int8_t bk_in;           /*!< BI: 0 break-in off, 1 on, -1 unread */
+    bool cw_port;           /*!< The radio's Standard COM Port (CW keying by DTR / RTS) is open */
+    char cw_port_why[64];   /*!< Why it is not open (the last attempt), for the page and the serial log */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */
     uint8_t s_sub;          /*!< S meter, SUB side, 0-255 */
     uint32_t freq_main;     /*!< Frequency in Hz (MAIN/VFO-A) */
@@ -197,6 +201,18 @@ const char *cat_ptt_fault(int64_t started, int64_t grace_us);
 const char *cat_ptt_mode_error(int64_t keyed_at);
 const char *cat_voice_mode_error(bool starting);
 const char *cat_data_mode_error(void);
+
+/* CW keying from the web page's keyer (docs/cw-keyer-plan.md). The radio's Standard COM Port, the CP210x that is not
+ * the CAT port, is opened for its DTR / RTS lines only; the PC KEYING menu says which one keys the radio. */
+typedef enum { CAT_CW_LINE_AUTO, CAT_CW_LINE_RTS, CAT_CW_LINE_DTR } cat_cw_line_t;
+/** Raise (down = false) or lower the keying line. AUTO uses the PC KEYING menu. Raising clears both lines. */
+esp_err_t cat_cw_key(bool down, cat_cw_line_t line);
+/** Why CW keying cannot start or must stop, NULL when ready: port, PC KEYING, BK-IN, mode, TX VFO */
+const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line);
+/** Faults while a CW session runs: Hi-SWR, CAT lost, TX status unavailable (the radio may be in RX between words) */
+const char *cat_cw_fault(int64_t started);
+/** A CW session runs: the CAT loop polls the TX meters and the radio's state as while keyed */
+void cat_cw_session(bool on);
 
 /*
  * The only free-form input is the page's CAT console (cat_send_console), and it goes through the same

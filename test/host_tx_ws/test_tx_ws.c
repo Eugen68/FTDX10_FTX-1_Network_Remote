@@ -11,6 +11,8 @@
 #include "tx.h"
 #include "ft8_tx.h"
 #include "tx_voice.h"
+#include "cw_key.h"
+#include "cw_sched.h"
 
 typedef struct {
     void *sess_ctx;
@@ -27,11 +29,12 @@ typedef struct {
 
 static const char *message;
 static uint8_t binary[TX_VOICE_PACKET_BYTES] = {3, 2};
+static size_t binary_len = sizeof(binary);
 static bool sending_binary;
 static unsigned receive_yields;
 static void vTaskDelay(unsigned ticks) { assert(ticks == 1); ++receive_yields; }
 static uint32_t voice_owner;
-static char reply[512];
+static char reply[1024];
 static unsigned auth_checks, key_requests;
 static uint32_t acquired_owner, released_owner;
 static bool mode_refused;
@@ -41,10 +44,10 @@ static esp_err_t httpd_ws_recv_frame(httpd_req_t *req, httpd_ws_frame_t *frame, 
     (void)req;
     if (!size) {
         frame->type = sending_binary ? HTTPD_WS_TYPE_BINARY : HTTPD_WS_TYPE_TEXT;
-        frame->len = sending_binary ? sizeof(binary) : strlen(message);
+        frame->len = sending_binary ? binary_len : strlen(message);
         frame->final = true;
     } else if (sending_binary) {
-        assert(size == sizeof(binary));
+        assert(size == binary_len);
         memcpy(frame->payload, binary, size);
     } else {
         assert(size == strlen(message));
@@ -140,6 +143,22 @@ ft8_tx_status_t ft8_tx_status(uint32_t owner)
     return (ft8_tx_status_t){.owned = owner && owner == ft8_owner, .clock = "none", .reason = ""};
 }
 
+static uint32_t cw_owner;
+static unsigned cw_frames;
+static const char *cw_refusal;
+const char *cw_key_submit(uint32_t owner, const uint8_t *buf, size_t len)
+{
+    assert(buf[0] == CW_FRAME_TYPE && len >= CW_FRAME_HEADER && len <= CW_FRAME_MAX_BYTES);
+    cw_owner = owner;
+    ++cw_frames;
+    return cw_refusal;
+}
+cw_key_status_t cw_key_status(uint32_t owner)
+{
+    return (cw_key_status_t){.open = owner && owner == cw_owner, .line = owner == cw_owner ? "DTR" : "",
+                             .delay_ms = 200};
+}
+
 #include "tx_ws_handler.inc"
 
 static void http_marker_closed(void *ctx) { (void)ctx; }
@@ -183,6 +202,24 @@ int main(void)
     assert(tx_ws_handler(&req) == ESP_FAIL && key_requests == 1);
     sending_binary = true;
     assert(tx_ws_handler(&req) == ESP_OK && voice_owner == acquired_owner && voice_owner != 0 && receive_yields == 1);
+    // CW keyer frames (type 5): a status reply on the first frame of a burst and on a refusal only
+    uint8_t cw[CW_FRAME_HEADER + CW_ELEM_BYTES] = {CW_FRAME_TYPE, CW_FLAG_FIRST, 1, 0, 1, 0, 0, 0, 0, 60, 0};
+    memcpy(binary, cw, sizeof(cw));
+    binary_len = sizeof(cw);
+    reply[0] = 0;
+    assert(tx_ws_handler(&req) == ESP_OK && cw_frames == 1 && cw_owner == acquired_owner);
+    assert(strstr(reply, "\"cw\":true,\"cw_line\":\"DTR\",\"cw_delay_ms\":200") && strstr(reply, "\"error\":\"\""));
+    binary[1] = 0;
+    reply[0] = 0;
+    assert(tx_ws_handler(&req) == ESP_OK && cw_frames == 2 && reply[0] == 0);
+    cw_refusal = "Turn BK-IN on";
+    assert(tx_ws_handler(&req) == ESP_OK && cw_frames == 3 && strstr(reply, "\"error\":\"Turn BK-IN on\""));
+    cw_refusal = NULL;
+    binary_len = CW_FRAME_MAX_BYTES + 1;   // neither a voice packet nor a CW frame
+    assert(tx_ws_handler(&req) == ESP_FAIL && cw_frames == 3);
+    binary_len = sizeof(binary);
+    binary[0] = 3;
+    binary[1] = 2;
     sending_binary = false;
     req.free_ctx(req.sess_ctx);
     assert(released_owner == acquired_owner);
