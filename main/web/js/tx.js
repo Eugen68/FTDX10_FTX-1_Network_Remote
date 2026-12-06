@@ -1423,17 +1423,19 @@ function applyRigProfile(d) {
 }
 
 const SM_POLL_MS = 400;
+const SM_POLL_MOBILE_MS = 1000;   // Mobile mode: /cat (about 2 KB with its headers) once a second
+const smPollMs = () => (mobileMode ? SM_POLL_MOBILE_MS : SM_POLL_MS);
 let lastCatWriteError = 0;
 
 async function smPoll() {
   if (rebooting || txNetworkQuiet) {
-    setTimeout(smPoll, SM_POLL_MS);
+    setTimeout(smPoll, smPollMs());
     return;
   }
   try {
     const d = await pollDeviceJson('/cat');
     if (!d) {
-      setTimeout(smPoll, SM_POLL_MS);
+      setTimeout(smPoll, smPollMs());
       return;
     }
     const now = Date.now();
@@ -1549,7 +1551,27 @@ async function smPoll() {
     ledBusy.classList.remove('on-amber');
     smMeters.forEach((m) => m.set(null));
   }
-  setTimeout(smPoll, SM_POLL_MS);
+  setTimeout(smPoll, smPollMs());
 }
 smPoll();
+
+// Mobile mode: /cat comes once a second and the S meter stood still between. GET /sm (about 60 bytes, the S meters
+// and TX) 4 times a second keeps it moving for about 1 KB/s. A firmware without /sm answers 404: not asked again.
+const SM_LITE_MS = 250;
+let smLiteMissing = false;
+async function smLitePoll() {
+  if (mobileMode && !smLiteMissing && !rebooting && !txNetworkQuiet && document.visibilityState === 'visible') {
+    try {
+      const d = await pollDeviceJson('/sm');
+      if (d && d.connected) {
+        smMeters[0].set(d.s_main);
+        smMeters[1].set(d.s_sub);
+      }
+    } catch (e) {
+      if (/HTTP 404/.test(e.message)) smLiteMissing = true;
+    }
+  }
+  setTimeout(smLitePoll, SM_LITE_MS);
+}
+smLitePoll();
 

@@ -618,7 +618,7 @@ resetUiPrefs.addEventListener('click', async () => {
     if (txNetworkQuiet || rebooting) throw new Error('TX active');
     await postUiPrefs({reset: true});
     const keys = [...SPEAKER_VOL_KEYS, STREAM_RATE_KEY, 'ftx1.latency', 'ftx1.catLogPolls',
-      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr', STREAM_CODEC_KEY,
+      wfSourceLegacy, 'wf_base_v1_Main', 'wf_base_v1_Sub', 'vfo_font_style_v1', 'ftx1.ft8DtCorr', STREAM_CODEC_KEY, MOBILE_KEY, MOBILE_PREV_KEY,
       ...[...document.querySelectorAll('details.rx-sec')].map((d) => RX_SEC_KEY + d.dataset.sec)];
     try { keys.forEach(key => localStorage.removeItem(key)); } catch (e) {}
     location.reload();

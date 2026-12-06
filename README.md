@@ -561,7 +561,7 @@ link) and are kept in that browser:
 - **Page:** the VFO display font (*board*), **Reset UI settings**.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
   Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
-  wait for data, the cushion, skipped blocks and catch-ups, the received rate, this device's audio clock and output
+  wait for data, the cushion, the playout engine with its cuts, catch-ups and slow-downs, the received rate, this device's audio clock and output
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
@@ -652,7 +652,8 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes (listener); the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
@@ -1627,6 +1628,14 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
   once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
   instead of a click.
+- **Playout engine:** the receive audio is played by an AudioWorklet on the browser's audio thread, from its own
+  4 s buffer, instead of one scheduled buffer per block. It keeps the cushion without changing the pitch: after a
+  burst it catches up by leaving out a few milliseconds at a time where the waveform repeats (WSOLA), crossfaded,
+  instead of playing 2 % faster; a burst far beyond the cushion is cut at once with a 5 ms crossfade, keeping the
+  newest audio; a sound card whose clock runs faster than the stream (common on phones) is slowed the same way by
+  repeating a few milliseconds, instead of running dry and leaving a gap. A gap still fades out and in. Settings →
+  Audio shows **Playout** and the count of cuts, catch-ups and slow-downs. A browser without AudioWorklet falls
+  back to the old scheduling. The decoders (FT8, CW, RTTY), the recorder and the squelch still get every sample.
 - **AUDIO → Compressed (¼ data):** the board sends the receive audio as IMA ADPCM (4 bits a sample instead of 16),
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
@@ -1646,6 +1655,19 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel
   mode however many listeners use Opus, and takes several ms of the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
   RTTY and CW decoding on your band before relying on it.
+- **📱 MOBILE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
+  It sets the receive audio to 16 kHz, Opus (MAIN only, about 3 KB/s) where the browser decodes it, else Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
+  (on 4G single chunks came up to 0.25 s late; 8 KB/s on one receiver), asks the ACC scope for
+  5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
+  second instead of every 0.4 s, with the S meter alone (`GET /sm`, about 60 bytes) 4 times a second between, so
+  the needle keeps moving: about 15 KB/s in all instead of about 35 KB/s. Turned off, it restores the audio
+  settings that were in use before. Settings → Audio shows "Mobile mode" on the Settings line.
+- **Data received** (Settings → Audio statistics): what this page has received, in total and on average since the
+  tab started counting, and the rate over the last 10-15 s, each split into the receive audio, the ACC scope, the
+  radio's state (`/cat`) and everything else (the page, `/status`, the logs). The two streams are counted as they
+  are read; the other requests with their headers, from the browser's Resource Timing. TLS and TCP add about 5-15 %
+  on the wire, so a phone's own data counter shows a little more. Kept in the tab over a reload (Chrome on a phone
+  reloads a page it closed while the screen was off) for at most an hour after the last update.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM, every 40 ms for Compressed and every 60 ms for Opus. About
@@ -1658,6 +1680,16 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   0.8 s has gathered, only the last 0.2 s is kept. With LATENCY **Auto**, a gap longer than 1 s no longer holds the cushion near its maximum for the next
   20 s: the jitter history starts again after the burst. Settings → Audio shows the most audio seen waiting in
   TCP and how much was skipped.
+- When the link stays stuck for 4 s (for example a phone that changed its mobile or VPN address: the old connection
+  is dead but TCP would retry for minutes), the board ends that stream instead of refusing every new one as
+  "another client", and the page aborts a stream that brings no audio for 4 s and reconnects. Audio comes back a
+  few seconds after the network does, instead of after about a minute. Settings → Audio counts the reconnects and
+  the streams the board ended. Its page rows (time, gaps, late reads, cuts / catch-ups / slow-downs) add up over the
+  automatic reconnects since Play, and the Stream row also shows how long the current connection has run; the
+  board's rows cover its current stream. Stop / Play or a change of the audio settings starts them again. Chrome
+  on a phone may close the page while the screen is off and load it again when the screen comes on: the
+  statistics of the stream that was playing are kept in that tab, the first Play after the reload goes on with
+  them (within an hour), and a **Page reloads** row counts these reloads.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).

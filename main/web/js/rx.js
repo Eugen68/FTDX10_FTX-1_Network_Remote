@@ -86,9 +86,9 @@ setInterval(() => { if ((abort || bgMode) && BG_AUDIO) mediaSessionUpdate(true);
 // Latency profile (see LATENCY_PROFILES), remembered in this browser
 const latencySel = document.getElementById('latencySel');
 try { const v = localStorage.getItem('ftx1.latency'); if (v && LATENCY_PROFILES[v]) latencySel.value = v; } catch (e) {}
-LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
+LAT = latencyProfile();
 latencySel.addEventListener('change', () => {
-  LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
+  LAT = latencyProfile();
   try { localStorage.setItem('ftx1.latency', latencySel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // start over with the new delay right away (a short gap)
 });
@@ -365,6 +365,75 @@ streamRateSel.addEventListener('change', () => {
   if (abort) { stop(); start(); }   // a new rate needs a new stream and a new AudioContext
 });
 
+// Receive playout engine (workers/rx_player_worklet.js): one per stream, the previous one is stopped.
+// Null when this browser cannot run it (no AudioWorklet, or the module fails): start() then schedules buffers.
+let rxPlayer = null;
+const rxPlayerModules = new WeakMap();
+function rxPlayerStop() {
+  if (!rxPlayer) return;
+  try { rxPlayer.port.postMessage({ type: 'stop' }); rxPlayer.disconnect(); } catch (e) {}
+  rxPlayer = null;
+}
+async function rxPlayerStart(c, ch) {
+  rxPlayerStop();
+  if (!c.audioWorklet || typeof AudioWorkletNode !== 'function') return null;
+  try {
+    if (!rxPlayerModules.has(c)) {
+      const url = URL.createObjectURL(new Blob([document.getElementById('rx-player-src').textContent],
+                                               { type: 'text/javascript' }));
+      rxPlayerModules.set(c, c.audioWorklet.addModule(url).finally(() => URL.revokeObjectURL(url)));
+    }
+    await rxPlayerModules.get(c);
+    rxPlayer = new AudioWorkletNode(c, 'rx-player', { numberOfInputs: 0, numberOfOutputs: 1,
+      outputChannelCount: [ch], processorOptions: { ch } });
+    return rxPlayer;
+  } catch (e) {
+    console.warn('Playout engine unavailable, using buffer scheduling:', e);
+    rxPlayerModules.delete(c);
+    return null;
+  }
+}
+
+// No audio for this long (the request or the stream hangs, e.g. after the phone changed its mobile or VPN address,
+// when TCP would wait minutes for the old path): abort and reconnect. The board sends audio or a keep-alive every
+// second, and ends a stream whose link stays stuck for 4 s (STREAM_STUCK_END_US).
+const STREAM_STALL_MS = 4000;
+const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Settings → Audio statistics)
+// The statistics of the stream an automatic reconnect replaces: carried into the new one, so an hour on mobile data
+// with one reconnect still shows the whole hour. Play / stop and a settings change start them again.
+let rxDiagCarry = null;
+const RX_DIAG_SUMS = ['underruns', 'slowReads', 'dropped', 'catchups', 'stretches'];
+// A phone's Chrome reloads a page it closed while the screen was off: the statistics of the stream that was playing
+// are kept in this tab (sessionStorage) and the first Play after the reload goes on with them, as after a reconnect.
+const RX_DIAG_SAVE_KEY = 'ftx1.audioDiagSession', RX_DIAG_SAVE_MAX_MS = 3600000;
+const rxDiagSession = { reloads: 0 };
+function rxDiagSave() {
+  const d = window.audioDiag;
+  if (!abort || !d) return;
+  const now = performance.now(), sums = {};
+  for (const k of RX_DIAG_SUMS) sums[k] = d[k] + (d.prev ? d.prev[k] : 0);
+  const rec = { saved: Date.now(), firstWall: Date.now() - (now - (d.first || d.since)), sums,
+    maxReadMs: Math.max(d.maxReadMs, d.prev ? d.prev.maxReadMs : 0), reconnects: { ...rxReconnects },
+    reloads: rxDiagSession.reloads };
+  try { sessionStorage.setItem(RX_DIAG_SAVE_KEY, JSON.stringify(rec)); } catch (e) {}
+}
+function rxDiagRestore() {
+  let rec = null;
+  try { rec = JSON.parse(sessionStorage.getItem(RX_DIAG_SAVE_KEY) || 'null'); } catch (e) {}
+  if (!rec || !rec.sums || !(Date.now() - rec.saved < RX_DIAG_SAVE_MAX_MS)) return;
+  const first = performance.now() - (Date.now() - rec.firstWall);
+  rxDiagCarry = { first, since: first, prev: null, maxReadMs: Number(rec.maxReadMs) || 0 };
+  for (const k of RX_DIAG_SUMS) rxDiagCarry[k] = Number(rec.sums[k]) || 0;
+  rxReconnects.count = Number(rec.reconnects?.count) || 0;
+  rxReconnects.stalls = Number(rec.reconnects?.stalls) || 0;
+  rxDiagSession.reloads = (Number(rec.reloads) || 0) + 1;
+}
+rxDiagRestore();
+setInterval(rxDiagSave, 5000);
+window.addEventListener('pagehide', rxDiagSave);
+document.addEventListener('freeze', rxDiagSave);
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rxDiagSave(); });
+
 async function start() {
   isUserStopped = false;
   if (txNetworkQuiet) {
@@ -373,6 +442,16 @@ async function start() {
   }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const myAbort = abort = new AbortController();
+  let lastData = performance.now();
+  const watchdog = pageInterval(() => {
+    if (abort !== myAbort) { clearPageInterval(watchdog); return; }
+    if (performance.now() - lastData > STREAM_STALL_MS) {
+      clearPageInterval(watchdog);
+      rxReconnects.stalls++;
+      console.warn('Audio stream: no data for ' + STREAM_STALL_MS / 1000 + ' s, reconnecting');
+      myAbort.abort();
+    }
+  }, 500);
   btnPlay.textContent = 'PWR OFF / STOP';
   btnPlay.classList.add('running');
   let opusStats = null;
@@ -471,6 +550,9 @@ async function start() {
       return an;
     });
     currentAudioRate = rate;
+    // The playout engine (an AudioWorklet, see rx_player_worklet.js); without it, one buffer source per block
+    const player = await rxPlayerStart(ctx, ch);
+    if (player) player.connect(mix);
 
     const minBytes = Math.ceil(rate * BUFFER_SEC) * ch * width;
     const prebufferBytes = Math.ceil(rate * PREBUFFER_SEC) * ch * width;
@@ -483,7 +565,16 @@ async function start() {
     // Diagnostics (console: audioDiag): tells a server/network stall (maxReadMs) from a browser stall (maxProcMs)
     const diag = window.audioDiag = { since: performance.now(), stream: document.getElementById('scopeRateText').textContent,
       underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0,
-      opus: xCodec === 'opus' ? opusStats : null };
+      opus: xCodec === 'opus' ? opusStats : null,
+      engine: player ? 'worklet' : 'buffers', stretches: 0, first: 0, prev: null };
+    diag.first = diag.since;
+    if (rxDiagCarry) {
+      const c = rxDiagCarry, prev = { maxReadMs: Math.max(c.maxReadMs, c.prev ? c.prev.maxReadMs : 0) };
+      for (const k of RX_DIAG_SUMS) prev[k] = c[k] + (c.prev ? c.prev[k] : 0);
+      diag.first = c.first || c.since;
+      diag.prev = prev;
+      rxDiagCarry = null;
+    }
     // Measured stream rate (frames received per second of wall time, from the first frame): if it is
     // below the nominal rate, samples are lost before the browser and the playout delay drains slowly.
     let rxFrames = 0, rxT0 = 0, rxCtx0 = 0;
@@ -493,20 +584,35 @@ async function start() {
     let diagLog = performance.now();
     const jitter = makeJitter();   // arrival jitter for Auto (audio.js)
     let lastAutoMs = 0, fadeNext = true;
+    if (player) {
+      player.port.onmessage = (e) => {
+        const m = e.data;
+        if (m.type === 'stat') playLead = m.fill;
+        else if (m.type === 'underrun') {
+          diag.underruns++;
+          target = Math.min(LAT.max, target + LAT.step);   // the worklet has grown its own copy the same way
+          lastUnderrun = performance.now();
+        } else if (m.type === 'drop') diag.dropped++;
+        else if (m.type === 'catchup') diag.catchups++;
+        else if (m.type === 'stretch') diag.stretches++;
+      };
+    }
 
     for (;;) {
       const tRead = performance.now();
       const { done, value } = await reader.read();
       if (done) break;
+      dataUseAdd('audio', value.length);
       const tGot = performance.now();
+      lastData = tGot;
       const readMs = tGot - tRead;
       diag.chunks++;
       if (readMs > diag.maxReadMs) diag.maxReadMs = readMs;
       if (readMs > 150) diag.slowReads++;
       pending = concat(pending, codecDecHere ? await codecDecHere.push(value) : value);
 
-      // Pre-buffer initial audio before playing
-      if (isPrebuffering) {
+      // Pre-buffer initial audio before playing (the playout engine waits for the target itself)
+      if (isPrebuffering && !player) {
         if (pending.length < prebufferBytes) continue;
         isPrebuffering = false;
         // The pre-buffered block itself (PREBUFFER_SEC) plus this = about the target ahead
@@ -544,40 +650,53 @@ async function start() {
         target = want >= target ? want : Math.max(want, target - AUTO_FALL_PER_S * dt);
       }
       target = Math.min(LAT.max, Math.max(LAT.min, target));   // the LATENCY selector may have changed
-      if (nextTime < now) {
-        // Underrun: the network stalled longer than the cushion. Grow the cushion and restart from it.
-        diag.underruns++;
-        target = Math.min(LAT.max, target + LAT.step);
-        lastUnderrun = tGot;
-        nextTime = now + target;
-        fadeNext = true;
-      } else if (!LAT.auto && tGot - lastUnderrun > TARGET_DECAY_MS && target > LAT.min) {
-        target = Math.max(LAT.min, target - TARGET_DECAY);   // steady network: shorten the delay again
-        lastUnderrun = tGot;
-      }
-      diag.target = target;
+      if (player) {
+        // Underruns, cuts and catching up happen in the worklet (it reports them, see onmessage above)
+        if (!LAT.auto && tGot - lastUnderrun > TARGET_DECAY_MS && target > LAT.min) {
+          target = Math.max(LAT.min, target - TARGET_DECAY);
+          lastUnderrun = tGot;
+        }
+        diag.target = target;
+        const copy = d.channels.map((a) => a.slice());   // the decoders keep the originals
+        player.port.postMessage({ type: 'push', ch: copy, params: { target, drop: LAT.drop, enter: LAT.enter,
+          exit: CATCHUP_EXIT, step: LAT.step, max: LAT.max } }, copy.map((a) => a.buffer));
+      } else {
+        // Fallback without AudioWorklet: one buffer source per block, scheduled ahead
+        if (nextTime < now) {
+          // Underrun: the network stalled longer than the cushion. Grow the cushion and restart from it.
+          diag.underruns++;
+          target = Math.min(LAT.max, target + LAT.step);
+          lastUnderrun = tGot;
+          nextTime = now + target;
+          fadeNext = true;
+        } else if (!LAT.auto && tGot - lastUnderrun > TARGET_DECAY_MS && target > LAT.min) {
+          target = Math.max(LAT.min, target - TARGET_DECAY);   // steady network: shorten the delay again
+          lastUnderrun = tGot;
+        }
+        diag.target = target;
 
-      const ahead = nextTime - now;
-      if (ahead > target + LAT.drop) {
-        // A burst after a long stall: far too late to play. Skip this block (the decoders above have it).
-        diag.dropped++;
-        continue;
-      }
-      // Well behind the target after a burst: play a little faster until back at it (with hysteresis)
-      if (!catchingUp && ahead > target + LAT.enter) { catchingUp = true; diag.catchups++; }
-      else if (catchingUp && ahead <= target + CATCHUP_EXIT) catchingUp = false;
-      const playRate = catchingUp ? CATCHUP_RATE : 1;
+        const ahead = nextTime - now;
+        if (ahead > target + LAT.drop) {
+          // A burst after a long stall: far too late to play. Skip this block (the decoders above have it).
+          diag.dropped++;
+          continue;
+        }
+        // Well behind the target after a burst: play a little faster until back at it (with hysteresis)
+        if (!catchingUp && ahead > target + LAT.enter) { catchingUp = true; diag.catchups++; }
+        else if (catchingUp && ahead <= target + CATCHUP_EXIT) catchingUp = false;
+        const playRate = catchingUp ? CATCHUP_RATE : 1;
 
-      const buf = ctx.createBuffer(ch, d.frames, rate);
-      for (let c = 0; c < ch; c++) buf.copyToChannel(d.channels[c], c);
-      if (fadeNext) { fadeIn(buf, rate); fadeNext = false; }   // the playback copy only; decoders have the original
-      const src = ctx.createBufferSource();
-      src.buffer = buf;
-      src.playbackRate.value = playRate;
-      src.connect(mix);
-      src.start(nextTime);
-      nextTime += d.frames / rate / playRate;
-      playLead = nextTime - ctx.currentTime;
+        const buf = ctx.createBuffer(ch, d.frames, rate);
+        for (let c = 0; c < ch; c++) buf.copyToChannel(d.channels[c], c);
+        if (fadeNext) { fadeIn(buf, rate); fadeNext = false; }   // the playback copy only; decoders have the original
+        const src = ctx.createBufferSource();
+        src.buffer = buf;
+        src.playbackRate.value = playRate;
+        src.connect(mix);
+        src.start(nextTime);
+        nextTime += d.frames / rate / playRate;
+        playLead = nextTime - ctx.currentTime;
+      }
 
       const procMs = performance.now() - tGot;
       if (procMs > diag.maxProcMs) diag.maxProcMs = procMs;
@@ -591,6 +710,8 @@ async function start() {
   } catch (e) {
     if (e.name !== 'AbortError') console.error('Stream error:', e);
     if (opusStats?.errors && e.name !== 'AbortError') opusFailed = true;   // the browser could not decode Opus
+  } finally {
+    clearPageInterval(watchdog);
   }
 
   if (abort !== myAbort) return;   // replaced by a newer stream (e.g. the rate was changed)
@@ -611,6 +732,8 @@ function scheduleReconnect(delayMs = 500) {
         return;
       }
       console.log('Reconnecting audio stream...');
+      rxReconnects.count++;
+      if (window.audioDiag && !rxDiagCarry) rxDiagCarry = window.audioDiag;
       start();
     }
   }, delayMs);
@@ -618,11 +741,14 @@ function scheduleReconnect(delayMs = 500) {
 
 function stop() {
   isUserStopped = true;
+  rxDiagCarry = null;
+  try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
   freeTabStreamPlace();
   if (codecDec) { codecDec.close?.(); codecDec = null; }
   closePlaybackElement();
+  rxPlayerStop();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }
   hnBus = null;
   hnRebuild();

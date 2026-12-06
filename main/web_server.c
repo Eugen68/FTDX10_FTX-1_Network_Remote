@@ -82,6 +82,9 @@
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
 #define STREAM_MAX_BACKLOG_MS 800
+// A link stuck that long ends the stream (as the 5 s send timeout did before audio was skipped): the page then
+// reconnects, also from a new mobile or VPN address
+#define STREAM_STUCK_END_US  (4 * 1000 * 1000)
 // The same rule for the board's own buffer: when a send has blocked (the board's Wi-Fi link stalled) and more than
 // this has gathered, only the last STREAM_FIFO_KEEP_MS is kept. Measured on 4G: the buffer reached 1.3 s, all of
 // which went out late afterwards.
@@ -201,6 +204,7 @@ static volatile uint32_t s_st_usb_timeouts;  // 200 ms without USB audio data (t
 static volatile uint32_t s_st_last_id;       // the newest stream, shown when /status names none
 static volatile uint32_t s_st_refused;       // streams refused because all listener places were taken
 static volatile uint32_t s_st_low_ram;       // streams refused because internal RAM was low
+static volatile uint32_t s_st_stuck_ends;    // streams ended because the link stayed stuck (since boot)
 // A new stream is refused (503, the page asks again later) while free internal RAM is below this: a stream
 // itself lives in PSRAM, but its socket, TLS records and Wi-Fi TX buffers need internal RAM, and below about
 // 8 KB TLS and Wi-Fi start to fail for everyone already listening.
@@ -225,6 +229,15 @@ static struct {
     bool opus_running;
 } s_hub;
 static uint8_t *s_usb_read_buf;   // [USB_READ_BYTES], allocated with the first USB reader (PSRAM)
+
+/** The link stayed stuck too long (audio skipped all the while, so no send fails): end the stream */
+static bool stream_stuck_end(int64_t *since_us, bool stuck, int64_t now_us)
+{
+    if (!stream_stuck_too_long(since_us, stuck, now_us, STREAM_STUCK_END_US)) return false;
+    s_st_stuck_ends++;
+    ESP_LOGW(TAG, "Stream link stuck for %d s: ending it", STREAM_STUCK_END_US / 1000000);
+    return true;
+}
 
 // Measure between the first and latest data reads. Time spent after playback ends
 // must not lower the reported rate for the completed stream.
@@ -624,6 +637,7 @@ static esp_err_t stream_pcm(listener_t *l)
     uint8_t *chunk = l->chunk_mem + CHUNK_HEAD;
     int64_t last_send_us = 0, last_audio_us = esp_timer_get_time();
     uint64_t sent_bytes = 0, sent_audio_ms = 0;    // on the wire so far, for the backlog in ms
+    int64_t stuck_since_us = 0;
     const int fd = httpd_req_to_sockfd(l->req);
     esp_err_t err = ESP_OK;
 
@@ -694,8 +708,13 @@ static esp_err_t stream_pcm(listener_t *l)
         }
         if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
             st->net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
+            if (stream_stuck_end(&stuck_since_us, true, t0)) {
+                err = ESP_ERR_TIMEOUT;
+                break;
+            }
             continue;
         }
+        stream_stuck_end(&stuck_since_us, false, t0);
         size_t wire = 0;
         err = send_audio(l, chunk, n, &wire);
         sent_bytes += wire + TLS_RECORD_BYTES;
@@ -713,6 +732,7 @@ static esp_err_t stream_opus(listener_t *l)
     uint8_t *out = l->out_mem + CHUNK_HEAD;
     int64_t last_send_us = 0, last_audio_us = esp_timer_get_time();
     uint64_t sent_bytes = 0, sent_audio_ms = 0;
+    int64_t stuck_since_us = 0;
     const int fd = httpd_req_to_sockfd(l->req);
     esp_err_t err = ESP_OK;
 
@@ -772,8 +792,13 @@ static esp_err_t stream_opus(listener_t *l)
         }
         if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
             st->net_drop_ms += chunk_ms;
+            if (stream_stuck_end(&stuck_since_us, true, t0)) {
+                err = ESP_ERR_TIMEOUT;
+                break;
+            }
             continue;
         }
+        stream_stuck_end(&stuck_since_us, false, t0);
         err = send_framed(l, out, n);
         sent_bytes += n + TLS_RECORD_BYTES;
         sent_audio_ms += chunk_ms;
@@ -1306,7 +1331,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32)
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24)   // ... + stuck_ends
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1382,7 +1407,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
-                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
+                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s,"
                       "\"id\":%lu,\"codec\":\"%s\"},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
@@ -1407,6 +1432,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)ls.max_send_ms,
                       (unsigned long)ls.buf_ms, (unsigned long)ls.buf_max_ms, (unsigned long)ls.overflows,
                       (unsigned long)ls.backlog_max_ms, (unsigned long)ls.net_drop_ms,
+                      (unsigned long)s_st_stuck_ends,
                       (unsigned long)ls.rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
                       (unsigned long)ls.id, ls.codec,
@@ -1702,6 +1728,21 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
                                   (st.tx_power_head == 1 && st.tuner_select == 3)))
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
+}
+
+/** GET /sm: only the S meters and TX, about 60 bytes instead of the 1.3 KB of /cat. The page's Mobile mode reads
+ *  it 4 times a second between the /cat reads, once a second, so the meter keeps moving on mobile data. */
+static esp_err_t sm_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
+        return ESP_OK;
+    }
+    cat_state_t st;
+    cat_get_state(&st);
+    char json[80];
+    const int n = snprintf(json, sizeof(json), "{\"connected\":%s,\"tx\":%s,\"s_main\":%u,\"s_sub\":%u}",
+                           st.connected ? "true" : "false", st.tx ? "true" : "false", st.s_main, st.s_sub);
+    return send_json(req, json, n, sizeof(json));
 }
 
 static esp_err_t cat_handler(httpd_req_t *req)
@@ -3341,7 +3382,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota and the 6 of web_auth (login, logout, me, users); a route over the limit is not
     // registered and the server does not start
-    config.httpd.max_uri_handlers = 34;
+    config.httpd.max_uri_handlers = 35;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3366,6 +3407,7 @@ esp_err_t web_server_start(void)
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
+        {.uri = "/sm",         .method = HTTP_GET,  .handler = sm_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},

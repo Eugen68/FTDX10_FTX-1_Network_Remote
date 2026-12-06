@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // ---- ACC scope (FTDX10): the radio's own spectrum from its ACC socket, through GET /scope.bin ----
 const ACC_POINTS = 850, ACC_CANVAS_H = 220;
+const ACC_MOBILE_FPS = 5;
 const ACC_STREAM_IDLE_MS = 5000, ACC_STREAM_RETRY_MS = 1000;
 // Display scale: from about the noise floor (median of the refined row) to a little over the
 // strongest signals (99th percentile), both followed slowly. Measured on an FTDX10 at LEVEL +20 the noise
@@ -129,7 +130,8 @@ async function accStreamLoop() {
       watchdog = setTimeout(() => stream.abort(new Error('no ACC stream data')), ACC_STREAM_IDLE_MS);
     };
     try {
-      const fps = BG_AUDIO ? 12 : 25;
+      // 878 bytes a frame: 22 KB/s at 25 fps, nearly three times the compressed audio; Mobile mode sends 5
+      const fps = mobileMode ? ACC_MOBILE_FPS : BG_AUDIO ? 12 : 25;
       waitForData();
       const res = await fetch('/scope.bin?fps=' + fps, { signal: stream.signal, cache: 'no-store' });
       if (!res.ok) throw new Error('HTTP ' + res.status);
@@ -139,6 +141,7 @@ async function accStreamLoop() {
       for (;;) {
         const { done, value } = await reader.read();
         if (done) break;
+        dataUseAdd('scope', value.length);
         waitForData();
         const nb = new Uint8Array(buf.length + value.length);
         nb.set(buf); nb.set(value, buf.length);
