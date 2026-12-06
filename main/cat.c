@@ -1036,7 +1036,9 @@ static esp_err_t cat_tx_kind(cdc_acm_dev_hdl_t dev, const char *cmds, cat_log_ki
     }
     if (s_wire_lock) xSemaphoreTake(s_wire_lock, portMAX_DELAY);
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const bool keyed = s_state.tx_cat;
+    // A CW keyer session keys by the DTR / RTS line, without TX1: its meter and status polls are keyed polls too
+    // (without them the SWR watchdog stops it, and its TX0 never gets the RX confirmation that ends the session)
+    const bool keyed = s_state.tx_cat || atomic_load(&s_cw_session);
     // Antenna and tuner switches never while the radio may transmit, and the tuner only on HF / 50 MHz
     const bool protected_write = auth == CAT_AUTH_ANT || auth == CAT_AUTH_TUNER;
     const int64_t now = esp_timer_get_time();
