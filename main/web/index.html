@@ -37,12 +37,13 @@
         <div class="led-item"><div class="led" id="ledBusy"></div>BUSY</div>
         <div class="led-item"><div class="led" id="ledRx"></div>RX</div>
       </div>
+      <span class="hdr-break" aria-hidden="true"></span>
       <button class="reboot-btn" id="btnReboot" title="Reboot the ESP32-S3 companion device">REBOOT</button>
       <button class="rig-off-btn" id="btnRigOff" title="Turn the radio power OFF (CAT: PS0;)">RIG OFF</button>
       <button class="pwr-btn" id="btnPlay">POWER / PLAY</button>
       <a class="pwr-btn" href="/status" target="_blank" rel="noopener">STATUS</a>
-      <button type="button" class="pwr-btn" id="btnMobile" aria-pressed="false" title="Mobile mode: less data for mobile networks. Receive audio at 16 kHz Compressed with LATENCY Auto, the ACC scope at 5 frames a second instead of 25, the radio's state read once a second instead of every 0.4 s: about 15 KB/s in place of 35. Off restores your audio settings">📱 MOBILE</button>
-      <button type="button" class="pwr-btn" id="btnSettings" aria-haspopup="dialog">⚙ SETTINGS</button>
+      <button type="button" class="pwr-btn" id="btnMobile" aria-pressed="false" aria-label="Mobile mode" title="Mobile mode: less data for mobile networks. Receive audio at 16 kHz Compressed with LATENCY Auto, the ACC scope at 5 frames a second instead of 25, the radio's state read once a second instead of every 0.4 s: about 15 KB/s in place of 35. Off restores your audio settings">📱<span class="hdr-word"> MOBILE</span></button>
+      <button type="button" class="pwr-btn" id="btnSettings" aria-haspopup="dialog" aria-label="Settings" title="Settings">⚙<span class="hdr-word"> SETTINGS</span></button>
       <button type="button" class="pwr-btn" id="resetUiPrefs">Reset UI settings</button>
     </div>
   </div>
