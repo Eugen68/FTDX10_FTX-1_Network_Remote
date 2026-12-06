@@ -248,9 +248,12 @@ static void test_cfg(void)
     assert(c.qsy_port == 54321 && c.ws_port == 54322 && c.udp_port == 2333);
     // Uploads need URL, key and station
     assert(!wl_cfg_apply_json("{\"enabled\":true}", &c, why, sizeof(why)) && strstr(why, "URL"));
-    assert(!wl_cfg_apply_json("{\"enabled\":true,\"url\":\"https://l.example/index.php\",\"key\":\"abc123\"}", &c, why,
-                              sizeof(why)) && strstr(why, "station"));
+    assert(!wl_cfg_apply_json("{\"enabled\":true,\"url\":\"bad\",\"key\":\"abc123\"}", &c, why, sizeof(why)));
     assert(!c.enabled && !c.key[0]);   // unchanged on an error
+    // Without a station: saved (its list comes from Wavelog afterwards)
+    wl_cfg_t c2 = c;
+    assert(wl_cfg_apply_json("{\"enabled\":true,\"url\":\"https://l.example/index.php\",\"key\":\"abc123\"}", &c2, why,
+                             sizeof(why)) && c2.enabled && !c2.station[0]);
     assert(wl_cfg_apply_json("{ \"enabled\" : true, \"url\":\" https://l.example/index.php/ \",\"key\":\"abc123\","
                              "\"station\":\"3\",\"radio\":\"FTX-1\",\"qsy_on\":true,\"ws_on\":true,\"udp_on\":true,"
                              "\"udp_port\":2334,\"allow\":\" 192.168.1.0/24, 10.8.0.5\",\"verify\":false}", &c, why, sizeof(why)));

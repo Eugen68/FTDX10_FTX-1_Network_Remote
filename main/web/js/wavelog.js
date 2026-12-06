@@ -142,7 +142,7 @@ wlForm.addEventListener('submit', async (e) => {
     const d = await wlPost('/wavelog', body);
     wlFormFilled = false;
     wlShow(d);
-    wlInfo.textContent = 'Saved';
+    wlInfo.textContent = d.cfg && d.cfg.url && !d.cfg.station ? 'Saved. Now choose the station from the list (loading …) and save again' : 'Saved';
   } catch (err) {
     wlInfo.textContent = err.message;
   }

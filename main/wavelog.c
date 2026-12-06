@@ -940,7 +940,7 @@ esp_err_t wavelog_start(void)
     c->udp_buf = psram_calloc(1, WL_UDP_BYTES);
     c->stations = psram_calloc(1, WL_STATIONS_BYTES);
     if (!c->resp.buf || !c->body || !c->adif || !c->udp_buf || !c->stations) return ESP_ERR_NO_MEM;
-    c->stations_req = c->stations_busy = configured(&c->cfg);   // the page's station list, ready when it opens
+    c->stations_req = c->stations_busy = c->cfg.url[0] && c->cfg.key[0];   // the page's list, ready when it opens
     if (xTaskCreatePinnedToCoreWithCaps(worker, "wavelog", WL_TASK_STACK, NULL, WL_TASK_PRIO, &c->task,
                                         tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         return ESP_ERR_NO_MEM;
@@ -1102,6 +1102,7 @@ static esp_err_t post_handler(httpd_req_t *req)
     if (!net_acl_parse(cfg->allow, &s_wl->acl)) memset(&s_wl->acl, 0, sizeof(s_wl->acl));
     s_wl->cfg_changed = true;
     s_wl->radio_next_ms = 0;
+    if (cfg->url[0] && cfg->key[0]) s_wl->stations_req = s_wl->stations_busy = true;   // the list for the new URL / key
     for (unsigned i = 0; i < s_wl->queue.count; ++i) s_wl->queue.e[(s_wl->queue.head + i) % WL_QUEUE_MAX].due_ms = 0;
     unlock();
     ESP_LOGI(TAG, "Settings saved: uploads %s, QSY %s, WebSocket %s, UDP %s", cfg->enabled ? "on" : "off",

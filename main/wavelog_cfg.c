@@ -167,10 +167,7 @@ bool wl_cfg_apply_json(const char *json, wl_cfg_t *cfg, char *why, size_t why_si
         snprintf(why, why_size, "Uploads need the Wavelog URL and an API key");
         return false;
     }
-    if (c.enabled && c.qso_upload && !c.station[0]) {
-        snprintf(why, why_size, "QSO uploads need the station profile id (Test shows the list)");
-        return false;
-    }
+    // No station yet is allowed: its list comes from Wavelog once the URL and key are saved; QSOs wait until then
     *cfg = c;
     return true;
 }
