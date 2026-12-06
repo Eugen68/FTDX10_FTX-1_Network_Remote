@@ -114,6 +114,24 @@ static void test_classify(void)
     assert(wl_stations_json("{\"status\":\"failed\"}", false, js, sizeof(js)) < 0);
     assert(wl_stations_json("[{\"station_id\":\"1\",\"station_callsign\":\"YO9VA\"},{\"station_id\":\"2\"}]", false, js, 40) == 1);
     assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"\"}]"));
+    {
+        // 60 profiles with Wavelog's many fields (an answer of ~30 KB): all of them in a 12 KB list, as on the board
+        static char big[64 * 1024], list[12 * 1024];
+        size_t n = 0;
+        n += (size_t)snprintf(big + n, sizeof(big) - n, "[");
+        for (int i = 1; i <= 60; ++i) {
+            n += (size_t)snprintf(big + n, sizeof(big) - n,
+                "%s{\"station_id\":\"%d\",\"station_profile_name\":\"Profile number %d with a long name\","
+                "\"station_gridsquare\":\"KN34BJ\",\"station_city\":\"Bucharest\",\"station_iota\":\"\","
+                "\"station_sota\":\"\",\"station_country\":\"Romania\",\"station_cq\":\"20\",\"station_itu\":\"28\","
+                "\"station_callsign\":\"YO9VA/%d\",\"station_active\":\"%d\",\"eqslqthnickname\":\"\"}",
+                i > 1 ? "," : "", i, i, i, i == 1);
+        }
+        snprintf(big + n, sizeof(big) - n, "]");
+        assert(strlen(big) > 16 * 1024);
+        assert(wl_stations_json(big, false, list, sizeof(list)) == 60);
+        assert(strstr(list, "{\"id\":\"60\",\"call\":\"YO9VA/60\",\"name\":\"Profile number 60 with a long name\"}]"));
+    }
     wl_token_missing_scopes("{\"data\":{\"scopes\":[\"station:read\",\"qso:write\"]}}", s, sizeof(s));
     assert(!strcmp(s, "radio:write"));
     wl_token_missing_scopes("{\"data\":{\"scopes\":[\"station:read\",\"qso:write\",\"radio:write\"]}}", s, sizeof(s));

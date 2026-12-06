@@ -47,8 +47,9 @@ static const char *TAG = "wavelog";
 #define WL_BODY_BYTES     (WL_ADIF_MAX * 2 + 256)
 #define WL_UDP_BYTES      4096
 #define WL_QSO_POST_MAX   8192          // POST /wavelog/qso: ADIF text, one or more records
-#define WL_STATUS_BYTES   4096
-#define WL_STATIONS_BYTES 1536          // the station profiles as JSON (about 25)
+#define WL_LIST_RESP_BYTES (96 * 1024) // a station list answer: it is cut, not refused, past this
+#define WL_STATIONS_BYTES (12 * 1024)   // the station profiles as JSON (about 100)
+#define WL_STATUS_BYTES   (4096 + WL_STATIONS_BYTES)
 #define WL_WS_MAX_CLIENTS 3
 #define WL_QSY_CTRL_PORT  (ESP_HTTPD_DEF_CTRL_PORT + 3)   // + 0 redirect, + 1 HTTPS, + 2 ACC page
 #define WL_WS_CTRL_PORT   (ESP_HTTPD_DEF_CTRL_PORT + 4)
@@ -56,6 +57,8 @@ static const char *TAG = "wavelog";
 typedef struct {
     char *buf;
     size_t cap, len;
+    size_t max;                // the buffer grows (PSRAM) up to this; cap when 0
+    bool truncated;            // the answer did not fit
 } wl_resp_t;
 
 typedef struct {
@@ -250,9 +253,23 @@ static bool fd_allowed(int fd, uint32_t *ip)
 static esp_err_t http_event(esp_http_client_event_t *evt)
 {
     wl_resp_t *r = evt->user_data;
-    if (evt->event_id == HTTP_EVENT_ON_DATA && r && evt->data_len > 0 && r->len + 1 < r->cap) {
+    if (evt->event_id == HTTP_EVENT_ON_DATA && r && evt->data_len > 0) {
         size_t n = (size_t)evt->data_len;
-        if (r->len + n >= r->cap) n = r->cap - 1 - r->len;
+        if (r->len + n >= r->cap && r->cap < r->max) {
+            size_t want = r->cap * 2;
+            while (want <= r->len + n && want < r->max) want *= 2;
+            if (want > r->max) want = r->max;
+            char *bigger = heap_caps_realloc(r->buf, want, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (bigger) {
+                r->buf = bigger;
+                r->cap = want;
+            }
+        }
+        if (r->len + n >= r->cap) {
+            r->truncated = true;
+            n = r->len + 1 < r->cap ? r->cap - 1 - r->len : 0;
+        }
+        if (!n) return ESP_OK;
         memcpy(r->buf + r->len, evt->data, n);
         r->len += n;
         r->buf[r->len] = '\0';
@@ -273,6 +290,7 @@ static int http_do(wl_ctx_t *c, const wl_cfg_t *cfg, esp_http_client_method_t me
     const bool v2 = wl_key_is_v2(cfg->key);
     c->resp.len = 0;
     c->resp.buf[0] = '\0';
+    c->resp.truncated = false;
     for (int attempt = 0; attempt < 2; ++attempt) {
         if (c->http && (strcmp(c->http_base, cfg->url) != 0 || c->http_verify != cfg->verify_tls)) http_close(c);
         if (!c->http) {
@@ -325,6 +343,7 @@ static int http_do(wl_ctx_t *c, const wl_cfg_t *cfg, esp_http_client_method_t me
         http_close(c);
         c->resp.len = 0;
         c->resp.buf[0] = '\0';
+        c->resp.truncated = false;
         if (!reused) break;   // a kept connection the server closed: once more on a new one
     }
     return 0;
@@ -338,14 +357,29 @@ static void tls_hint(const wl_cfg_t *cfg, int status, char *why, size_t size)
     snprintf(why + n, size - n, " (or its certificate is not trusted: a self-signed one needs \"Check the certificate\" off)");
 }
 
+/* A station list answer is far larger than the others: the response buffer may grow for it, and shrinks after */
+static void resp_allow_big(wl_ctx_t *c, bool big)
+{
+    c->resp.max = big ? WL_LIST_RESP_BYTES : WL_RESP_BYTES;
+    if (big || c->resp.cap <= WL_RESP_BYTES) return;
+    char *small = psram_calloc(1, WL_RESP_BYTES);
+    if (!small) return;   // keep the big one
+    free(c->resp.buf);
+    c->resp.buf = small;
+    c->resp.cap = WL_RESP_BYTES;
+    c->resp.len = 0;
+}
+
 /* Keep the station list of the answer in c->resp for the page; false if there is none */
 static bool keep_stations(wl_ctx_t *c, bool v2)
 {
     char *list = psram_calloc(1, WL_STATIONS_BYTES);
     if (!list) return false;
     const int n = wl_stations_json(c->resp.buf, v2, list, WL_STATIONS_BYTES);
-    if (n >= 0) ESP_LOGI(TAG, "Station list: %d profile%s", n, n == 1 ? "" : "s");
-    else ESP_LOGW(TAG, "Station list: none in the answer");
+    // Sizes only: the answer itself is not logged
+    if (n >= 0) ESP_LOGI(TAG, "Station list: %d profile%s (answer %u bytes%s)", n, n == 1 ? "" : "s",
+                         (unsigned)c->resp.len, c->resp.truncated ? ", cut: too long" : "");
+    else ESP_LOGW(TAG, "Station list: none in the answer (%u bytes)", (unsigned)c->resp.len);
     lock();
     if (n >= 0) {
         memcpy(c->stations, list, strlen(list) + 1);
@@ -369,6 +403,7 @@ static void fetch_stations(wl_ctx_t *c, const wl_cfg_t *cfg)
     } else if (wl_build_url(url, sizeof(url), cfg->url, cfg->key, WL_EP_STATIONS) < 0) {
         snprintf(why, sizeof(why), "The URL and key do not fit");
     } else {
+        resp_allow_big(c, true);
         const int st = http_do(c, cfg, HTTP_METHOD_GET, url, NULL);
         if (wl_classify_other(st, c->resp.buf, v2, why, sizeof(why)) != WL_OK) {
             tls_hint(cfg, st, why, sizeof(why));
@@ -376,6 +411,7 @@ static void fetch_stations(wl_ctx_t *c, const wl_cfg_t *cfg)
             why[0] = '\0';
             keep_stations(c, v2);
         }
+        resp_allow_big(c, false);
     }
     lock();
     if (why[0]) {
@@ -409,8 +445,10 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
         snprintf(out, sizeof(out), "The URL and key do not fit");
         goto done;
     }
+    resp_allow_big(c, true);
     const int st = http_do(c, cfg, HTTP_METHOD_GET, url, NULL);
     if (wl_classify_other(st, c->resp.buf, v2, why, sizeof(why)) != WL_OK) {
+        resp_allow_big(c, false);
         tls_hint(cfg, st, why, sizeof(why));
         snprintf(out, sizeof(out), "Station list failed: %s", why);
         goto done;
@@ -418,17 +456,19 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
     keep_stations(c, v2);
     char stations[240];
     const int n = wl_format_stations(c->resp.buf, v2, stations, sizeof(stations));
+    resp_allow_big(c, false);
     if (n < 0) {
         snprintf(out, sizeof(out), "Connected, but no station profile in the answer (key refused?)");
         goto done;
     }
+    // The saved id in the whole list (the text above is cut after a few profiles)
     bool found = false;
     if (cfg->station[0]) {
-        char needle[WL_STATION_MAX + 4];
-        snprintf(needle, sizeof(needle), "%s ", cfg->station);
-        found = !strncmp(stations, needle, strlen(needle));
-        snprintf(needle, sizeof(needle), "; %s ", cfg->station);
-        found = found || strstr(stations, needle);
+        char needle[WL_STATION_MAX + 12];
+        snprintf(needle, sizeof(needle), "{\"id\":\"%s\"", cfg->station);
+        lock();
+        found = strstr(c->stations, needle) != NULL;
+        unlock();
     }
     snprintf(out, sizeof(out), "OK (%s API). Stations: %s.%s%s%s%s", v2 ? "v2" : "v1", stations,
              cfg->station[0] && !found ? " Station profile id " : "", cfg->station[0] && !found ? cfg->station : "",
@@ -933,7 +973,7 @@ esp_err_t wavelog_start(void)
 {
     wl_ctx_t *c = s_wl;
     if (!c) return ESP_ERR_INVALID_STATE;
-    c->resp.cap = WL_RESP_BYTES;
+    c->resp.cap = c->resp.max = WL_RESP_BYTES;
     c->resp.buf = psram_calloc(1, WL_RESP_BYTES);
     c->body = psram_calloc(1, WL_BODY_BYTES);
     c->adif = psram_calloc(1, WL_ADIF_MAX + 1);
