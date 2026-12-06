@@ -365,7 +365,7 @@ function cwkExpand(text) {
 function cwkSendText(text) {
   if (!cwkCfg) return;
   if (/\{call\}/i.test(text) && !cwkCall.value.trim()) { cwkInfo.textContent = 'Enter the call (To) first'; return; }
-  if (/\{mycall\}/i.test(text) && !decMyCall()) { cwkInfo.textContent = 'Set My call (Settings → FT8) first'; return; }
+  if (/\{mycall\}/i.test(text) && !decMyCall()) { cwkInfo.textContent = 'Set My call (Settings → Station) first'; return; }
   if (cwkMacro) cwkStop('');
   const elems = CwKeyerCore.textElements(cwkExpand(text), cwkCfg.wpm);
   if (!elems.length) return;

@@ -506,8 +506,8 @@ link) and are kept in that browser:
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
-- **FT8:** My call and My grid (*board*). My call is also the one the CW and RTTY decoders leave out of their
-  call scores (they had a field of their own before).
+- **Station** (named FT8 before): My call and My grid (*board*), used by FT8, by the CW keyer macros (`{mycall}`)
+  and by the CW and RTTY decoders, which leave My call out of their call scores (they had a field of their own before).
 - **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
@@ -1514,7 +1514,7 @@ Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per pad
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
-clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → FT8) and `{rig}` the radio.
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → Station) and `{rig}` the radio.
 
 ```
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]

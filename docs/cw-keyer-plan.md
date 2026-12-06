@@ -97,7 +97,7 @@ enabled on the board.
 - Sidetone: pitch (default the radio's KEY PITCH, read already by `/cat`), volume.
 - Network delay D: Auto / 100–500 ms.
 - Macro editor M1–M8: title and text (up to 120 characters). `{call}` = the call clicked in the CW decoder,
-  `{mycall}` = My call (Settings → FT8). Defaults from the Android app, with My call in place of a fixed call.
+  `{mycall}` = My call (Settings → Station). Defaults from the Android app, with My call in place of a fixed call.
   Stored on the board in their own NVS entry and endpoint (`GET / POST /cwcfg`, authenticated, `X-Requested-With:
   ftx1`): the 1 KB UI preferences have no room for them.
 
