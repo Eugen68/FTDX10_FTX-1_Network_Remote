@@ -59,6 +59,11 @@ function parseFrame(buf) {
     const last = paris[paris.length - 1];
     r.paris = [paris.length, last.start + last.down];                 // 14 elements, 43 dots long
     r.word = C.textElements('E E', 20).map((e) => e.start);           // a word gap is 7 dots
+    const times = (t) => C.textElements(t, 20).map((e) => [e.start, e.down]);
+    r.sk = times('<SK>');          // ...-.- with element spaces only
+    r.skLetters = times('SK');     // S, a letter space, K
+    r.prosignMix = times('E<AR>E').map((e) => e[0]);
+    r.open = times('<AR').length;  // no closing bracket: A and R as letters
     let k = new C.Keyer(); k.setWpm(20);
     r.dot1 = k.paddle('L', true, 0); r.next1 = k.next();
     r.dot2 = k.step(120); k.paddle('L', false, 130); r.none = k.step(240);
@@ -93,6 +98,12 @@ function parseFrame(buf) {
   });
   assert.deepEqual(core.paris, [14, 43 * 60]);
   assert.deepEqual(core.word, [0, 8 * 60], 'E, a 7-dot word gap, E');
+  assert.deepEqual(core.sk, [[0, 60], [120, 60], [240, 60], [360, 180], [600, 60], [720, 180]],
+    '<SK> is one character: no letter space between S and K');
+  assert.equal(core.skLetters[3][0], 300 + 180, 'SK as letters keeps the 3-dot letter space');
+  assert.deepEqual(core.prosignMix, [0, 240, 360, 600, 720, 960, 1200],
+    'E, <AR> (.-.-.) with letter spaces around it, E');
+  assert.equal(core.open, 5, 'an unclosed < is skipped');
   assert.deepEqual(core.dot1, [{ start: 0, down: 60 }]);
   assert.equal(core.next1, 30, 'the middle of the dit (Iambic B decision)');
   assert.deepEqual(core.dot2, [{ start: 120, down: 60 }]);
@@ -111,6 +122,15 @@ function parseFrame(buf) {
   assert.equal(await page.textContent('[data-cwk-macro="0"]'), 'CQ');
   assert.equal(await page.textContent('[data-cwk-macro="3"]'), 'M4');
   assert.equal(await page.isDisabled('[data-cwk-macro="3"]'), true, 'an empty macro is off');
+  // Macro tooltips: {mycall} / {call} filled in when known, left as written otherwise
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), '{call} DE {mycall} UR 599 K');
+  await page.evaluate(() => { ft8Tx.Call.value = 'yo9va'; document.getElementById('cwkCall').value = 'dl1abc'; });
+  await page.dispatchEvent('[data-cwk-macro="1"]', 'pointerenter');
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), 'DL1ABC DE YO9VA UR 599 K',
+    'the tooltip shows My call and the To call');
+  await page.evaluate(() => { ft8Tx.Call.value = ''; document.getElementById('cwkCall').value = ''; });
+  await page.dispatchEvent('[data-cwk-macro="1"]', 'focus');
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), '{call} DE {mycall} UR 599 K');
   assert.equal(await page.evaluate(() => { document.getElementById('stationQth').value = 'Bacau';
     const out = cwkExpand('QTH {qth} {QTH}'); document.getElementById('stationQth').value = ''; return out; }),
     'QTH BACAU BACAU', '{qth} is the QTH of Settings → Station');
@@ -223,13 +243,13 @@ function parseFrame(buf) {
   await page.evaluate(() => {
     const f = document.getElementById('cwkForm').elements;
     f.line.value = 'dtr';
-    f.x3.value = 'qrz? <b>';
+    f.x3.value = 'qrz? #b\\ <KN>';
     f.t3.value = 'qrz';
     f.x3.dispatchEvent(new Event('input', { bubbles: true }));
   });
   await page.waitForTimeout(800);
   assert.equal(posts.at(-1).line, 'dtr');
-  assert.deepEqual(posts.at(-1).macros[3], { t: 'qrz', x: 'qrz? b' }, 'only the characters the board keeps');
+  assert.deepEqual(posts.at(-1).macros[3], { t: 'qrz', x: 'qrz? b <KN>' }, 'only the characters the board keeps');
   assert.equal(await page.textContent('[data-cwk-macro="3"]'), 'qrz');
   frames.length = 0;
   await page.dispatchEvent('#cwkDah', 'pointerdown', { pointerId: 2, button: 0 });
@@ -267,5 +287,5 @@ function parseFrame(buf) {
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings, on-screen paddles) browser test passed');
+  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings, on-screen paddles, macro tooltips) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });

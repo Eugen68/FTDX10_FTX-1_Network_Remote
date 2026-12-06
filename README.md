@@ -1516,7 +1516,10 @@ Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per pad
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
-clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH (both Settings → Station) and `{rig}` the radio.
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH (both Settings → Station)
+and `{rig}` the radio. A prosign in angle brackets, in a macro or the free text (`<AR>`, `<SK>`, `<BT>`, `<KN>`, or
+any letters such as `<SOS>`), is sent as one character: its letters run together, without the letter space.
+A macro button's tooltip shows its text with these filled in where they are known.
 
 ```
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]
