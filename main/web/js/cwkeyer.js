@@ -423,7 +423,7 @@ function cwkTxState(state) {
   if (state.error && (cwkMacro || performance.now() - cwkLastSend < 2500)) {
     cwkStop(state.error);
   }
-  const radio = state.cw_port === false ? 'no keying port' : state.cw_menu === 'OFF' ? 'PC KEYING OFF'
+  const radio = state.cw_port === false ? `no keying port${state.cw_port_why ? ': ' + state.cw_port_why : ''}` : state.cw_menu === 'OFF' ? 'PC KEYING OFF'
     : state.cw_menu ? `PC KEYING ${state.cw_menu}` : '';
   const bk = state.bk_in === 0 ? ' · BK-IN off' : '';
   cwkState.textContent = cwkSession
