@@ -6,7 +6,6 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "tx_voice.h"
-#include "psram_bss.h"
 
 enum {
     MIN_PREFILL = 4 * TX_VOICE_SAMPLES,
@@ -22,7 +21,7 @@ static int16_t *s_ring;
 static unsigned s_read, s_used, s_target = MIN_PREFILL, s_phase;
 static bool s_playing;
 static float s_filtered_error;
-static float s_fir[PHASES][TAPS] PSRAM_BSS;
+static float s_fir[PHASES][TAPS];
 static tx_voice_stats_t s_stats;
 
 bool tx_voice_start(void)

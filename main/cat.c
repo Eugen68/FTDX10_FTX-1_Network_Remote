@@ -66,7 +66,6 @@
 #include <stdlib.h>
 #include <string.h>
 #include "freertos/FreeRTOS.h"
-#include "psram_bss.h"
 #include "freertos/task.h"
 #include "freertos/semphr.h"
 #include "esp_log.h"
@@ -366,7 +365,7 @@ static struct {
     char cmd[13];
     unsigned streak;
     int64_t retry_us;
-} s_rejected_polls[CAT_REJECTED_POLLS] PSRAM_BSS;   // internal RAM is the scarce kind
+} s_rejected_polls[CAT_REJECTED_POLLS];
 static atomic_uint s_transition_ms;
 static atomic_uint s_effective_rejects;
 static size_t s_rejected_count;
@@ -884,7 +883,7 @@ static bool cat_cmds_allowed(const char *s, size_t max_cmds, cat_auth_t auth)
 
 // ---- CAT traffic log (shown in the page's CAT LOG panel through GET /catlog) ---------------------------
 #define CAT_LOG_LEN 160
-static cat_log_entry_t s_log[CAT_LOG_LEN] PSRAM_BSS;   // 5.8 KB, internal RAM is the scarce kind
+static cat_log_entry_t s_log[CAT_LOG_LEN];
 static uint32_t s_log_seq;
 static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
 
