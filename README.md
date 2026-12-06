@@ -869,6 +869,9 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
   The board answers the way these programs expect: AUDIO_START / AUDIO_STOP are echoed (without it they stop with
   "TCI Audio could not be switched on"), DRIVE in the TCI 1.x form (`drive:50;`) is accepted and answered in that
   form, and their TX audio blocks are read by the header's length, with an unset channel count taken as stereo.
+  Mode names go out in lower case (`modulation:0,digu;`, as ExpertSDR 2) and a mode set is echoed in the client's
+  case, since these programs compare it case-sensitively ("TCI failed set mode" otherwise). `trx:0,true;` without
+  `,tci` from a client that streams TCI audio (AUDIO_START) transmits that client's TCI audio.
 - **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 

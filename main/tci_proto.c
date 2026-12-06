@@ -155,7 +155,18 @@ void tci_emit_init(const tci_state_t *st, const char *program, tci_emit_fn emit,
     EMIT("channels_count:2;");
     EMIT("vfo_limits:%lu,%lu;", (unsigned long)st->vfo_min, (unsigned long)st->vfo_max);
     EMIT("if_limits:-48000,48000;");
-    EMIT("modulations_list:AM,LSB,USB,CW,NFM,DIGL,DIGU,RTTY;");
+    EMIT("modulations_list:am,lsb,usb,cw,nfm,digl,digu,rtty;");
+}
+
+/** A mode name as sent: lower case (as ExpertSDR 1.x / 2.x; JTDX and WSJT-X Improved compare it case-sensitively
+ *  with the lower-case name they set), or upper case for a client that set it in upper case */
+static void emit_mode(char code, bool upper, tci_emit_fn emit, void *arg)
+{
+    char name[8] = {0};
+    const char *m = tci_mode_name(code);
+    if (!m[0]) return;
+    for (size_t i = 0; m[i] && i < sizeof(name) - 1; ++i) name[i] = upper ? m[i] : (char)tolower((unsigned char)m[i]);
+    EMIT("modulation:0,%s;", name);
 }
 
 void tci_emit_state(const tci_state_t *p, const tci_state_t *c, tci_emit_fn emit, void *arg)
@@ -170,9 +181,7 @@ void tci_emit_state(const tci_state_t *p, const tci_state_t *c, tci_emit_fn emit
         EMIT("if:0,1,%ld;", (long)((long long)c->vfo[1] - (long long)c->vfo[0]));
     }
     if (all || p->vfo[1] != c->vfo[1]) EMIT("vfo:0,1,%lu;", (unsigned long)c->vfo[1]);
-    if ((all || p->mode[0] != c->mode[0]) && tci_mode_name(c->mode[0])[0]) {
-        EMIT("modulation:0,%s;", tci_mode_name(c->mode[0]));
-    }
+    if (all || p->mode[0] != c->mode[0]) emit_mode(c->mode[0], false, emit, arg);
     if (all) {
         EMIT("rx_enable:0,true;");
         EMIT("rit_enable:0,false;");
@@ -282,10 +291,13 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
         if (code && !read_only) {
             act->kind = TCI_ACT_MODE;
             act->mode = code;
-            EMIT("modulation:0,%s;", tci_mode_name(code));
+            // Echoed at once in the client's case: JTDX / WSJT-X Improved wait 1 s for their own name back
+            bool upper = true;
+            for (const char *q = c->arg[1]; *q; ++q) upper = upper && !islower((unsigned char)*q);
+            emit_mode(code, upper, emit, arg);
             return;
         }
-        if (tci_mode_name(st->mode[0])[0]) EMIT("modulation:0,%s;", tci_mode_name(st->mode[0]));
+        emit_mode(st->mode[0], false, emit, arg);
     } else if (!strcmp(n, "split_enable")) {
         if (!rx0(c)) return;
         if (c->argc >= 2 && !read_only) {
@@ -313,7 +325,9 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
         if (c->argc >= 2 && st->tx_allowed && !read_only) {
             act->kind = trx ? TCI_ACT_TRX : TCI_ACT_TUNE;
             act->on = tci_arg_bool(c->arg[1]);
-            act->tci_audio = trx && c->argc >= 3 && !strcasecmp(c->arg[2], "tci");
+            // TRX:0,true,tci; asks for TCI audio. JTDX and WSJT-X Improved send TRX:0,true; with TCI audio running
+            // (AUDIO_START) and then answer TX_CHRONO: such a client transmits its TCI audio too.
+            act->tci_audio = trx && (c->argc >= 3 ? !strcasecmp(c->arg[2], "tci") : cl->audio);
             return;
         }
         EMIT("%s:0,%s;", n, tf(trx ? st->tx : st->tune));

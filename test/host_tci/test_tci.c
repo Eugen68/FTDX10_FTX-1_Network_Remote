@@ -61,11 +61,11 @@ static void test_state(void)
     tci_emit_init(&st, "YaesuRemoteBridge", emit, &s);
     assert(!strcmp(s.text, "protocol:YaesuRemoteBridge,2.1;device:FTX-1;receive_only:false;trx_count:1;"
                            "channels_count:2;vfo_limits:30000,470000000;if_limits:-48000,48000;"
-                           "modulations_list:AM,LSB,USB,CW,NFM,DIGL,DIGU,RTTY;"));
+                           "modulations_list:am,lsb,usb,cw,nfm,digl,digu,rtty;"));
     memset(&s, 0, sizeof(s));
     tci_emit_state(NULL, &st, emit, &s);
     assert(strstr(s.text, "dds:0,14074000;if:0,0,0;vfo:0,0,14074000;if:0,1,6000;vfo:0,1,14080000;"
-                          "modulation:0,DIGU;"));
+                          "modulation:0,digu;"));
     assert(strstr(s.text, "tx_enable:0,false;") && strstr(s.text, "split_enable:0,false;"));
     assert(strstr(s.text, "trx:0,false;") && strstr(s.text, "drive:0,50;") && strstr(s.text, "volume:-20;"));
     assert(strstr(s.text, "tx_frequency:14074000;"));
@@ -85,7 +85,7 @@ static void test_state(void)
     next.mode[0] = '1';
     memset(&s, 0, sizeof(s));
     tci_emit_state(&st, &next, emit, &s);
-    assert(strstr(s.text, "modulation:0,LSB;") && strstr(s.text, "trx:0,true;"));
+    assert(strstr(s.text, "modulation:0,lsb;") && strstr(s.text, "trx:0,true;"));
 
     assert(!strcmp(tci_mode_name('8'), "DIGL") && !strcmp(tci_mode_name('7'), "CW") && !tci_mode_name('Z')[0]);
     assert(tci_mode_code("digu") == 'C' && tci_mode_code("NFM") == '4' && tci_mode_code("WFM") == 0);
@@ -136,7 +136,7 @@ static void test_handle(void)
     handle("MODULATION:0,DIGU", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_MODE && a.mode == 'C' && !strcmp(s.text, "modulation:0,DIGU;"));
     handle("modulation:0,WFM", &st, &cl, false, &a, &s);
-    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "modulation:0,DIGU;"));
+    assert(a.kind == TCI_ACT_NONE && !strcmp(s.text, "modulation:0,digu;"));
     handle("split_enable:0,true", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_SPLIT && a.on);
     handle("volume:-12", &st, &cl, false, &a, &s);
@@ -370,8 +370,23 @@ static void test_jtdx(void)
     handle("smeter:0,0", &st, &cl, false, &a, &s);
     handle("drive:50", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_DRIVE && a.percent == 50 && !strcmp(s.text, "drive:50;"));
-    handle("modulation:0,DIGU", &st, &cl, false, &a, &s);
-    assert(a.kind == TCI_ACT_MODE);
+    // do_frequency: VFO:0,0,<hz>; then MODULATION:0,<lower-case name>; each waits for its own value back, the mode
+    // compared case-sensitively ("TCI failed set rxfreq" / "TCI failed set mode" otherwise)
+    handle("vfo:0,0,7074000", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_FREQ && a.hz == 7074000 && !strcmp(s.text, "vfo:0,0,7074000;"));
+    handle("modulation:0,digu", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_MODE && a.mode == 'C' && !strcmp(s.text, "modulation:0,digu;"));
+    handle("modulation:0,usb", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_MODE && a.mode == '2' && !strcmp(s.text, "modulation:0,usb;"));
+    // The state they read back (a push) is in lower case too
+    tci_state_t prev = st;
+    st.mode[0] = '8';
+    memset(&s, 0, sizeof(s));
+    tci_emit_state(&prev, &st, emit, &s);
+    assert(!strcmp(s.text, "modulation:0,digl;"));
+    // do_ptt: TRX:0,true; without ",tci" (they are not ExpertSDR3); with their TCI audio running, it is TCI audio
+    handle("trx:0,true", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && a.on && a.tci_audio);
     handle("trx:0,true,tci", &st, &cl, false, &a, &s);
     assert(a.kind == TCI_ACT_TRX && a.on && a.tci_audio);
     // Its TX block answers a TX_CHRONO: receiver, rate, format, length copied, type 2; the channels field is left
@@ -401,6 +416,9 @@ static void test_jtdx(void)
     assert(a.kind == TCI_ACT_TRX && !a.on);
     handle("audio_stop:0", &st, &cl, false, &a, &s);
     assert(!strcmp(s.text, "audio_stop:0;"));
+    // Without TCI audio, TRX:0,true; is PTT (the radio's own audio input)
+    handle("trx:0,true", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && a.on && !a.tci_audio);
 }
 
 int main(void)
