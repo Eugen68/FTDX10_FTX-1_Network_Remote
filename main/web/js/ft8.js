@@ -411,9 +411,9 @@ function addFt8Message(f, utc, db, dt, freq, msg, dialHz) {
     answer.addEventListener('click', () => {
       if (!txAuthenticated || ft8Armed || ft8Pending) return;
       const call = ft8Tx.Call.value.trim().toUpperCase();
-      const grid = ft8Tx.Grid.value.trim().toUpperCase();
+      const grid = ft8Tx.Grid.value.trim().toUpperCase().slice(0, 4);   // FT8 sends 4 characters of a 6-character grid
       if (!/^[A-Z0-9/]{3,11}$/.test(call) || !/[0-9]/.test(call) || !/^[A-R]{2}[0-9]{2}$/.test(grid)) {
-        ft8Tx.Info.textContent = 'Enter your callsign and four-character grid';
+        ft8Tx.Info.textContent = 'Enter your callsign and grid';
         return;
       }
       ft8Tx.Message.value = `${cq[1]} ${call} ${grid}`;
@@ -505,9 +505,13 @@ bindUiPref('ft8Slot', ft8Tx.Slot, oneOf(['even', 'odd']));
 bindUiPref('ft8Call', ft8Tx.Call, value => typeof value === 'string' && /^[A-Z0-9/]{0,11}$/.test(value), {
   event: 'input', read: () => ft8Tx.Call.value.trim().toUpperCase()
 });
-bindUiPref('ft8Grid', ft8Tx.Grid, value => typeof value === 'string' && /^(?:[A-R]{2}[0-9]{2})?$/.test(value), {
+bindUiPref('ft8Grid', ft8Tx.Grid, value => typeof value === 'string' && /^(?:[A-R]{2}[0-9]{2}(?:[A-X]{2})?)?$/.test(value), {
   event: 'input', read: () => ft8Tx.Grid.value.trim().toUpperCase()
 });
+// Settings → Station: QTH, free text (the board refuses quotes, backslashes and a leading space)
+const stationQth = document.getElementById('stationQth');
+bindUiPref('qth', stationQth, value => typeof value === 'string' && value.length <= 19 && /^(?! )[ -~]*$/.test(value) &&
+  !/["\\]/.test(value), { event: 'input', read: () => stationQth.value.trim() });
 bindUiPref('dtCorrTenths', ft8DtCorrInput, intRange(-10, 20), {
   event: 'input', read: () => ft8DtCorrInput.validity.valid ? Math.round(ft8DtCorrInput.valueAsNumber * 10) : NaN,
   apply: value => { ft8DtCorrInput.value = (value / 10).toFixed(1); }

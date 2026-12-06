@@ -369,6 +369,7 @@ function cwkPaddle(side, down) {
 function cwkExpand(text) {
   const call = cwkCall.value.trim().toUpperCase();
   return String(text).replace(/\{mycall\}/gi, decMyCall()).replace(/\{call\}/gi, call)
+    .replace(/\{qth\}/gi, document.getElementById('stationQth').value.trim().toUpperCase())
     .replace(/\{rig\}/gi, (lastCatState?.rig || '').replace('-', ''));
 }
 // A macro button's tooltip: the text with {mycall}, {call}, {qth} and {rig} filled in where they are known
@@ -383,7 +384,11 @@ function cwkMacroTitle(text) {
 function cwkSendText(text) {
   if (!cwkCfg) return;
   if (/\{call\}/i.test(text) && !cwkCall.value.trim()) { cwkInfo.textContent = 'Enter the call (To) first'; return; }
-  if (/\{mycall\}/i.test(text) && !decMyCall()) { cwkInfo.textContent = 'Set My call (Settings → FT8) first'; return; }
+  if (/\{mycall\}/i.test(text) && !decMyCall()) { cwkInfo.textContent = 'Set My call (Settings → Station) first'; return; }
+  if (/\{qth\}/i.test(text) && !document.getElementById('stationQth').value.trim()) {
+    cwkInfo.textContent = 'Set QTH (Settings → Station) first';
+    return;
+  }
   if (cwkMacro) cwkStop('');
   const elems = CwKeyerCore.textElements(cwkExpand(text), cwkCfg.wpm);
   if (!elems.length) return;
