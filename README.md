@@ -1560,7 +1560,12 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   is dead but TCP would retry for minutes), the board ends that stream instead of refusing every new one as
   "another client", and the page aborts a stream that brings no audio for 4 s and reconnects. Audio comes back a
   few seconds after the network does, instead of after about a minute. Settings → Audio counts the reconnects and
-  the streams the board ended.
+  the streams the board ended. Its page rows (time, gaps, late reads, cuts / catch-ups / slow-downs) add up over the
+  automatic reconnects since Play, and the Stream row also shows how long the current connection has run; the
+  board's rows cover its current stream. Stop / Play or a change of the audio settings starts them again. Chrome
+  on a phone may close the page while the screen is off and load it again when the screen comes on: the
+  statistics of the stream that was playing are kept in that tab, the first Play after the reload goes on with
+  them (within an hour), and a **Page reloads** row counts these reloads.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).

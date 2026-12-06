@@ -98,20 +98,28 @@ function audioDiagRows(d, b) {
   if (!d) {
     rows.push(['Audio', 'not started']);
   } else {
-    const min = Math.floor((performance.now() - d.since) / 60000);
-    rows.push(['Stream', `${d.stream || '?'}, for ${min} min`]);
-    rows.push(['Gaps (underruns)', String(d.underruns)]);
-    rows.push(['Late reads (> 150 ms)', `${d.slowReads}, longest wait ${Math.round(d.maxReadMs)} ms`]);
+    // Totals over the automatic reconnects since Play (rx.js rxDiagCarry); the board's rows cover its current stream
+    const sum = (k) => d[k] + (d.prev ? d.prev[k] : 0);
+    const now = performance.now();
+    const min = Math.floor((now - (d.first || d.since)) / 60000);
+    rows.push(['Stream', `${d.stream || '?'}, for ${min} min` +
+      (d.prev ? `, this connection ${Math.floor((now - d.since) / 60000)} min` : '')]);
+    rows.push(['Gaps (underruns)', String(sum('underruns'))]);
+    rows.push(['Late reads (> 150 ms)', `${sum('slowReads')}, longest wait ` +
+      `${Math.round(Math.max(d.maxReadMs, d.prev ? d.prev.maxReadMs : 0))} ms`]);
     rows.push(['Cushion now', `${Math.round(d.target * 1000)} ms` + (typeof playLead === 'number' ? `, ${Math.round(playLead * 1000)} ms queued` : '')]);
     if (d.engine === 'worklet') {
       rows.push(['Playout', 'engine: splices, no pitch change']);
-      rows.push(['Cuts / catch-ups / slow-downs', `${d.dropped} / ${d.catchups} / ${d.stretches}`]);
+      rows.push(['Cuts / catch-ups / slow-downs', `${sum('dropped')} / ${sum('catchups')} / ${sum('stretches')}`]);
     } else {
       if (d.engine) rows.push(['Playout', 'buffers (this browser has no AudioWorklet)']);
-      rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
+      rows.push(['Blocks skipped / catch-ups', `${sum('dropped')} / ${sum('catchups')}`]);
     }
     if (typeof rxReconnects === 'object' && rxReconnects.count) {
       rows.push(['Reconnects', `${rxReconnects.count}, ${rxReconnects.stalls} after ${STREAM_STALL_MS / 1000} s without audio`]);
+    }
+    if (typeof rxDiagSession === 'object' && rxDiagSession.reloads) {
+      rows.push(['Page reloads', `${rxDiagSession.reloads} (the browser closed the page, e.g. with the screen off)`]);
     }
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
