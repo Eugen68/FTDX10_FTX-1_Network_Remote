@@ -86,9 +86,9 @@ setInterval(() => { if ((abort || bgMode) && BG_AUDIO) mediaSessionUpdate(true);
 // Latency profile (see LATENCY_PROFILES), remembered in this browser
 const latencySel = document.getElementById('latencySel');
 try { const v = localStorage.getItem('ftx1.latency'); if (v && LATENCY_PROFILES[v]) latencySel.value = v; } catch (e) {}
-LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
+LAT = latencyProfile();
 latencySel.addEventListener('change', () => {
-  LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
+  LAT = latencyProfile();
   try { localStorage.setItem('ftx1.latency', latencySel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // start over with the new delay right away (a short gap)
 });
