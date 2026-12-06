@@ -1492,7 +1492,9 @@ sent CW. It needs, on the radio:
 
 The board only reads these (`EX` read and `BI;`); it never changes them. With TX enabled in the serial menu it
 opens the Standard COM Port (interface 1 of the radio's CP2105 USB serial chip, the same USB device as the CAT
-port on interface 0) and keeps DTR and RTS low. On the FTDX10, keep
+port on interface 0) and keeps DTR and RTS low. It drives that port with USB control requests only (enable, DTR,
+RTS), through the device already open for CAT, without reading it: the ESP32-S3 has no USB host channels left to
+open the port's data endpoints next to the radio's audio and CAT. On the FTDX10, keep
 in mind the warning above: with PC KEYING on DTR / RTS, unplugging or plugging the radio's USB cable can key the
 radio briefly. Set PC KEYING back to OFF when the keyer is not used.
 

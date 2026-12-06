@@ -515,9 +515,10 @@ static void event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
 // The radio's Standard COM Port, for the web CW keyer's DTR / RTS keying (no UART data)
 static cdc_acm_dev_hdl_t s_cw_port;
 static uint8_t s_cw_intf;   // the port's interface: 1 on the radio's CP2105 (0 is the Enhanced COM Port, CAT)
+static bool s_cw_shared;    // s_cw_port is the CAT handle (same CP2105): never closed here
 static SemaphoreHandle_t s_cw_lock;
 static atomic_bool s_cw_gone, s_cw_session;
-static void cw_port_open(void);
+static void cw_port_open(cdc_acm_dev_hdl_t cat_dev);
 
 static void cw_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
 {
@@ -2275,7 +2276,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
                 char ex[16];
                 snprintf(ex, sizeof(ex), "EX%s;BI;", rig->ex_pc_keying);
                 send_poll(dev, ex);
-                cw_port_open();
+                cw_port_open(dev);
             }
             // RTTY menus (read only): the page's RTTY decoder centres on the radio's MARK (RIG)
             if (rig->can_control && rig->ex_rtty_mark) {
@@ -2425,68 +2426,82 @@ static void cw_port_why(const char *why)
     if (changed && why[0]) ESP_LOGW(TAG, "Standard COM Port (CW keying) not opened: %s", why);
 }
 
+static void cw_port_set(cdc_acm_dev_hdl_t dev, uint8_t intf, bool shared)
+{
+    xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+    s_cw_port = dev;
+    s_cw_intf = intf;
+    s_cw_shared = shared;
+    xSemaphoreGive(s_cw_lock);
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_state.cw_port = dev != NULL;
+    xSemaphoreGive(s_lock);
+}
+
 /** Open the radio's Standard COM Port and keep its DTR / RTS low. Called from the CAT task while CAT runs.
  *  Both radios have one CP2105 with two ports: interface 0 the Enhanced COM Port (CAT), interface 1 the Standard
- *  COM Port. A separate CP210x at another USB address (interface 0) is tried after it. */
-static void cw_port_open(void)
+ *  COM Port. DTR / RTS are vendor control requests on endpoint 0 with wIndex = the interface, so interface 1 is
+ *  driven through the CAT handle without claiming it (as the owner's Android app does: control requests only, no
+ *  reads). Claiming it would need two more USB host channels, and the ESP32-S3 has none left with the radio's
+ *  hub, audio and CAT open (cdc_acm_host_open then fails with ESP_ERR_NOT_SUPPORTED). A separate CP210x at
+ *  another USB address (interface 0) is tried after it. */
+static void cw_port_open(cdc_acm_dev_hdl_t cat_dev)
 {
     if (s_cw_port) {
-        if (!atomic_load(&s_cw_gone)) return;
+        if (s_cw_shared || !atomic_load(&s_cw_gone)) return;
         xSemaphoreTake(s_cw_lock, portMAX_DELAY);
         cdc_acm_host_close(s_cw_port);
         s_cw_port = NULL;
         xSemaphoreGive(s_cw_lock);
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        s_state.cw_port = false;
-        xSemaphoreGive(s_lock);
+        cw_port_set(NULL, 0, false);
     }
-    uint8_t addrs[10];
-    int count = 0;
-    if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK) return;
     const unsigned cat_addr = atomic_load(&s_cat_addr);
-    if (!cat_addr) return;
+    if (!cat_addr || !cat_dev) return;
     char why[64] = "no second CP210x port found";
     unsigned vid, pid, interfaces;
     usb_dev_info((uint8_t)cat_addr, &vid, &pid, &interfaces);
-    if (interfaces < 2) {
+    if (interfaces >= 2) {
+        const esp_err_t err = cp210x_setup(cat_dev, 1, 9600);   // enables the UART: DTR / RTS low
+        if (err == ESP_OK) {
+            atomic_store(&s_cw_gone, false);
+            cw_port_set(cat_dev, 1, true);
+            ESP_LOGI(TAG, "Standard COM Port (CW keying): interface 1 of the CAT chip at USB address %u", cat_addr);
+            cw_port_why("");
+            return;
+        }
+        snprintf(why, sizeof(why), "addr %u intf 1 (PID %04x): setup %s", cat_addr, pid, esp_err_to_name(err));
+    } else {
         snprintf(why, sizeof(why), "CAT chip PID %04x has %u interface(s)", pid, interfaces);
     }
-    for (int i = -1; i < count; i++) {
-        const uint8_t addr = i < 0 ? (uint8_t)cat_addr : addrs[i];
-        const uint8_t intf = i < 0 ? 1 : 0;
-        if (!addr || addr >= 128 || (i >= 0 && addr == cat_addr) || !cat_usb_address_ready(addr)) continue;
-        if (i >= 0) {   // another device (the radio's USB audio is one): silently skipped unless a CP210x
-            unsigned other_vid, other_pid, other_intf;
-            usb_dev_info(addr, &other_vid, &other_pid, &other_intf);
-            if (other_vid != SILABS_VID) continue;
-        }
+    uint8_t addrs[10];
+    int count = 0;
+    if (usb_host_device_addr_list_fill(sizeof(addrs), addrs, &count) != ESP_OK) count = 0;
+    for (int i = 0; i < count; i++) {
+        const uint8_t addr = addrs[i];
+        if (!addr || addr >= 128 || addr == cat_addr || !cat_usb_address_ready(addr)) continue;
+        unsigned other_vid, other_pid, other_intf;   // other devices (the radio's USB audio): silently skipped
+        usb_dev_info(addr, &other_vid, &other_pid, &other_intf);
+        if (other_vid != SILABS_VID) continue;
         const cdc_acm_host_open_config_t cfg = {
-            .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = intf, .dev_addr = addr,
+            .vid = SILABS_VID, .pid = CDC_HOST_ANY_PID, .interface_idx = 0, .dev_addr = addr,
             .connection_timeout_ms = 500, .out_buffer_size = 64, .in_buffer_size = 0,
             .event_cb = cw_event_cb, .data_cb = NULL, .user_arg = NULL,
         };
         cdc_acm_dev_hdl_t dev = NULL;
         esp_err_t err = cdc_acm_host_open(&cfg, &dev);
         if (err != ESP_OK) {
-            snprintf(why, sizeof(why), "addr %u intf %u (PID %04x, %u intf): open %s", addr, intf, pid, interfaces,
-                     esp_err_to_name(err));
+            snprintf(why, sizeof(why), "addr %u (PID %04x): open %s", addr, other_pid, esp_err_to_name(err));
             continue;
         }
         atomic_store(&s_cw_gone, false);
-        err = cp210x_setup(dev, intf, 9600);   // enables the UART: DTR / RTS low
+        err = cp210x_setup(dev, 0, 9600);
         if (err != ESP_OK) {
-            snprintf(why, sizeof(why), "addr %u intf %u: setup %s", addr, intf, esp_err_to_name(err));
+            snprintf(why, sizeof(why), "addr %u: setup %s", addr, esp_err_to_name(err));
             cdc_acm_host_close(dev);
             continue;
         }
-        xSemaphoreTake(s_cw_lock, portMAX_DELAY);
-        s_cw_port = dev;
-        s_cw_intf = intf;
-        xSemaphoreGive(s_cw_lock);
-        xSemaphoreTake(s_lock, portMAX_DELAY);
-        s_state.cw_port = true;
-        xSemaphoreGive(s_lock);
-        ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u, interface %u", addr, intf);
+        cw_port_set(dev, 0, false);
+        ESP_LOGI(TAG, "Standard COM Port (CW keying) at USB address %u", addr);
         cw_port_why("");
         return;
     }
@@ -2501,8 +2516,9 @@ static void cw_port_close(void)
         if (!atomic_load(&s_cw_gone)) {
             cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, CP210X_MHS_DTR_RTS_LOW, s_cw_intf, 0, NULL);
         }
-        cdc_acm_host_close(s_cw_port);
+        if (!s_cw_shared) cdc_acm_host_close(s_cw_port);   // the CAT handle is closed by the CAT task
         s_cw_port = NULL;
+        s_cw_shared = false;
     }
     xSemaphoreGive(s_cw_lock);
     xSemaphoreTake(s_lock, portMAX_DELAY);
