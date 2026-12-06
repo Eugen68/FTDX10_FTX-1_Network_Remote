@@ -17,6 +17,7 @@
 #include "tx.h"
 #include "ft8_tx.h"
 #include "console_menu.h"
+#include "user_store.h"
 #include "mdns.h"
 #include "nvs_flash.h"
 #include "ota.h"
@@ -45,6 +46,7 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
     ESP_ERROR_CHECK(app_config_init());
+    ESP_ERROR_CHECK(user_store_init());
 
     // Check UART console for interactive menu or unconfigured Wi-Fi (3s timeout)
     if (!console_menu_check_and_run(3)) {

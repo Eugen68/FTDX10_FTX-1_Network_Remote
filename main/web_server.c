@@ -978,7 +978,7 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
 
 static esp_err_t start_stream(httpd_req_t *req, bool wav)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
 
@@ -1151,7 +1151,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *plain, size_t plain_len
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check_page(req)) {
         return ESP_OK;
     }
     return send_page(req, index_html_start, index_html_end - index_html_start - 1,
@@ -1160,7 +1160,7 @@ static esp_err_t index_handler(httpd_req_t *req)
 
 static esp_err_t tx_mic_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     httpd_resp_set_type(req, "text/javascript; charset=utf-8");
     return httpd_resp_send(req, tx_mic_js_start, tx_mic_js_end - tx_mic_js_start - 1);
@@ -1170,7 +1170,7 @@ static esp_err_t tx_mic_handler(httpd_req_t *req)
  * runs WebAssembly accepts it); cached like the page, by firmware version and build. */
 static esp_err_t ft8_wasm_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     const char *etag = page_etag();
     httpd_resp_set_hdr(req, "ETag", etag);
@@ -1186,7 +1186,7 @@ static esp_err_t ft8_wasm_handler(httpd_req_t *req)
 
 static esp_err_t map_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check_page(req)) {
         return ESP_OK;
     }
     return send_page(req, map_html_start, map_html_end - map_html_start - 1,
@@ -1310,7 +1310,7 @@ static unsigned lwip_sockets_used(void)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     usb_audio_format_t fmt;
@@ -1621,8 +1621,14 @@ static esp_err_t status_handler(httpd_req_t *req)
 
 static esp_err_t tune_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_user_t who;
+    if (!web_auth_check_user(req, USER_ROLE_OPERATOR, true, &who)) return ESP_OK;
     web_auth_set_common_headers(req);
+    if (!who.may_tx) {
+        // TUNE keys the tuner's carrier: only for a user with the TX flag
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"this user may not transmit\"}");
+    }
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     if (!app_config_tx_enabled()) {
         httpd_resp_set_status(req, "403 Forbidden");
@@ -1645,7 +1651,7 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
 
 static esp_err_t antenna_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     char query[24], value[8];
@@ -1676,7 +1682,7 @@ static esp_err_t antenna_post_handler(httpd_req_t *req)
 
 static esp_err_t tuner_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     char query[24], value[8];
@@ -1700,7 +1706,7 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
 
 static esp_err_t cat_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     cat_state_t st;
@@ -1914,7 +1920,9 @@ static bool parse_token(const char **p, char *out, size_t out_size)
 }
 
 typedef struct {
-    uint32_t owner;
+    uint32_t owner;      // 0 until the TX password is given (tx_auth)
+    uint32_t user_id;    // the logged-in user who opened the socket (handshake)
+    uint32_t user_gen;
 } tx_ws_session_t;
 
 typedef struct {
@@ -2077,20 +2085,35 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
 static void free_tx_session(void *ctx)
 {
     tx_ws_session_t *session = ctx;
-    ft8_tx_halt(session->owner, "Client disconnected");
-    tx_release(session->owner, "Client disconnected");
+    if (session->owner) {
+        ft8_tx_halt(session->owner, "Client disconnected");
+        tx_release(session->owner, "Client disconnected");
+    }
     free(session);
 }
 
+/* The handshake carries the login cookie, the frames do not: the user is kept with the socket from here on */
 static esp_err_t tx_ws_pre_handshake(httpd_req_t *req)
 {
-    return web_auth_ws_check(req) ? ESP_OK : ESP_FAIL;
+    web_user_t who;
+    if (!web_auth_ws_check(req, &who)) return ESP_FAIL;
+    tx_ws_session_t *session = calloc(1, sizeof(*session));
+    if (!session) return ESP_FAIL;
+    session->user_id = who.id;
+    session->user_gen = who.gen;
+    req->sess_ctx = session;
+    req->free_ctx = free_tx_session;
+    ESP_LOGI(TAG, "TX WebSocket opened by \"%s\"", who.name);
+    return ESP_OK;
 }
 
 static esp_err_t tx_ws_handler(httpd_req_t *req)
 {
     static uint32_t next_owner;
-    tx_ws_session_t *session = req->free_ctx == free_tx_session ? req->sess_ctx : NULL;
+    tx_ws_session_t *const user = req->free_ctx == free_tx_session ? req->sess_ctx : NULL;
+    if (!user) return ESP_FAIL;   // no handshake of ours
+    // session: TX authorized (the TX password given) on this socket
+    tx_ws_session_t *session = user->owner ? user : NULL;
     httpd_ws_frame_t frame = {0};
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
@@ -2124,24 +2147,26 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         if (session) {
             return ESP_FAIL;  // authenticate once per connection
         }
-        if (!web_auth_tx_check(req, msg.pass)) {
+        if (!web_auth_user_may_tx(user->user_id, user->user_gen)) {
+            error = "This user may not transmit";
+        } else if (!web_auth_tx_check(req, msg.pass)) {
             error = "TX authorization refused";
         } else {
-            session = calloc(1, sizeof(*session));
-            if (!session) {
-                return ESP_ERR_NO_MEM;
-            }
+            session = user;
             if (++next_owner == 0) {
                 ++next_owner;
             }
             session->owner = next_owner;
-            req->sess_ctx = session;
-            req->free_ctx = free_tx_session;
             // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
             tcp_nodelay(req);
             ESP_LOGI(TAG, "TX WebSocket authorized");
         }
     } else if (!session) {
+        return ESP_FAIL;
+    } else if (!web_auth_user_may_tx(session->user_id, session->user_gen)) {
+        // The account was deleted or changed (TX flag, role, password) since the socket opened: stop and close
+        ft8_tx_halt(session->owner, "User may no longer transmit");
+        tx_release(session->owner, "User may no longer transmit");
         return ESP_FAIL;
     } else if (strcmp(msg.type, "hb") == 0) {
         ft8_tx_heartbeat(session->owner);
@@ -2460,7 +2485,7 @@ static esp_err_t prefs_load(ui_prefs_t *settings, char *json, size_t capacity)
 
 static esp_err_t prefs_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     ui_prefs_t settings;
     char json[UI_PREFS_JSON_BYTES];
     const int n = prefs_load(&settings, json, sizeof(json)) == ESP_OK
@@ -2478,6 +2503,11 @@ static bool flash_write_would_disturb_tx(void)
     return tx.phase == TX_KEYED || tx.stopping || ft8_tx_frame_near(2000000);
 }
 
+bool web_server_flash_busy(void)
+{
+    return flash_write_would_disturb_tx();
+}
+
 static esp_err_t send_tx_busy(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "503 Service Unavailable");
@@ -2487,7 +2517,7 @@ static esp_err_t send_tx_busy(httpd_req_t *req)
 
 static esp_err_t prefs_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= UI_PREFS_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2537,14 +2567,14 @@ static esp_err_t send_log_stats(httpd_req_t *req)
 
 static esp_err_t log_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     return send_log_stats(req);
 }
 
 /* POST /log: one completed FT8 QSO from the page, checked field by field and appended as an ADIF record */
 static esp_err_t log_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= QSO_ADIF_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2578,7 +2608,7 @@ static esp_err_t log_post_handler(httpd_req_t *req)
 /* GET /log.adi: the whole log as an ADIF file (header + stored records) */
 static esp_err_t log_adi_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (flash_write_would_disturb_tx()) return send_tx_busy(req);   // reading the FAT stops the caches too
     char buf[512];
@@ -2624,7 +2654,7 @@ static bool log_json_emit(long offset, const char *line, void *arg)
  * with thousands of QSOs: {"count":total,"records":[{"o":offset,"c":crc,"a":"<CALL:5>..."}, ...]}, oldest first. */
 static esp_err_t log_json_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (flash_write_would_disturb_tx()) return send_tx_busy(req);
     unsigned last = 100;
@@ -2670,7 +2700,7 @@ static esp_err_t log_json_handler(httpd_req_t *req)
  * authorization; the board also refuses it when TX is disabled. */
 static esp_err_t log_edit_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= QSO_ADIF_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2729,7 +2759,7 @@ static esp_err_t log_edit_handler(httpd_req_t *req)
 
 static esp_err_t cat_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) {
         return ESP_OK;
     }
     web_auth_set_common_headers(req);
@@ -2816,7 +2846,7 @@ static esp_err_t cat_post_handler(httpd_req_t *req)
 #define CATLOG_MAX 64
 static esp_err_t catlog_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, false)) {
         return ESP_OK;
     }
     uint32_t since = 0;
@@ -2857,13 +2887,13 @@ static esp_err_t catlog_handler(httpd_req_t *req)
 /* GET /netcfg: the network settings the page can change, and the serial-menu-only ones for display */
 static esp_err_t netcfg_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) return ESP_OK;
     app_config_t cfg;
     app_config_get(&cfg);
-    char *json = heap_caps_malloc(640, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    const int n = json ? net_cfg_format(&cfg, json, 640) : -1;
+    char *json = heap_caps_malloc(NET_CFG_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const int n = json ? net_cfg_format(&cfg, json, NET_CFG_OUT_BYTES) : -1;
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
-    const esp_err_t err = send_json(req, json ? json : "", n, 640);
+    const esp_err_t err = send_json(req, json ? json : "", n, NET_CFG_OUT_BYTES);
     free(json);
     return err;
 }
@@ -2872,7 +2902,7 @@ static esp_err_t netcfg_get_handler(httpd_req_t *req)
  * to NVS and applied at the next restart. Not while transmitting (a flash write would cut the USB audio). */
 static esp_err_t netcfg_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= NET_CFG_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2916,7 +2946,7 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
  * 404 while the log is not kept (the page then hides its BOARD LOG panel). */
 static esp_err_t syslog_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
     uint32_t since = 0;
@@ -2945,7 +2975,7 @@ static esp_err_t syslog_handler(httpd_req_t *req)
  * allow-list, when the CAT console is on), reboot. */
 static esp_err_t syscmd_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
     char cmd[96];
@@ -3022,7 +3052,7 @@ static esp_err_t syscmd_handler(httpd_req_t *req)
 
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) {
         return ESP_OK;
     }
     if (!tx_quiesce("Reboot")) {
@@ -3120,7 +3150,7 @@ static void scope_task(void *arg)
 
 static esp_err_t scope_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     uint32_t fps = 25;
@@ -3309,9 +3339,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
-    // and the server does not start
-    config.httpd.max_uri_handlers = 28;
+    // The routes below plus /ota and the 6 of web_auth (login, logout, me, users); a route over the limit is not
+    // registered and the server does not start
+    config.httpd.max_uri_handlers = 34;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3353,6 +3383,7 @@ esp_err_t web_server_start(void)
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "register handler");
     }
     ESP_RETURN_ON_ERROR(ota_register(server), TAG, "register ota");
+    ESP_RETURN_ON_ERROR(web_auth_register(server), TAG, "register login");
     ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
     redirect_server_start();
     web_auth_log_startup();

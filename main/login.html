@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<!--
+  SPDX-License-Identifier: GPL-3.0-only
+  Login page of the FTDX10 / FTX-1 Network Remote (GET /login). While the board has no user account yet it asks
+  for the first admin instead (POST /login with "setup":true; refused once an account exists).
+-->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Login · FTDX10 / FTX-1 Network Remote</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; min-height: 100vh; display: flex; align-items: center; justify-content: center;
+         background: #15181c; color: #e6e6e6; font: 15px/1.4 system-ui, sans-serif; }
+  form { background: #22262c; border: 1px solid #3a3f47; border-radius: 10px; padding: 24px 28px; width: min(340px, 90vw);
+         box-shadow: 0 8px 30px #0008; }
+  h1 { font-size: 18px; margin: 0 0 4px; color: #ffb347; letter-spacing: .5px; }
+  p { margin: 0 0 16px; color: #a8adb5; font-size: 13px; }
+  label { display: block; margin: 10px 0 4px; font-size: 13px; color: #c8ccd2; }
+  input { box-sizing: border-box; width: 100%; padding: 8px 10px; border-radius: 6px; border: 1px solid #4a505a;
+          background: #111418; color: #eee; font: inherit; }
+  input:focus { outline: 2px solid #ffb347; border-color: transparent; }
+  button { margin-top: 18px; width: 100%; padding: 9px; border: 0; border-radius: 6px; background: #ffb347; color: #1a1a1a;
+           font: 600 15px system-ui, sans-serif; cursor: pointer; }
+  button:disabled { opacity: .6; cursor: wait; }
+  #msg { min-height: 1.4em; margin-top: 12px; font-size: 13px; color: #ff7b72; }
+  .setup-only { display: none; }
+  form.setup .setup-only { display: block; }
+</style>
+</head>
+<body>
+<form id="f" autocomplete="on" novalidate>
+  <h1>FTDX10 / FTX-1 Network Remote</h1>
+  <p id="intro">Log in to continue.</p>
+  <label for="user">User name</label>
+  <input id="user" name="username" autocomplete="username" maxlength="24" required autofocus>
+  <label for="pass">Password</label>
+  <input id="pass" name="password" type="password" autocomplete="current-password" maxlength="64" required>
+  <div class="setup-only">
+    <label for="pass2">Password again</label>
+    <input id="pass2" type="password" autocomplete="new-password" maxlength="64">
+  </div>
+  <button id="go" type="submit">Log in</button>
+  <div id="msg" role="status"></div>
+</form>
+<script>
+'use strict';
+const f = document.getElementById('f');
+const msg = document.getElementById('msg');
+const go = document.getElementById('go');
+let setup = false;
+
+function showSetup() {
+  setup = true;
+  f.classList.add('setup');
+  document.getElementById('intro').textContent =
+    'First start: create the admin account. It can manage users, settings and updates, and transmit.';
+  document.getElementById('pass').autocomplete = 'new-password';
+  go.textContent = 'Create admin and log in';
+}
+
+// Already logged in: straight to the page. No account yet: the first admin.
+fetch('/me', { cache: 'no-store' }).then(async (r) => {
+  if (r.ok) { location.replace('/'); return; }
+  const d = await r.json().catch(() => ({}));
+  if (d.setup) showSetup();
+}).catch(() => {});
+
+f.addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const user = f.user.value.trim(), pass = f.pass.value;
+  msg.textContent = '';
+  if (!user || !pass) { msg.textContent = 'Enter the user name and the password'; return; }
+  if (setup) {
+    if (!/^[A-Za-z0-9._@-]{1,24}$/.test(user)) { msg.textContent = 'User name: 1 to 24 of a-z A-Z 0-9 . _ - @'; return; }
+    if (pass.length < 6) { msg.textContent = 'Password: at least 6 characters'; return; }
+    if (pass !== f.pass2.value) { msg.textContent = 'The two passwords differ'; return; }
+  }
+  go.disabled = true;
+  msg.style.color = '#a8adb5';
+  msg.textContent = setup ? 'Creating the account…' : 'Checking…';
+  try {
+    const body = { user, pass };
+    if (setup) body.setup = true;
+    const r = await fetch('/login', { method: 'POST', cache: 'no-store',
+      headers: { 'X-Requested-With': 'ftx1', 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const d = await r.json().catch(() => ({}));
+    if (r.ok && d.ok) { location.replace('/'); return; }
+    msg.style.color = '';
+    if (r.status === 429) msg.textContent = 'Too many failed attempts: wait ' + (r.headers.get('Retry-After') || '30') + ' s';
+    else msg.textContent = d.error || ('HTTP ' + r.status);
+    if (setup && r.status === 409) location.reload();
+    f.pass.select();
+  } catch (err) {
+    msg.style.color = '';
+    msg.textContent = 'No connection to the board';
+  } finally {
+    go.disabled = false;
+  }
+});
+</script>
+</body>
+</html>

@@ -226,6 +226,7 @@ function settingsShowTab(tab) {
     audioDiagTimer = setInterval(audioDiagLoad, 2000);
   }
   if (tab === 'network') netLoad();
+  if (tab === 'users') authReady.then(usersLoad);
   if (tab === 'about') {
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
@@ -279,7 +280,8 @@ document.getElementById('audioDiagCopy').addEventListener('click', audioDiagCopy
 document.getElementById('btnSettings').addEventListener('click', () => {
   let tab = 'page';
   try { tab = localStorage.getItem('ftx1.settingsTab') || 'page'; } catch (e) {}
-  if (!settingsDlg.querySelector(`[data-pane="${tab}"]`)) tab = 'page';
+  const tabBtn = settingsDlg.querySelector(`[role="tab"][data-tab="${tab}"]`);
+  if (!settingsDlg.querySelector(`[data-pane="${tab}"]`) || !tabBtn || getComputedStyle(tabBtn).display === 'none') tab = 'page';
   settingsDlg.showModal();
   settingsShowTab(tab);
 });
@@ -301,9 +303,9 @@ settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
 const netRestart = document.getElementById('netRestart');
-const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'yaesu_on', 'yaesu_trace', 'cat_console', 'acc_web_on'];
+const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_trace', 'yaesu_ro', 'cat_console', 'acc_web_on'];
 const NET_PORTS = ['rigctl_port', 'yaesu_port', 'log_udp_port', 'acc_web_port'];
-const NET_TEXTS = ['allowed_ip', 'log_udp_ip'];
+const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'log_udp_ip'];
 
 function netEditable() {
   const can = txAuthenticated;

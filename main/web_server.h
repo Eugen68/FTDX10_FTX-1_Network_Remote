@@ -8,6 +8,7 @@
 
 #pragma once
 
+#include <stdbool.h>
 #include "esp_err.h"
 
 #ifdef __cplusplus
@@ -29,6 +30,9 @@ extern "C" {
  * Only one stream client is served at a time.
  */
 esp_err_t web_server_start(void);
+
+/** A flash write now would disturb a transmission (keyed, stopping, or an FT8 frame due within 2 s) */
+bool web_server_flash_busy(void);
 
 #ifdef __cplusplus
 }

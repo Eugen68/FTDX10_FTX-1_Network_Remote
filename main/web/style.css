@@ -1307,6 +1307,7 @@
   .net-form label { display: flex; align-items: center; gap: .35rem; }
   .net-form input[type="number"] { width: 6.5em; }
   .net-form input[type="text"] { width: 9.5em; }
+  .net-form input.net-acl { width: 17em; }
   .net-save { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
   .board-log { max-height: 320px; overflow: auto; margin: 0; padding: .4rem .6rem; background: #020617;
     border: 1px solid #1e293b; border-radius: 4px; color: #cbd5e1; font: .72rem/1.35 'JetBrains Mono', monospace;
@@ -1319,6 +1320,24 @@
   .audio-diag-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .35rem; font-size: .8rem; color: #fbbf24; }
   .audio-diag-head button { padding: .2rem .7rem; }
   .audio-diag-copied { color: #4ade80; font-size: .8rem; }
+  /* Login and roles (auth.js): only what the logged-in user may use. The board checks every request anyway. */
+  .auth-box { display: inline-flex; align-items: center; gap: .4rem; font-size: .8rem; color: #cbd5e1; }
+  .auth-box[hidden] { display: none; }
+  .auth-user { font-weight: 600; color: #fbbf24; }
+  .auth-role { color: #94a3b8; }
+  body.auth-on:not(.may-tx) #txPanel, body.auth-on:not(.may-tx) #txTune { display: none !important; }
+  body.auth-on:not(.role-admin) :is(#btnReboot, .settings-tabs [data-tab="network"], #boardLogSection) { display: none !important; }
+  body.role-listener :is(#btnRigOff, #catLogSection) { display: none !important; }
+  body.role-listener :is(.bm-row, .band-grid, .mode-grid, .dial-section, .zin-btn, .direct-input-row, #antennaTunerRow, .acc-span,
+    details.rx-sec[data-sec^="afsql"], details.rx-sec[data-sec^="notch"], details.rx-sec[data-sec^="frontend"],
+    details.rx-sec[data-sec^="noise"], details.rx-sec[data-sec^="width"]) { pointer-events: none; opacity: .45; }
+  .users-admin { width: 100%; display: flex; flex-direction: column; gap: .5rem; }
+  .users-admin[hidden] { display: none; }
+  .users-table { border-collapse: collapse; font-size: .85rem; width: 100%; }
+  .users-table th { text-align: left; color: #94a3b8; font-weight: 500; padding: .2rem .4rem; border-bottom: 1px solid #1e293b; }
+  .users-table td { padding: .25rem .4rem; border-bottom: 1px solid #0f172a; vertical-align: middle; }
+  .users-table td button { margin-right: .25rem; }
+  .users-token { font: .75rem 'JetBrains Mono', monospace; color: #4ade80; overflow-wrap: anywhere; user-select: all; }
   @media (max-width: 680px) {
     /* Phone: the whole screen */
     .settings-dlg { width: 100vw; max-width: 100vw; height: 100vh; max-height: 100vh; margin: 0; border-radius: 0; }
