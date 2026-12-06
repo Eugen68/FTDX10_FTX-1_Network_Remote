@@ -146,6 +146,9 @@ esp_err_t app_config_load(app_config_t *cfg)
         ro = 0;
         nvs_get_u8(handle, "tci_ro", &ro);
         cfg->tci_ro = ro != 0;
+        uint8_t tci_tx = 0;          // absent key: off
+        nvs_get_u8(handle, "tci_tx", &tci_tx);
+        cfg->tci_tx = tci_tx != 0;
         nvs_get_u16(handle, "tci_port", &cfg->tci_port);
         if (!cfg->tci_port) cfg->tci_port = TCI_DEFAULT_PORT;
         acl_size = sizeof(cfg->tci_allow);
@@ -235,6 +238,7 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "cat_console", cfg->cat_console);
     if (err == ESP_OK) err = nvs_set_u8(handle, "tci_enable", cfg->tci_enabled);
     if (err == ESP_OK) err = nvs_set_u8(handle, "tci_ro", cfg->tci_ro);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tci_tx", cfg->tci_tx);
     if (err == ESP_OK) err = nvs_set_u16(handle, "tci_port", cfg->tci_port);
     if (err == ESP_OK) err = nvs_set_str(handle, "tci_acl", cfg->tci_allow);
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_full", cfg->yaesu_full);
@@ -326,6 +330,11 @@ bool app_config_yaesu_enabled(void)
 bool app_config_yaesu_full(void)
 {
     return s_active_config.yaesu_enabled && s_active_config.yaesu_full;
+}
+
+bool app_config_tci_tx(void)
+{
+    return s_active_config.tci_enabled && !s_active_config.tci_ro && s_active_config.tci_tx;
 }
 
 bool app_config_cat_console_enabled(void)

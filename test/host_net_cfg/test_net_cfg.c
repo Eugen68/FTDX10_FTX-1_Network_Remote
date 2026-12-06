@@ -57,6 +57,7 @@ int main(void)
         "{\"pass\":\"x\",\"rigctl_on\":1}",
         "{\"pass\":\"x\",\"tx_enabled\":true}",                     // serial menu only
         "{\"pass\":\"x\",\"yaesu_full\":true}",
+        "{\"pass\":\"x\",\"tci_tx\":true}",                         // serial menu only
         "{\"pass\":\"x\",\"hostname\":\"other\"}",
         "{\"pass\":\"x\",\"rigctl_on\":true,\"rigctl_on\":false}",
         "{\"pass\":\"x\"} trailing",
@@ -72,8 +73,10 @@ int main(void)
     char out[NET_CFG_OUT_BYTES];
     c = base();
     c.yaesu_full = true;
+    c.tci_tx = true;
     assert(net_cfg_format(&c, out, sizeof(out)) > 0);
-    assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true"));
+    assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true") &&
+           strstr(out, "\"tci_tx\":true}"));
     assert(strstr(out, "\"rigctl_ro\":false") && strstr(out, "\"yaesu_allow\":\"\""));
     assert(strstr(out, "\"tci_on\":false,\"tci_port\":40001,\"tci_ro\":false,\"tci_allow\":\"\""));
     assert(strstr(out, "\"hostname\":\"ftdx10-remote\"") && !strstr(out, "secret1"));

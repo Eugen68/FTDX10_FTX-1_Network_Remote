@@ -168,7 +168,7 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         "\"log_udp_ip\":\"%s\",\"log_udp_port\":%u,\"acc_web_on\":%s,\"acc_web_port\":%u,"
         "\"tci_on\":%s,\"tci_port\":%u,\"tci_ro\":%s,\"tci_allow\":\"%s\","
         "\"serial_only\":{\"hostname\":\"%s\",\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,"
-        "\"yaesu_full\":%s}}",
+        "\"yaesu_full\":%s,\"tci_tx\":%s}}",
         cfg->rigctl_enabled ? "true" : "false", cfg->rigctl_port, cfg->rigctl_debug ? "true" : "false",
         cfg->rigctl_ro ? "true" : "false", cfg->rigctl_allow,
         cfg->yaesu_enabled ? "true" : "false", cfg->yaesu_port, cfg->yaesu_debug ? "true" : "false",
@@ -176,6 +176,7 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         cfg->cat_console ? "true" : "false", cfg->log_udp_ip, cfg->log_udp_port,
         cfg->acc_web_enabled ? "true" : "false", cfg->acc_web_port,
         cfg->tci_enabled ? "true" : "false", cfg->tci_port, cfg->tci_ro ? "true" : "false", cfg->tci_allow, cfg->hostname,
-        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->yaesu_full ? "true" : "false");
+        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->yaesu_full ? "true" : "false",
+        cfg->tci_tx ? "true" : "false");
     return n > 0 && (size_t)n < size ? n : -1;
 }

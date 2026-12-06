@@ -72,7 +72,8 @@ typedef struct {
     char yaesu_allow[NET_ACL_TEXT_MAX + 1];   /* allowed Yaesu CAT clients, IPv4 CIDR list, "" = any */
     bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
-    bool tci_enabled;        /* TCI server (WebSocket), off by default; it never keys the radio */
+    bool tci_enabled;        /* TCI server (WebSocket), off by default */
+    bool tci_tx;             /* TCI transmit (TRX / TUNE / DRIVE / TX audio), serial menu only, off by default (owner, 2026-12-06) */
     bool tci_ro;             /* TCI read-only: every change of the radio refused (audio and reads still served) */
     uint16_t tci_port;
     char tci_allow[NET_ACL_TEXT_MAX + 1];     /* allowed TCI clients, IPv4 CIDR list, "" = any */
@@ -122,6 +123,8 @@ bool app_config_rigctl_enabled(void);
 bool app_config_yaesu_enabled(void);
 /** Yaesu CAT full access: commands the server does not answer itself go to the radio as they are. */
 bool app_config_yaesu_full(void);
+/** TCI transmit: the server on, not read-only, and its TX switch on (remote TX is checked by tx.c) */
+bool app_config_tci_tx(void);
 bool app_config_cat_console_enabled(void);
 
 typedef enum { APP_SERVICE_RIGCTL, APP_SERVICE_YAESU, APP_SERVICE_TCI } app_service_id_t;

@@ -326,7 +326,7 @@ static void print_config_summary(const app_config_t *cfg)
         " y) Yaesu CAT (TCP)  : %s, TCP %u%s, clients (j): %s\r\n"
         " g) Yaesu CAT trace  : %s\r\n"
         " f) Yaesu CAT access : %s\r\n"
-        " x) TCI server       : %s, ws %u%s, clients: %s\r\n"
+        " x) TCI server       : %s, ws %u%s, clients: %s, transmit %s\r\n"
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
@@ -348,7 +348,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->yaesu_allow[0] ? cfg->yaesu_allow : "any", cfg->yaesu_debug ? "on" : "off",
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->tci_enabled ? "on" : "off", cfg->tci_port, cfg->tci_ro ? ", read-only" : "",
-        cfg->tci_allow[0] ? cfg->tci_allow : "any",
+        cfg->tci_allow[0] ? cfg->tci_allow : "any", cfg->tci_tx ? "ON (TX)" : "off",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
         cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web,
         cfg->board_log || cfg->com_cat ? "on (BOARD LOG panel)" : "off", com_port, cfg->hostname
@@ -407,8 +407,8 @@ void console_menu_run(void)
             "  g: Toggle tracing of all Yaesu CAT commands and replies\r\n"
             "  f: Toggle Yaesu CAT full access: every command reaches the radio, including TX (transmit),\r\n"
             "     PS (power) and EX (menus). A network program can then key the radio\r\n"
-            "  x: TCI server (WebSocket, for WSJT-X / JTDX / Log4OM ...; never transmits): on / off, port,\r\n"
-            "     read-only, allowed clients (trusted LAN/VPN only)\r\n"
+            "  x: TCI server (WebSocket, for WSJT-X / JTDX / Log4OM ...): on / off, port, read-only, allowed\r\n"
+            "     clients (trusted LAN/VPN only), TX (transmit from TCI programs; off by default)\r\n"
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
@@ -535,9 +535,9 @@ void console_menu_run(void)
             case 'x': {
                 char value[NET_ACL_TEXT_MAX + 2] = {0};
                 char prompt[160];
-                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, a port, RO (read-only %s), CLIENTS (allowed list) "
+                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, a port, RO (read-only %s), TX (transmit %s), CLIENTS "
                          "[Current: %s, port %u] (Enter to keep): ", cfg.tci_ro ? "on -> off" : "off -> on",
-                         cfg.tci_enabled ? "on" : "off", cfg.tci_port);
+                         cfg.tci_tx ? "on -> off" : "off -> on", cfg.tci_enabled ? "on" : "off", cfg.tci_port);
                 console_write_str(prompt);
                 read_line(value, sizeof(value), false);
                 if (!value[0]) break;
@@ -547,6 +547,13 @@ void console_menu_run(void)
                     cfg.tci_enabled = false;
                 } else if (strcasecmp(value, "RO") == 0) {
                     cfg.tci_ro = !cfg.tci_ro;
+                } else if (strcasecmp(value, "TX") == 0) {
+                    cfg.tci_tx = !cfg.tci_tx;
+                    if (cfg.tci_tx) {
+                        console_write_str("-> TCI TRANSMIT on: a TCI program on the allowed IPv4 can key the radio (remote TX\r\n"
+                                          "   must be on too). TX time limit, SWR stop and heartbeat apply; TX off when it\r\n"
+                                          "   disconnects. Not while TCI is read-only.\r\n");
+                    }
                 } else if (strcasecmp(value, "CLIENTS") == 0) {
                     console_write_str("Allowed TCI clients, IPv4 or CIDR, comma separated (CLEAR for any, Enter to keep): ");
                     read_line(value, sizeof(value), false);
@@ -567,7 +574,7 @@ void console_menu_run(void)
                     const long port = strtol(value, &end, 10);
                     if (*end || port < 1 || port > 65535 || port == 80 || port == 443 || port == cfg.rigctl_port ||
                         port == cfg.yaesu_port || port == cfg.acc_web_port) {
-                        console_write_str("-> Enter ON, OFF, RO, CLIENTS or a free port (not 80, 443, rigctl, Yaesu CAT "
+                        console_write_str("-> Enter ON, OFF, RO, TX, CLIENTS or a free port (not 80, 443, rigctl, Yaesu CAT "
                                           "or the ACC page)\r\n");
                     } else {
                         cfg.tci_port = (uint16_t)port;

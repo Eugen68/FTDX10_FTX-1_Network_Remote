@@ -19,6 +19,8 @@
 #include "psram_alloc.h"
 #include "rx_ring.h"
 #include "tci_proto.h"
+#include "tx.h"
+#include "tx_voice.h"
 #include "usb_audio.h"
 #include "web_server.h"
 
@@ -27,6 +29,12 @@
  * handler, and a 30 ms tick (queued there by an esp_timer) that greets new clients, sends what changed on the
  * radio, the S meter and the audio blocks. One task writes to the sockets, so no frames interleave, and no new
  * task is needed. The radio state is the CAT client's snapshot (cat_get_state): TCI adds no CAT polling.
+ *
+ * Transmit (serial menu x -> TX, off by default; the owner's decision of 2026-12-06): one client at a time keys
+ * through tx.c, as the web TX panel does, so remote TX on, the TX time limit, the SWR stop, the RX confirmation
+ * and one transmitting source at a time all apply. TRX:0,true,tci takes the client's TX audio (TX_CHRONO asks for
+ * it, every block keeps the heartbeat); TRX:0,true (PTT only) and TUNE (a tone) are kept alive by WebSocket PONGs
+ * and the client's messages. TX ends when the client says so, disconnects or goes quiet (tx.c's 1.5 s heartbeat).
  */
 
 static const char *TAG = "tci";
@@ -43,6 +51,10 @@ static const char *TAG = "tci";
 // The main DRAM heap (as web_server.c guards the audio streams): below this, no new client and no audio block
 #define DRAM_MAIN_CAPS    (MALLOC_CAP_INTERNAL | MALLOC_CAP_RETENTION)
 #define TCI_MIN_DRAM_FREE (12 * 1024)
+#define TCI_BIN_MAX       (TCI_HEADER_BYTES + 16384)        // one binary message (the spec's data[16384])
+#define TCI_TX_OWNER      0xFFFFFF00u                      // + the slot: tx.c owners (the web counts up from 1)
+#define TCI_PING_US       (500 * 1000)                     // a WebSocket ping to the keying client
+#define TCI_CHRONO_MIN_MS 20                               // TX_CHRONO asks for at least this much audio
 
 typedef struct {
     int fd;                    // -1: free
@@ -58,6 +70,8 @@ typedef struct {
     int64_t sensors_next_us;
     int last_dbm;
 } slot_t;
+
+typedef enum { TCI_TX_NONE, TCI_TX_PTT, TCI_TX_AUDIO, TCI_TX_TUNE } tci_tx_mode_t;
 
 typedef struct {
     httpd_handle_t srv;
@@ -78,6 +92,16 @@ typedef struct {
     uint8_t *block;            // [TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4]
     char *text;                // [TCI_TEXT_MAX + 1]
     cat_state_t *cs;           // the CAT snapshot, read on the server's task only
+    // Transmit: the keying client, if any
+    bool tx_cfg;               // TCI transmit set in the serial menu (and not read-only)
+    int tx_slot;               // -1 none
+    tci_tx_mode_t tx_mode;
+    int64_t tx_ping_us, chrono_us;
+    uint64_t chrono_due_q;     // frames asked for so far, scaled by 1e6 (exact at every rate)
+    uint32_t chrono_count;
+    tci_txconv_t txc;
+    uint8_t voice[TX_VOICE_FRAME_BYTES];
+    uint8_t *bin;              // [TCI_BIN_MAX] a binary message
     portMUX_TYPE stats_lock;
     tci_stats_t stats;
 } tci_ctx_t;
@@ -124,7 +148,8 @@ static void read_state(tci_state_t *t)
     t->mode[1] = swapped ? s.mode_main_raw : s.mode_sub_raw;
     t->split = s.tx_vfo == CAT_TX_VFO_SUB;
     t->tx = s.tx;
-    t->tune = s.tune_active;
+    t->tune = s.tune_active || (s_tci->tx_slot >= 0 && s_tci->tx_mode == TCI_TX_TUNE);
+    t->tx_allowed = s_tci->tx_cfg && app_config_tx_enabled() && t->connected;
     const int max_w = s.tx_power_head == 1 ? 10 : 100;
     t->drive = s.tx_power_w > 0 ? (s.tx_power_w * 100 + max_w / 2) / max_w : -1;
     if (t->drive > 100) t->drive = 100;
@@ -325,6 +350,150 @@ static void audio_tick(void)
     }
 }
 
+// ---- Transmit ------------------------------------------------------------------------------------------------
+
+static uint32_t tx_owner(const slot_t *sl)
+{
+    return TCI_TX_OWNER + (uint32_t)(sl - s_tci->slot);
+}
+
+static void tx_note(const char *why, bool refused, bool started)
+{
+    portENTER_CRITICAL(&s_tci->stats_lock);
+    if (why) snprintf(s_tci->stats.tx_last, sizeof(s_tci->stats.tx_last), "%s", why);
+    s_tci->stats.tx_refused += refused;
+    s_tci->stats.tx_starts += started;
+    s_tci->stats.tx_keyed = s_tci->tx_slot >= 0;
+    portEXIT_CRITICAL(&s_tci->stats_lock);
+}
+
+/** The keying client keys no more (it said so, tx.c stopped it, or it is gone): tell it, if it is still there */
+static void tx_forget(const char *why)
+{
+    tci_ctx_t *t = s_tci;
+    if (t->tx_slot < 0) return;
+    slot_t *sl = &t->slot[t->tx_slot];
+    const tci_tx_mode_t mode = t->tx_mode;
+    t->tx_slot = -1;
+    t->tx_mode = TCI_TX_NONE;
+    if (sl->fd >= 0) emit_one(sl, mode == TCI_TX_TUNE ? "tune:0,false;" : "trx:0,false;");
+    ESP_LOGI(TAG, "TX off (fd %d): %s", sl->fd, why);
+    tx_note(why, false, false);
+}
+
+/** This client ends its transmission (TRX / TUNE false, or it disconnects) */
+static void tx_stop(slot_t *sl, const char *why)
+{
+    if (s_tci->tx_slot != (int)(sl - s_tci->slot)) return;
+    tx_release(tx_owner(sl), why);   // tx.c sends TX0 and waits for the radio's RX
+    tx_forget(why);
+}
+
+/** TX_CHRONO: ask the keying client for the audio of the time gone by, plus its buffer (TX_STREAM_AUDIO_BUFFERING) */
+static void chrono_tick(slot_t *sl, int64_t now)
+{
+    tci_ctx_t *t = s_tci;
+    const tci_client_t *c = &sl->cl;
+    const uint64_t target = (uint64_t)(now - t->chrono_us) * c->rate / 1000000u +
+                            (uint64_t)c->rate * c->tx_buffer_ms / 1000u;
+    if (target < t->chrono_due_q + c->rate * TCI_CHRONO_MIN_MS / 1000u) return;
+    uint64_t left = target - t->chrono_due_q;
+    const unsigned max_frames = TCI_SAMPLES_MAX / c->channels;
+    uint8_t h[TCI_HEADER_BYTES];
+    while (left > 0 && sl->fd >= 0) {
+        const unsigned n = left > max_frames ? max_frames : (unsigned)left;
+        tci_audio_header(h, 0, c->rate, c->format, n * c->channels, TCI_STREAM_TX_CHRONO, c->channels,
+                         t->chrono_count++);
+        if (!send_frame(sl, HTTPD_WS_TYPE_BINARY, h, sizeof(h))) return;
+        t->chrono_due_q += n;
+        left -= n;
+    }
+}
+
+static const char *tx_mode_name(tci_tx_mode_t m)
+{
+    return m == TCI_TX_AUDIO ? "TCI audio" : m == TCI_TX_TUNE ? "tune tone" : "PTT";
+}
+
+/** Key the radio for this client through tx.c (all its checks and stops). False with the reason logged. */
+static bool tx_start(slot_t *sl, tci_tx_mode_t mode)
+{
+    tci_ctx_t *t = s_tci;
+    const int idx = (int)(sl - t->slot);
+    if (t->tx_slot == idx) {
+        if (t->tx_mode == mode) return true;   // TRX twice: already keyed
+        tx_stop(sl, "TCI TX mode changed while keyed");   // e.g. TUNE during TRX: unkey, then refuse
+        return false;
+    }
+    const uint32_t owner = tx_owner(sl);
+    const char *why = NULL;
+    if (t->tx_slot >= 0) {
+        why = "another TCI client transmits";
+    } else if (!tx_acquire(owner)) {
+        why = "TX busy or unavailable (remote TX off, USB recovery, or another source transmits)";
+    } else {
+        const bool keyed = mode == TCI_TX_AUDIO ? tx_key_tci_audio(owner)
+                         : mode == TCI_TX_TUNE  ? tx_key_tone(owner, TX_TONE_SINGLE, TX_TONE_DEFAULT_DBFS)
+                                                : tx_key(owner);
+        if (!keyed) {
+            const tx_state_t s = tx_get_state();
+            why = s.reason && s.reason[0] ? s.reason : "PTT unavailable";
+            tx_release(owner, why);
+        }
+    }
+    if (why) {
+        ESP_LOGW(TAG, "TX refused (fd %d, %s): %s", sl->fd, tx_mode_name(mode), why);
+        tx_note(why, true, false);
+        return false;
+    }
+    t->tx_slot = idx;
+    t->tx_mode = mode;
+    const int64_t now = esp_timer_get_time();
+    t->tx_ping_us = now;
+    t->chrono_us = now;
+    t->chrono_due_q = 0;
+    t->chrono_count = 0;
+    tci_txconv_reset(&t->txc);
+    ESP_LOGI(TAG, "TX on (fd %d): %s", sl->fd, tx_mode_name(mode));
+    tx_note("", false, true);
+    if (mode == TCI_TX_AUDIO) chrono_tick(sl, now);   // its buffer at once
+    return true;
+}
+
+/** On the tick: follow tx.c (a stop it made), keep the client answering (pings) and ask it for audio */
+static void tx_tick(int64_t now)
+{
+    tci_ctx_t *t = s_tci;
+    if (t->tx_slot < 0) return;
+    slot_t *sl = &t->slot[t->tx_slot];
+    const tx_state_t s = tx_get_state();
+    if (s.owner != tx_owner(sl) || s.phase == TX_IDLE) {
+        tx_forget(s.reason && s.reason[0] ? s.reason : "TX ended");
+        return;
+    }
+    if (s.stopping) return;   // TX0 sent, waiting for the radio's RX
+    if (now - t->tx_ping_us >= TCI_PING_US) {
+        t->tx_ping_us = now;
+        static const uint8_t ping[1] = {'t'};
+        send_frame(sl, HTTPD_WS_TYPE_PING, ping, sizeof(ping));
+    }
+    if (t->tx_mode == TCI_TX_AUDIO) chrono_tick(sl, now);
+}
+
+/** One 20 ms frame of the client's TX audio, 16 kHz mono, to the voice path (as the web TX panel's type 3) */
+static void tx_frame(void *arg, const int16_t frame[TCI_TX_FRAME])
+{
+    slot_t *sl = arg;
+    uint8_t *p = s_tci->voice;
+    p[0] = 3;
+    p[1] = TX_VOICE_RATE / 8000;
+    for (int i = 0; i < TCI_TX_FRAME; ++i) {
+        p[2 + 2 * i] = (uint8_t)((uint16_t)frame[i] & 0xFF);
+        p[3 + 2 * i] = (uint8_t)((uint16_t)frame[i] >> 8);
+    }
+    tx_submit_voice(tx_owner(sl), p, TX_VOICE_FRAME_BYTES);
+}
+
 // ---- The tick ------------------------------------------------------------------------------------------------
 
 static void tick_work(void *arg)
@@ -358,6 +527,7 @@ static void tick_work(void *arg)
         snprintf(line, sizeof(line), "rx_sensors:0,%d;", st.smeter_dbm);
         emit_one(sl, line);
     }
+    tx_tick(now);
     audio_tick();
     atomic_store(&t->tick_queued, false);
 }
@@ -387,6 +557,27 @@ static void act_on_radio(slot_t *sl, const tci_cmd_t *cmd, const tci_action_t *a
         sl->audio_ready = false;
         update_counts();
         return;
+    case TCI_ACT_TRX:
+    case TCI_ACT_TUNE: {
+        const bool tune = a->kind == TCI_ACT_TUNE;
+        bool on = false;
+        if (a->on) {
+            on = tx_start(sl, tune ? TCI_TX_TUNE : a->tci_audio ? TCI_TX_AUDIO : TCI_TX_PTT);
+        } else if (s_tci->tx_slot == (int)(sl - s_tci->slot)) {
+            tx_stop(sl, tune ? "TCI TUNE off" : "TCI TRX off");
+            return;   // tx_forget answered
+        }
+        emit_one(sl, tune ? (on ? "tune:0,true;" : "tune:0,false;") : (on ? "trx:0,true;" : "trx:0,false;"));
+        return;
+    }
+    case TCI_ACT_DRIVE: {
+        // Percent of the radio's maximum (FTX-1 field head 10 W, SPA-1 and FTDX10 100 W); the radio's minimum is 5 W
+        const int max_w = s_tci->cs && s_tci->cs->tx_power_head == 1 ? 10 : 100;
+        int w = (a->percent * max_w + 50) / 100;
+        if (w < 5) w = 5;
+        err = cat_set_tx_power((unsigned)w);
+        break;
+    }
     default: return;
     }
     portENTER_CRITICAL(&s_tci->stats_lock);
@@ -407,8 +598,35 @@ static esp_err_t ws_handler(httpd_req_t *req)
     esp_err_t err = httpd_ws_recv_frame(req, &f, 0);
     if (err != ESP_OK) return err;
     const int fd = httpd_req_to_sockfd(req);
+    slot_t *const keyer = s_tci->tx_slot >= 0 && s_tci->slot[s_tci->tx_slot].fd == fd ? &s_tci->slot[s_tci->tx_slot]
+                                                                                        : NULL;
+    if (f.type == HTTPD_WS_TYPE_PONG) {
+        // The keying client answers our pings: PTT and TUNE stay keyed while it does (TCI audio needs its audio)
+        uint8_t pong[125];
+        f.payload = pong;
+        if (f.len > sizeof(pong) || (f.len && (err = httpd_ws_recv_frame(req, &f, sizeof(pong))) != ESP_OK)) {
+            return f.len > sizeof(pong) ? ESP_FAIL : err;
+        }
+        if (keyer && s_tci->tx_mode != TCI_TX_AUDIO) tx_heartbeat(tx_owner(keyer));
+        return ESP_OK;
+    }
+    if (f.type == HTTPD_WS_TYPE_BINARY && f.len >= TCI_HEADER_BYTES && f.len <= TCI_BIN_MAX) {
+        f.payload = s_tci->bin;
+        if ((err = httpd_ws_recv_frame(req, &f, TCI_BIN_MAX)) != ESP_OK) return err;
+        if (keyer && s_tci->tx_mode == TCI_TX_AUDIO) {
+            // TX audio: each good block keeps the transmission alive and goes to the radio in 20 ms frames
+            const int n = tci_txconv_block(&s_tci->txc, s_tci->bin, f.len, tx_frame, keyer);
+            if (n > 0) {
+                tx_heartbeat(tx_owner(keyer));
+                portENTER_CRITICAL(&s_tci->stats_lock);
+                s_tci->stats.tx_blocks++;
+                portEXIT_CRITICAL(&s_tci->stats_lock);
+            }
+        }
+        return ESP_OK;
+    }
     if (f.type != HTTPD_WS_TYPE_TEXT || f.len > TCI_TEXT_MAX) {
-        // TX audio and anything else binary: read and drop (transmit is not served; no TX_CHRONO asks for it)
+        // Anything else binary: read and drop
         if (f.len == 0) return ESP_OK;
         if (f.len > 64 * 1024) return ESP_FAIL;
         f.payload = psram_calloc(1, f.len);
@@ -419,6 +637,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
     }
     f.payload = (uint8_t *)s_tci->text;
     if (f.len && (err = httpd_ws_recv_frame(req, &f, TCI_TEXT_MAX)) != ESP_OK) return err;
+    if (keyer && s_tci->tx_mode != TCI_TX_AUDIO) tx_heartbeat(tx_owner(keyer));
     slot_t *sl = slot_of(fd);
     if (!sl) sl = greet(fd);
     if (!sl) return ESP_FAIL;
@@ -494,6 +713,11 @@ static void on_close(httpd_handle_t hd, int fd)
 {
     (void)hd;
     slot_t *sl = slot_of(fd);
+    if (sl && s_tci->tx_slot == (int)(sl - s_tci->slot)) {
+        tx_release(tx_owner(sl), "TCI client disconnected");   // TX0 at once
+        sl->fd = -1;
+        tx_forget("TCI client disconnected");
+    }
     if (sl) {
         sl->fd = -1;
         sl->cl.audio = false;
@@ -526,8 +750,11 @@ esp_err_t tci_start(void)
     t->dec_out = psram_calloc(TCI_IN_FRAMES * 2, sizeof(int16_t));
     t->block = psram_calloc(1, TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4);
     t->text = psram_calloc(1, TCI_TEXT_MAX + 1);
+    t->bin = psram_calloc(1, TCI_BIN_MAX);
+    t->tx_slot = -1;
+    t->tx_cfg = app_config_tci_tx();
     t->cs = psram_calloc(1, sizeof(*t->cs));
-    bool ok = t->in && t->dec_out && t->block && t->text && t->cs;
+    bool ok = t->in && t->dec_out && t->block && t->text && t->bin && t->cs;
     for (int i = 0; i < TCI_MAX_CLIENTS && ok; ++i) {
         t->slot[i].fd = -1;
         t->slot[i].pend = psram_calloc(TCI_PEND_MAX, sizeof(int16_t));
@@ -536,6 +763,7 @@ esp_err_t tci_start(void)
     t->stats.enabled = true;
     t->stats.read_only = t->read_only;
     t->stats.port = t->port;
+    t->stats.tx_allowed = t->tx_cfg;
     if (!ok) {
         ESP_LOGE(TAG, "No memory");
         return ESP_ERR_NO_MEM;   // the context stays allocated: tci_stats() reports it off
@@ -576,6 +804,7 @@ esp_err_t tci_start(void)
         return err;
     }
     t->stats.listening = true;
-    ESP_LOGI(TAG, "TCI %s on ws://<board>:%u/%s", TCI_PROTOCOL_VER, t->port, t->read_only ? " (read-only)" : "");
+    ESP_LOGI(TAG, "TCI %s on ws://<board>:%u/%s", TCI_PROTOCOL_VER, t->port,
+             t->read_only ? " (read-only)" : t->tx_cfg ? " (transmit allowed)" : "");
     return ESP_OK;
 }

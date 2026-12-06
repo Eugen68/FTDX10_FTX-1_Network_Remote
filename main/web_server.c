@@ -1385,7 +1385,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 384)   // ... + stuck_ends, dram_*, tci
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704)   // ... + stuck_ends, dram_*, tci
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1698,16 +1698,20 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const tci_stats_t tci = tci_stats();
-        char last_error[2 * sizeof(tci.last_error) + 1];
+        char last_error[2 * sizeof(tci.last_error) + 1], tx_last[2 * sizeof(tci.tx_last) + 1];
         json_escape(tci.last_error, last_error, sizeof(last_error));
+        json_escape(tci.tx_last, tx_last, sizeof(tx_last));
         n--;
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tci\":{\"enabled\":%s,\"listening\":%s,\"read_only\":%s,\"port\":%u,\"clients\":%u,"
                       "\"audio_clients\":%u,\"opened\":%u,\"refused\":%u,\"commands\":%u,\"writes\":%u,"
-                      "\"blocks\":%u,\"dropped\":%u,\"last_error\":\"%s\"}}",
+                      "\"blocks\":%u,\"dropped\":%u,\"last_error\":\"%s\",\"tx_allowed\":%s,\"tx_keyed\":%s,"
+                      "\"tx_starts\":%u,\"tx_refused\":%u,\"tx_blocks\":%u,\"tx_last\":\"%s\"}}",
                       tci.enabled ? "true" : "false", tci.listening ? "true" : "false",
                       tci.read_only ? "true" : "false", tci.port, tci.clients, tci.audio_clients, tci.opened,
-                      tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, last_error);
+                      tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, last_error,
+                      tci.tx_allowed ? "true" : "false", tci.tx_keyed ? "true" : "false", tci.tx_starts,
+                      tci.tx_refused, tci.tx_blocks, tx_last);
     }
     const esp_err_t err = send_json(req, json, n, STATUS_JSON_BYTES);
     free(json);
