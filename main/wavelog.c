@@ -344,6 +344,8 @@ static bool keep_stations(wl_ctx_t *c, bool v2)
     char *list = psram_calloc(1, WL_STATIONS_BYTES);
     if (!list) return false;
     const int n = wl_stations_json(c->resp.buf, v2, list, WL_STATIONS_BYTES);
+    if (n >= 0) ESP_LOGI(TAG, "Station list: %d profile%s", n, n == 1 ? "" : "s");
+    else ESP_LOGW(TAG, "Station list: none in the answer");
     lock();
     if (n >= 0) {
         memcpy(c->stations, list, strlen(list) + 1);
@@ -799,6 +801,7 @@ static void radio_step(wl_ctx_t *c, const wl_cfg_t *cfg, bool force)
     const wl_result_t res = wl_classify_other(status, c->resp.buf, wl_key_is_v2(cfg->key), why, sizeof(why));
     tls_hint(cfg, status, why, sizeof(why));
     lock();
+    const bool was_ok = c->radio_ok;
     c->radio_ok = res == WL_OK;
     if (res == WL_OK) {
         c->radio_sent = r;
@@ -813,6 +816,7 @@ static void radio_step(wl_ctx_t *c, const wl_cfg_t *cfg, bool force)
     }
     unlock();
     if (res != WL_OK) ESP_LOGW(TAG, "Radio status: %s", why);
+    else if (!was_ok) ESP_LOGI(TAG, "Radio status accepted by Wavelog (%" PRIu32 " Hz %s)", r.freq_hz, r.mode);
 }
 
 static void qso_step(wl_ctx_t *c, const wl_cfg_t *cfg)
@@ -936,6 +940,7 @@ esp_err_t wavelog_start(void)
     c->udp_buf = psram_calloc(1, WL_UDP_BYTES);
     c->stations = psram_calloc(1, WL_STATIONS_BYTES);
     if (!c->resp.buf || !c->body || !c->adif || !c->udp_buf || !c->stations) return ESP_ERR_NO_MEM;
+    c->stations_req = c->stations_busy = configured(&c->cfg);   // the page's station list, ready when it opens
     if (xTaskCreatePinnedToCoreWithCaps(worker, "wavelog", WL_TASK_STACK, NULL, WL_TASK_PRIO, &c->task,
                                         tskNO_AFFINITY, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
         return ESP_ERR_NO_MEM;
