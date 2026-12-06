@@ -3036,9 +3036,14 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
         app_config_get(cfg);
         if (!net_cfg_apply_json(body, cfg, pass, sizeof(pass), why, sizeof(why))) {
             result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, why);
-        } else if (!web_auth_tx_check(req, pass)) {
+        } else if (strlen(cfg->tx_pass) < APP_CONFIG_MIN_TX_SECRET_LEN) {
             httpd_resp_set_status(req, "403 Forbidden");
-            result = httpd_resp_sendstr(req, "Wrong TX password (or TX disabled)");
+            result = httpd_resp_sendstr(req, "No TX password is set on the board: set one in the serial menu first");
+        } else if (!web_auth_tx_pass_check(req, pass)) {
+            // The TX password guards these settings; remote TX itself may stay off (it was needed before 2026-12-06,
+            // so a board with remote TX off could not change them at all)
+            httpd_resp_set_status(req, "403 Forbidden");
+            result = httpd_resp_sendstr(req, "Wrong TX password (or too many tries: wait a minute)");
         } else if (flash_write_would_disturb_tx()) {
             result = send_tx_busy(req);
         } else if (app_config_save(cfg) != ESP_OK) {

@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: Settings → Network. Shows the board's network settings (GET /netcfg), editable only after
-// Authorize TX, saved with the TX password (POST /netcfg, the board checks it), a 503 retried, the board's refusal
+// Browser regression test: Settings → Network. Shows the board's network settings (GET /netcfg), editable when the
+// board has a TX password (no Authorize TX needed: remote TX may be off), saved with the TX password (POST /netcfg, the board checks it), a 503 retried, the board's refusal
 // shown, then "Restart the board now". Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -10,7 +10,7 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
   yaesu_port: 4533, yaesu_trace: false, yaesu_ro: false, yaesu_allow: '', tci_on: true, tci_port: 40001, tci_ro: false,
   tci_allow: '10.8.0.0/16', cat_console: false, log_udp_ip: '', log_udp_port: 2241, acc_web_on: true,
   acc_web_port: 8081, serial_only: { hostname: 'ftdx10-remote', tx_enabled: true, tx_max_seconds: 120, swr_max_x10: 30,
-  yaesu_full: false } };
+  yaesu_full: false, tci_tx: false, tx_pass_set: false } };
 
 (async () => {
   const browser = await chromium.launch({ headless: true });
@@ -26,7 +26,7 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
     if (url.pathname === '/netcfg' && req.method() === 'POST') {
       posts.push({ body: JSON.parse(req.postData()), headers: req.headers() });
       if (busy > 0) { --busy; return route.fulfill({ status: 503, body: 'Transmitting' }); }
-      if (refuse) return route.fulfill({ status: 403, body: 'Wrong TX password (or TX disabled)' });
+      if (refuse) return route.fulfill({ status: 403, body: 'Wrong TX password (or too many tries: wait a minute)' });
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true,"restart":true}' });
     }
     if (url.pathname === '/netcfg') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(cfg) });
@@ -45,12 +45,18 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro
   assert.equal(await f('rigctl_ro'), true);
   assert.equal(await f('acc_web_port'), '8081');
   assert.match(await page.textContent('#netSerialOnly'), /host name ftdx10-remote\.local · remote TX on · TX limit 120 s · SWR limit 3\.0 · Yaesu CAT full access off/);
-  // Not authorized: read only
+  // No TX password on the board: read only, and the page says why
   assert.equal(await page.evaluate(() => netForm.elements.rigctl_port.disabled && document.getElementById('netSave').disabled), true);
-  assert.match(await page.textContent('#netInfo'), /Authorize TX/);
-  // Authorized: change, save with the TX password; a 503 (transmitting) is retried
-  await page.evaluate(() => { txAuthenticated = true; updateTxControls(); });
-  assert.equal(await page.evaluate(() => netForm.elements.rigctl_port.disabled), false);
+  assert.match(await page.textContent('#netInfo'), /No TX password is set on the board/);
+  // With one: editable without Authorize TX (remote TX off here), saved with the TX password; a 503 is retried
+  cfg.serial_only.tx_pass_set = true;
+  cfg.serial_only.tx_enabled = false;
+  await page.click('.settings-tabs [data-tab="audio"]').catch(() => {});
+  await page.click('.settings-tabs [data-tab="network"]');
+  await page.waitForFunction(() => !netForm.elements.rigctl_port.disabled);
+  assert.equal(await page.evaluate(() => txAuthenticated), false);
+  assert.equal(await page.evaluate(() => netForm.elements.tci_on.disabled || document.getElementById('netSave').disabled), false);
+  assert.match(await page.textContent('#netInfo'), /enter the TX password/);
   await page.check('input[name="yaesu_on"]');
   await page.fill('input[name="log_udp_ip"]', '192.168.1.10');
   await page.click('#netSave');

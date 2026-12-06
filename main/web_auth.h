@@ -79,6 +79,8 @@ bool web_auth_user_may_tx(uint32_t id, uint32_t gen);
 
 /** The TX password (serial menu), with its own lock-out of 60 s after 5 failures */
 bool web_auth_tx_check(httpd_req_t *req, const char *pass);
+/** The TX password alone (same lockout), also while remote TX is off: it guards Settings -> Network (POST /netcfg) */
+bool web_auth_tx_pass_check(httpd_req_t *req, const char *pass);
 
 /** Register GET/POST /login, POST /logout, GET /me, GET/POST /users (6 handlers) */
 esp_err_t web_auth_register(httpd_handle_t server);

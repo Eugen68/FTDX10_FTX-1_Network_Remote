@@ -320,9 +320,10 @@ settingsDlg.addEventListener('close', () => {
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
 settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('click', () => settingsShowTab(b.dataset.tab)));
 
-// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to anyone logged in; changed
-// only after Authorize TX and with the TX password, checked on the board (POST /netcfg). Saved on the board and used
-// from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
+// ---- Network: the board's network services (the owner's decision, 2026-12-04). Shown to admins (GET /netcfg) and
+// changed with the TX password, checked on the board (POST /netcfg), also while remote TX is off (since 2026-12-06:
+// before, the boxes waited for Authorize TX, which a board with remote TX off never allows). Saved on the board and
+// used from the next restart. Wi-Fi, passwords, TX, its limits, the host name and Yaesu CAT full access stay in the
 // serial menu.
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
@@ -332,10 +333,16 @@ const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_
 const NET_PORTS = ['rigctl_port', 'yaesu_port', 'tci_port', 'log_udp_port', 'acc_web_port'];
 const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'tci_allow', 'log_udp_ip'];
 
+let netLoaded = false, netPassSet = false;
+
 function netEditable() {
-  const can = txAuthenticated;
+  const can = netLoaded && netPassSet;
   [...netForm.elements].forEach((el) => { if (el.id !== 'netRestart') el.disabled = !can; });
-  if (!can && !netInfo.textContent) netInfo.textContent = 'Authorize TX (TX & RX SETTINGS) to change these';
+  if (netLoaded && !netPassSet) {
+    netInfo.textContent = 'No TX password is set on the board: set one in the serial menu first (it protects these settings)';
+  } else if (can && !netInfo.textContent) {
+    netInfo.textContent = 'Change, enter the TX password, Save (remote TX may stay off)';
+  }
   return can;
 }
 
@@ -345,6 +352,8 @@ async function netLoad() {
     const res = await fetch('/netcfg', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
+    netLoaded = true;
+    netPassSet = (d.serial_only || {}).tx_pass_set !== false;   // an older board does not say: let it decide
     NET_BOOLS.forEach((k) => { netForm.elements[k].checked = !!d[k]; });
     NET_PORTS.forEach((k) => { netForm.elements[k].value = d[k]; });
     NET_TEXTS.forEach((k) => { netForm.elements[k].value = d[k] || ''; });
@@ -355,6 +364,7 @@ async function netLoad() {
       `Yaesu CAT full access ${s.yaesu_full ? 'ON' : 'off'} · TCI transmit ${s.tci_tx ? 'ON' : 'off'} · Wi-Fi and passwords.`;
     netInfo.textContent = '';
   } catch (e) {
+    netLoaded = false;
     netInfo.textContent = 'Network settings unavailable';
   }
   netEditable();

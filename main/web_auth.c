@@ -504,19 +504,23 @@ bool web_auth_user_may_tx(uint32_t id, uint32_t gen)
     return user_store_get(id, &u) && u.gen == gen && user_info_may_tx(&u);
 }
 
-bool web_auth_tx_check(httpd_req_t *req, const char *pass)
+static bool tx_pass_check(httpd_req_t *req, const char *pass, bool need_tx)
 {
     if (!state_ready()) return false;
     uint8_t key[16];
     char label[40];
     peer_key(req, key, label, sizeof(label));
     const int64_t now = esp_timer_get_time();
-    if (auth_lock_remaining_s(&s_auth->tx_lock, key, now) > 0 || !app_config_tx_enabled()) {
+    if (auth_lock_remaining_s(&s_auth->tx_lock, key, now) > 0 || (need_tx && !app_config_tx_enabled())) {
         return false;
     }
 
     app_config_t cfg;
     app_config_get(&cfg);
+    if (strlen(cfg.tx_pass) < APP_CONFIG_MIN_TX_SECRET_LEN) {   // none set (as app_config_tx_enabled): nothing matches
+        pw_hash_wipe(&cfg, sizeof(cfg));
+        return false;
+    }
     unsigned char given[sizeof(cfg.tx_pass)] = {0};
     unsigned char expected[sizeof(cfg.tx_pass)] = {0};
     strlcpy((char *)given, pass, sizeof(given));
@@ -531,6 +535,16 @@ bool web_auth_tx_check(httpd_req_t *req, const char *pass)
         auth_lock_fail(&s_auth->tx_lock, key, now);
     }
     return ok;
+}
+
+bool web_auth_tx_check(httpd_req_t *req, const char *pass)
+{
+    return tx_pass_check(req, pass, true);
+}
+
+bool web_auth_tx_pass_check(httpd_req_t *req, const char *pass)
+{
+    return tx_pass_check(req, pass, false);
 }
 
 int web_auth_session_count(void)

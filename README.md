@@ -574,11 +574,13 @@ link) and are kept in that browser:
 - **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
 - **Network:** NET rigctl (on, port, trace), Yaesu CAT (on, port, trace), TCI (on, port, read-only, allowed clients),
   the allowed client IPv4, Log4OM UDP
-  (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Anyone logged in sees them;
-  changing them needs **Authorize TX** and the **TX password**, which the board checks (`POST /netcfg`, the
-  owner's decision of 2026-12-04). They are saved on the board and used from the next restart (**Restart the
-  board now**). Not saved while transmitting (the page retries after the frame). Wi-Fi, passwords, remote TX, the
-  TX and SWR limits, the host name and Yaesu CAT full access stay in the serial menu; the tab shows them.
+  (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Admins see them; changing
+  them needs the **TX password** (serial menu), which the board checks (`POST /netcfg`, the owner's decision of
+  2026-12-04). Remote TX may stay off and **Authorize TX** is not needed (before 2026-12-06 it was, so a board with
+  remote TX off could not change them); with no TX password set, the tab says so and stays read-only. They are
+  saved on the board and used from the next restart (**Restart the board now**). Not saved while transmitting (the
+  page retries after the frame). Wi-Fi, passwords, remote TX, the TX and SWR limits, the host name, Yaesu CAT full
+  access and TCI transmit stay in the serial menu; the tab shows them.
 - **Wavelog:** the board's Wavelog client (see "Wavelog (instead of WaveLogGate)"). Everyone logged in sees its
   state; an operator can retry and send ADIF; the settings and Test connection are the admin's.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
@@ -666,7 +668,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password or none set (remote TX may be off), 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
