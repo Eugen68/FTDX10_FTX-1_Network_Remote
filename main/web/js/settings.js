@@ -123,6 +123,11 @@ function audioDiagRows(d, b) {
       const kinds = (b.listenerList || []).map((x) => x.codec).join(', ');
       rows.push(['Board: listeners', `${b.listeners} of ${b.maxListeners}` + (kinds ? ` (${kinds})` : '')]);
     }
+    if (b.intFree !== undefined) {
+      // The scarce kind: below about 20 KB at its lowest, TLS and Wi-Fi start to fail
+      rows.push(['Board: internal RAM', `${(b.intFree / 1024).toFixed(1)} KB free, lowest ${(b.intMin / 1024).toFixed(1)} KB, ` +
+        `largest block ${(b.intBlock / 1024).toFixed(1)} KB`]);
+    }
     rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
     rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
     if (b.backlog_max_ms !== undefined) {
@@ -156,7 +161,7 @@ async function audioDiagLoad() {
     const id = window.audioStreamId;
     const res = await fetch('/status' + (id ? '?stream=' + encodeURIComponent(id) : ''), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
-    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusTask: s.opus_task, opusBench: s.opus_bench, listeners: s.listeners,
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusTask: s.opus_task, intFree: s.int_free, intMin: s.int_min, intBlock: s.int_block, opusBench: s.opus_bench, listeners: s.listeners,
       maxListeners: s.max_listeners, listenerList: s.listener_list } : null;
     audioDiagBoardErr = res.ok ? '' : 'HTTP ' + res.status;
   } catch (e) {
