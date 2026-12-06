@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include <sys/time.h>
 
 #include "build_info.h"
 #include "cat.h"
@@ -73,12 +74,12 @@ typedef struct {
     int64_t radio_ok_ms, radio_try_ms, radio_next_ms;
     bool radio_ok;
     unsigned radio_pushes;
-    char radio_why[112];
+    char radio_why[200];
     // QSOs
     int64_t qso_ms;
     bool qso_ok;
     char qso_call[16];
-    char qso_why[112];
+    char qso_why[200];
     unsigned qso_sent, qso_failed, qso_received;
     // Listeners
     httpd_handle_t qsy_srv, ws_srv;
@@ -89,6 +90,7 @@ typedef struct {
     char qsy_last[48];
     unsigned udp_count;
     char ws_status[320];       // the last status message, sent to a new WebSocket client
+    int ws_greeted[WL_WS_MAX_CLIENTS];   // WebSocket clients already welcomed (WebSocket server task only)
     wl_radio_t ws_radio;
     int64_t ws_ms;
     // Worker-only
@@ -322,9 +324,17 @@ static int http_do(wl_ctx_t *c, const wl_cfg_t *cfg, esp_http_client_method_t me
     return 0;
 }
 
+/* No answer from an https Wavelog while its certificate is checked: often a self-signed certificate */
+static void tls_hint(const wl_cfg_t *cfg, int status, char *why, size_t size)
+{
+    if (status > 0 || !cfg->verify_tls || strncmp(cfg->url, "https://", 8) != 0) return;
+    const size_t n = strlen(why);
+    snprintf(why + n, size - n, " (or its certificate is not trusted: a self-signed one needs \"Check the certificate\" off)");
+}
+
 static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
 {
-    char url[WL_URL_MAX + WL_KEY_MAX + 32], why[112], out[sizeof(c->test_result)];
+    char url[WL_URL_MAX + WL_KEY_MAX + 32], why[200], out[sizeof(c->test_result)];
     const bool v2 = wl_key_is_v2(cfg->key);
     char missing[48] = "";
     if (!cfg->url[0] || !cfg->key[0]) {
@@ -335,6 +345,7 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
         wl_build_url(url, sizeof(url), cfg->url, cfg->key, WL_EP_TOKEN);
         const int st = http_do(c, cfg, HTTP_METHOD_GET, url, NULL);
         if (wl_classify_other(st, c->resp.buf, true, why, sizeof(why)) != WL_OK) {
+            tls_hint(cfg, st, why, sizeof(why));
             snprintf(out, sizeof(out), "Token check failed: %s", why);
             goto done;
         }
@@ -346,6 +357,7 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
     }
     const int st = http_do(c, cfg, HTTP_METHOD_GET, url, NULL);
     if (wl_classify_other(st, c->resp.buf, v2, why, sizeof(why)) != WL_OK) {
+        tls_hint(cfg, st, why, sizeof(why));
         snprintf(out, sizeof(out), "Station list failed: %s", why);
         goto done;
     }
@@ -387,6 +399,42 @@ typedef struct {
     char text[];
 } ws_msg_t;
 
+#define WS_WELCOME "{\"type\":\"welcome\",\"message\":\"Connected to the " NETWORK_REMOTE_NAME \
+                   " WavelogGate WebSocket server\"}"
+
+static void ws_send(httpd_handle_t srv, int fd, const char *text)
+{
+    httpd_ws_frame_t f = {.final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)text, .len = strlen(text)};
+    httpd_ws_send_frame_async(srv, fd, &f);
+}
+
+/* This IDF calls no handler when a WebSocket handshake completes: new clients are found here, on the server's own
+ * task, and welcomed as WaveLogGate does (welcome, then the last status) */
+static void ws_greet_work(void *arg)
+{
+    (void)arg;
+    httpd_handle_t srv = s_wl->ws_srv;
+    if (!srv) return;
+    int fds[WL_WS_MAX_CLIENTS], now[WL_WS_MAX_CLIENTS];
+    size_t n = WL_WS_MAX_CLIENTS, k = 0;
+    if (httpd_get_client_list(srv, &n, fds) != ESP_OK) n = 0;
+    char last[sizeof(s_wl->ws_status)];
+    lock();
+    snprintf(last, sizeof(last), "%s", s_wl->ws_status);
+    unlock();
+    for (size_t i = 0; i < n; ++i) {
+        if (httpd_ws_get_fd_info(srv, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
+        bool known = false;
+        for (size_t j = 0; j < WL_WS_MAX_CLIENTS; ++j) known |= s_wl->ws_greeted[j] == fds[i];
+        if (!known) {
+            ws_send(srv, fds[i], WS_WELCOME);
+            if (last[0]) ws_send(srv, fds[i], last);
+        }
+        now[k++] = fds[i];
+    }
+    for (size_t j = 0; j < WL_WS_MAX_CLIENTS; ++j) s_wl->ws_greeted[j] = j < k ? now[j] : -1;
+}
+
 static void ws_send_work(void *arg)
 {
     ws_msg_t *m = arg;
@@ -402,8 +450,7 @@ static void ws_send_work(void *arg)
         }
         for (size_t i = 0; i < n; ++i) {
             if (httpd_ws_get_fd_info(srv, fds[i]) != HTTPD_WS_CLIENT_WEBSOCKET) continue;
-            httpd_ws_frame_t f = {.final = true, .type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)m->text, .len = m->len};
-            httpd_ws_send_frame_async(srv, fds[i], &f);
+            ws_send(srv, fds[i], m->text);
         }
     }
     free(m);
@@ -434,17 +481,7 @@ static esp_err_t ws_open(httpd_handle_t hd, int fd)
 
 static esp_err_t ws_handler(httpd_req_t *req)
 {
-    if (req->method == HTTP_GET) {   // the handshake is done: greet as WaveLogGate does, then the last status
-        const int fd = httpd_req_to_sockfd(req);
-        ws_queue(req->handle, fd, "{\"type\":\"welcome\",\"message\":\"Connected to the " NETWORK_REMOTE_NAME
-                                  " WavelogGate WebSocket server\"}");
-        char last[sizeof(s_wl->ws_status)];
-        lock();
-        snprintf(last, sizeof(last), "%s", s_wl->ws_status);
-        unlock();
-        if (last[0]) ws_queue(req->handle, fd, last);
-        return ESP_OK;
-    }
+    if (req->method == HTTP_GET) return ESP_OK;   // not called by this IDF after the handshake (see ws_greet_work)
     httpd_ws_frame_t f = {0};
     esp_err_t err = httpd_ws_recv_frame(req, &f, 0);
     if (err != ESP_OK) return err;
@@ -476,6 +513,7 @@ static void ws_start(wl_ctx_t *c, uint16_t port)
     }
     lock();
     if (err == ESP_OK) {
+        for (size_t j = 0; j < WL_WS_MAX_CLIENTS; ++j) c->ws_greeted[j] = -1;
         c->ws_srv = h;
         c->ws_port_running = port;
     } else {
@@ -539,6 +577,7 @@ static esp_err_t qsy_handler(httpd_req_t *req)
              hz, mode ? wl_mode_name(mode) : "", ip >> 24, (ip >> 16) & 255, (ip >> 8) & 255, ip & 255);
     unlock();
     ESP_LOGI(TAG, "QSY %" PRIu32 " Hz %s", hz, mode ? wl_mode_name(mode) : "");
+    httpd_resp_set_type(req, "text/plain");
     return httpd_resp_sendstr(req, "OK");
 }
 
@@ -679,7 +718,11 @@ static void radio_step(wl_ctx_t *c, const wl_cfg_t *cfg, bool force)
     unlock();
     if (ws_due) {
         char msg[sizeof(c->ws_status)];
-        if (wl_json_ws_status(msg, sizeof(msg), cfg->radio, &r, now) > 0) {
+        // Unix time in ms like WaveLogGate once the clock is set (NTP), else the uptime
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        const int64_t stamp = tv.tv_sec > 1600000000 ? (int64_t)tv.tv_sec * 1000 + tv.tv_usec / 1000 : now;
+        if (wl_json_ws_status(msg, sizeof(msg), cfg->radio, &r, stamp) > 0) {
             lock();
             memcpy(&c->ws_radio, &r, sizeof(r));
             c->ws_ms = now;
@@ -701,6 +744,7 @@ static void radio_step(wl_ctx_t *c, const wl_cfg_t *cfg, bool force)
     const int status = http_do(c, cfg, HTTP_METHOD_POST, url, c->body);
     char why[sizeof(c->radio_why)];
     const wl_result_t res = wl_classify_other(status, c->resp.buf, wl_key_is_v2(cfg->key), why, sizeof(why));
+    tls_hint(cfg, status, why, sizeof(why));
     lock();
     c->radio_ok = res == WL_OK;
     if (res == WL_OK) {
@@ -741,6 +785,7 @@ static void qso_step(wl_ctx_t *c, const wl_cfg_t *cfg)
     } else {
         const int status = http_do(c, cfg, HTTP_METHOD_POST, url, c->body);
         res = wl_classify_qso(status, c->resp.buf, wl_key_is_v2(cfg->key), why, sizeof(why));
+        tls_hint(cfg, status, why, sizeof(why));
     }
     lock();
     // The head may have been dropped meanwhile (a full queue): only act on the QSO that was sent
@@ -779,6 +824,10 @@ static void worker(void *arg)
         radio_step(c, &cfg, force);
         qso_step(c, &cfg);
         if (c->http && now_ms() - c->http_last_ms > WL_IDLE_CLOSE_MS) http_close(c);
+        lock();
+        httpd_handle_t ws = c->ws_srv;
+        unlock();
+        if (ws) httpd_queue_work(ws, ws_greet_work, NULL);
 
         if (c->udp_fd >= 0) {
             fd_set rd;
