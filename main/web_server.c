@@ -24,6 +24,7 @@
 #include "adpcm.h"
 #include "opus_stream.h"
 #include "rx_ring.h"
+#include "psram_bss.h"
 #include "http_chunk.h"
 #include "stream_backlog.h"
 #include "tcp_queue.h"
@@ -212,7 +213,7 @@ static struct {
     volatile bool opus_stop, opus_done;
     bool opus_running;
 } s_hub;
-static uint8_t s_usb_read_buf[USB_READ_BYTES];
+static uint8_t s_usb_read_buf[USB_READ_BYTES] PSRAM_BSS;   // the driver copies into it (no DMA)
 
 // Measure between the first and latest data reads. Time spent after playback ends
 // must not lower the reported rate for the completed stream.

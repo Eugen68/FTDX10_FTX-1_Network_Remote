@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "ft8_wave.h"
+#include "psram_bss.h"
 
 #include <math.h>
 #include <stddef.h>
@@ -52,9 +53,10 @@ static float pulse(float x)
 }
 
 // Owned by the single FT8 renderer and reused after the first frame.
-static int16_t sine[SINE_SIZE + 1];
-static int16_t ramp[RAMP];
-static uint32_t gaussian[PULSE_STEPS + 1], edge[PULSE_STEPS + 1];
+// In PSRAM: 6 KB of tables that internal RAM, the scarce kind, need not hold
+static int16_t sine[SINE_SIZE + 1] PSRAM_BSS;
+static int16_t ramp[RAMP] PSRAM_BSS;
+static uint32_t gaussian[PULSE_STEPS + 1] PSRAM_BSS, edge[PULSE_STEPS + 1] PSRAM_BSS;
 
 static void prepare_tables(void)
 {

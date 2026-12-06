@@ -11,6 +11,8 @@ CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
 CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
 CONFIG_ESP32S3_DATA_CACHE_64KB=y
 CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
+# Static buffers marked PSRAM_BSS (main/psram_bss.h) go to PSRAM: about 17 KB of internal RAM back
+CONFIG_SPIRAM_ALLOW_BSS_SEG_EXTERNAL_MEMORY=y
 CONFIG_ESP_HTTPS_SERVER_ENABLE=y
 # Partitions: partitions.csv (16 MB flash, two 4 MB OTA app slots, NVS where it always was). Changing the
 # table needs one write over the cable (tools/scrie_firmware.bat option 3 keeps the settings); OTA cannot.
