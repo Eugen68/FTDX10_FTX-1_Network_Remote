@@ -153,7 +153,7 @@ async function audioDiagLoad() {
 function audioDiagText() {
   const lines = audioDiagRows(window.audioDiag, audioDiagBoard).map(([k, v]) => `${k}: ${v}`);
   return [`Audio statistics ${new Date().toLocaleString()}, firmware ${audioDiagBoard?.version || '?'}`,
-    ...lines, `Settings: rate ${streamRateSel.value}, codec ${streamCodecSel.value}, latency ${latencySel.value}`,
+    ...lines, `Settings: rate ${streamRateSel.value}, codec ${streamCodecSel.value}, latency ${latencySel.value}${mobileMode ? ', Mobile mode' : ''}`,
     navigator.userAgent].join('\n');
 }
 

@@ -2,6 +2,7 @@
 let rebooting = false;
 let devicePoll = Promise.resolve();
 let txNetworkQuiet = false;
+let mobileMode = false;   // the MOBILE button (mobile.js): less data on mobile networks
 const uiPrefValues = Object.create(null);
 const uiPrefPending = Object.create(null);
 let uiPrefsReady = false, uiPrefsResetting = false, uiPrefsApplying = false;

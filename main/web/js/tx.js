@@ -1423,17 +1423,19 @@ function applyRigProfile(d) {
 }
 
 const SM_POLL_MS = 400;
+const SM_POLL_MOBILE_MS = 1000;   // Mobile mode: /cat (about 2 KB with its headers) once a second
+const smPollMs = () => (mobileMode ? SM_POLL_MOBILE_MS : SM_POLL_MS);
 let lastCatWriteError = 0;
 
 async function smPoll() {
   if (rebooting || txNetworkQuiet) {
-    setTimeout(smPoll, SM_POLL_MS);
+    setTimeout(smPoll, smPollMs());
     return;
   }
   try {
     const d = await pollDeviceJson('/cat');
     if (!d) {
-      setTimeout(smPoll, SM_POLL_MS);
+      setTimeout(smPoll, smPollMs());
       return;
     }
     const now = Date.now();
@@ -1549,7 +1551,7 @@ async function smPoll() {
     ledBusy.classList.remove('on-amber');
     smMeters.forEach((m) => m.set(null));
   }
-  setTimeout(smPoll, SM_POLL_MS);
+  setTimeout(smPoll, smPollMs());
 }
 smPoll();
 
