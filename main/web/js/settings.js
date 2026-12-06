@@ -129,6 +129,7 @@ function audioDiagRows(d, b) {
       rows.push(['Output latency', out ? `${Math.round(out * 1000)} ms` : 'not reported']);
     }
   }
+  if (typeof dataUseRow === 'function') rows.push(['Data received', dataUseRow()]);
   const net = navigator.connection;
   if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
   if (b) {
