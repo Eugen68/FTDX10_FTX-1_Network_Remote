@@ -30,7 +30,7 @@ typedef struct {
 void cw_cfg_defaults(cw_cfg_t *cfg);
 /** Parse a whole settings object; keys left out keep their default. False on anything malformed, unknown or out
  *  of range (then cfg holds the defaults). Macro text: letters, digits, space and . , ? / = + - ' ( ) : ; @ ! &
- *  { } (for {call}, {mycall}, {rig}). */
+ *  { } (for {call}, {mycall}, {rig}) and < > (prosigns: <AR>, <SK>, <BT>, <KN>). */
 bool cw_cfg_parse(const char *json, cw_cfg_t *cfg);
 /** The settings as JSON. Length, or -1 when it does not fit. */
 int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size);
