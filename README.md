@@ -45,7 +45,8 @@ browsers or devices. A tab the board refuses (all places taken) asks again after
 
 ## Planned changes in this fork
 
-Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
+Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1 (receive only; done, see
+"TCI over Wi-Fi"), a Wavelog client (radio status, QSY,
 QSO upload with a RAM queue; done, see "Wavelog (instead of WaveLogGate)"), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
 and an on-device FT8 decoder. See the project plan for details.
 
@@ -571,7 +572,8 @@ link) and are kept in that browser:
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
 - **TX / mic:** microphone, PTT key, compressed uplink, SSB processing, echo cancel, noise suppression, monitor.
-- **Network:** NET rigctl (on, port, trace), Yaesu CAT (on, port, trace), the allowed client IPv4, Log4OM UDP
+- **Network:** NET rigctl (on, port, trace), Yaesu CAT (on, port, trace), TCI (on, port, read-only, allowed clients),
+  the allowed client IPv4, Log4OM UDP
   (PC address and port), the ACC Scope page (on, port) and the CAT console (*board*). Anyone logged in sees them;
   changing them needs **Authorize TX** and the **TX password**, which the board checks (`POST /netcfg`, the
   owner's decision of 2026-12-04). They are saved on the board and used from the next restart (**Restart the
@@ -664,7 +666,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `tci_on`, `tci_port`, `tci_ro`, `tci_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
@@ -798,6 +800,55 @@ the latest rejected command. Use **g** in the serial menu to trace every command
 
 Like NET rigctl, this is plain TCP with no password: use it only on a trusted local network or
 over a VPN.
+
+### TCI over Wi-Fi (WSJT-X / JTDX / MSHV, Log4OM, SDC)
+
+The board can serve **TCI** (Expert Electronics "Transceiver Control Interface"), implemented after the **TCI
+protocol 2.1** document of September 2026 (`docs/TCI Protocol 2.1.pdf`): a plain WebSocket (`ws://`, no TLS, no
+password) that carries the radio's frequency, mode and split, and its **receive audio**, to programs that speak TCI.
+It is **off by default**.
+
+**Turning it on.** Serial menu **x**: `ON` / `OFF`, `RO` (read-only on/off), `CLIENTS` (the allowed client IPv4
+addresses or CIDR ranges, e.g. `192.168.1.0/24`; empty = any on the LAN), or a number for the port (default
+**40001**; not 80, 443 or the port of another server). Save with `6`. Or in the page: Settings → Network → TCI
+(needs the TX password) and **Restart the board now**. Applied at the next start. The log then shows
+`TCI 2.1 on ws://<board>:40001/`.
+
+**What it serves.**
+
+- Transceiver 0 with two channels: channel 0 = MAIN / VFO-A, channel 1 = SUB / VFO-B. `DDS` is VFO-A, `IF:0,1` is
+  B − A. `VFO`, `MODULATION`, `SPLIT_ENABLE` and `VOLUME` (MAIN AF gain as −60…0 dB) can be read and set (not when
+  read-only); `RX_SMETER` / `RX_SENSORS` give the MAIN S meter in dBm (approximate); every change of the radio is
+  pushed to all clients every 30 ms, from the board's own CAT polling (no extra CAT load).
+- Modes: LSB, USB, CW, AM, NFM (FM, C4FM, DATA-FM), DIGL (DATA-LSB), DIGU (DATA-USB), RTTY. Setting `DIGU` selects
+  DATA-USB, `NFM` FM, `SAM` AM.
+- **Receive audio**: `AUDIO_START:0` / `AUDIO_STOP:0`, at 8, 12, 24 or 48 kHz (`AUDIO_SAMPLERATE`), as int16,
+  int24, int32 or float32 (`AUDIO_STREAM_SAMPLE_TYPE`, default float32), 1 or 2 channels (`AUDIO_STREAM_CHANNELS`,
+  default 2: MAIN left, SUB right on the FTX-1), in the spec's binary blocks with the 64-byte header. It comes from
+  the same USB audio ring as the web listeners. A client more than 0.5 s behind skips ahead (counted as `dropped`).
+- **At most 4 TCI clients**, beside the web listeners; a fifth is refused at once. A new client is also refused while
+  the main internal RAM is below 16 KB, and audio blocks are not sent below 12 KB.
+
+**What it does not serve.** **No transmit**: `TRX`, `TUNE`, `DRIVE` and TX audio are answered with the current
+state and `TX_ENABLE:0,false` (safety rule 1 of this project). No IQ stream, no CW macros or spots, no lineout.
+
+**Bandwidth.** TCI audio is uncompressed: 48 kHz float32 stereo is 3 Mbit/s per client. On the test board, one
+client at 48 kHz stereo beside 4 Opus web listeners got about 97 % of its audio (the rest skipped); four
+uncompressed clients at once (48 kHz float32 + 48 kHz int16 + 24 kHz int32 + 12 kHz int24) were more than the
+board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mono, int16 if the program allows it.
+
+**Programs.**
+
+- **WSJT-X / JTDX / MSHV** (versions with TCI): Radio = **TCI Client RX1**, server `ws://<board-IPv4>:40001`; Audio
+  input = TCI. They read and set the frequency and mode. Transmitting from them does not work (TX is not served):
+  use the page's FT8 for transmit.
+- **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
+- **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
+
+HTTPS `/status` (admin) reports the server under `tci`: enabled, listening, read_only, port, clients,
+audio_clients, opened, refused, commands, writes (sets sent to the radio), blocks, dropped and the last error.
+Like NET rigctl, TCI is plain and has no password: use it only on a trusted LAN or over a VPN, and preferably with
+the allowed clients set.
 
 ### Wavelog (instead of WaveLogGate)
 
