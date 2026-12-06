@@ -34,7 +34,7 @@ const html = require('../page.cjs');
   });
   await page.goto('http://localhost/');
   const audio = () => page.evaluate(() => ({ rate: streamRateSel.value, codec: streamCodecSel.value,
-    latency: latencySel.value, lat: LAT === LATENCY_PROFILES[latencySel.value] }));
+    latency: latencySel.value, lat: LAT === latencyProfile(), min: LAT.min }));
   const pick = (a) => ({ rate: a.rate, codec: a.codec, latency: a.latency });
   const before = await audio();
   assert.deepEqual(pick(before), { rate: '24000', codec: 'pcm', latency: 'low' }, 'the seeded settings');
@@ -49,6 +49,7 @@ const html = require('../page.cjs');
   const on = await audio();
   assert.deepEqual(pick(on), { rate: '16000', codec: 'adpcm', latency: 'auto' });
   assert.equal(on.lat, true, 'the Auto latency profile in use');
+  assert.equal(on.min, 0.3, 'Auto keeps at least 0.3 s in Mobile mode');
   assert.equal(await page.evaluate(() => mobileMode), true);
   assert.equal(await page.getAttribute('#btnMobile', 'aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => document.getElementById('btnMobile').classList.contains('running')), true);
@@ -63,12 +64,16 @@ const html = require('../page.cjs');
   assert.equal(await page.evaluate(() => mobileMode), true);
   assert.deepEqual(pick(await audio()), { rate: '16000', codec: 'adpcm', latency: 'auto' });
   assert.equal(await page.getAttribute('#btnMobile', 'aria-pressed'), 'true');
+  assert.equal(await page.evaluate(() => LAT.min), 0.3, 'the 0.3 s floor after a reload');
 
   // Off restores the audio settings in use before
   await page.click('#btnMobile');
   const off = await audio();
   assert.deepEqual(pick(off), { rate: '24000', codec: 'pcm', latency: 'low' });
   assert.equal(off.lat, true);
+  assert.equal(off.min, 0.25, 'the Low profile again');
+  assert.equal(await page.evaluate(() => { latencySel.value = 'auto'; const m = latencyProfile().min; latencySel.value = 'low'; return m; }), 0.15,
+    'Auto keeps its 0.15 s floor without Mobile mode');
   assert.equal(await page.evaluate(() => smPollMs()), 400);
   assert.equal(await page.evaluate(() => localStorage.getItem('ftx1.mobile')), '0');
   assert.deepEqual(errors, []);
