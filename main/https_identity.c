@@ -19,6 +19,7 @@
 #include "mbedtls/pk.h"
 #include "mbedtls/platform_util.h"
 #include "mbedtls/x509_crt.h"
+#include "esp_heap_caps.h"
 #include "nvs.h"
 #include "psa/crypto.h"
 
@@ -404,6 +405,27 @@ esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *confi
                   "by every firmware built on the same computer. Use menu c to make this board's own identity.");
     const esp_err_t err = start_with_certificate(server, config, "embedded fallback");
     if (err == ESP_OK) s_source = "embedded fallback";
+    return err;
+}
+
+esp_err_t https_identity_start_extra(httpd_handle_t *server, httpd_ssl_config_t *config)
+{
+    // Only the board's own identity, as the main server loaded or made it: never the build's shared fallback key
+    if (strcmp(s_source, "device") != 0) return ESP_ERR_INVALID_STATE;
+    https_pair_t *pair = heap_caps_calloc(1, sizeof(*pair), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!pair) pair = calloc(1, sizeof(*pair));
+    if (!pair) return ESP_ERR_NO_MEM;
+    esp_err_t err = load_pair(pair);
+    if (err == ESP_OK) {
+        httpd_ssl_config_t extra = *config;
+        extra.servercert = pair->cert;
+        extra.servercert_len = pair->cert_len;
+        extra.prvtkey_pem = pair->key;
+        extra.prvtkey_len = pair->key_len;
+        err = httpd_ssl_start(server, &extra);   // the SDK takes copies
+    }
+    mbedtls_platform_zeroize(pair, sizeof(*pair));
+    free(pair);
     return err;
 }
 

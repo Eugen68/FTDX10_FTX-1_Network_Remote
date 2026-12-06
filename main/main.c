@@ -27,6 +27,7 @@
 #include "web_server.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
+#include "wavelog.h"
 #include "wifi_sta.h"
 
 static const char *TAG = "main";
@@ -73,6 +74,7 @@ void app_main(void)
     rigctld_start();
     yaesu_catd_start();
     acc_web_start();   // the ACC Scope page, when enabled in the serial menu (not fatal)
+    if (wavelog_start() != ESP_OK) ESP_LOGW(TAG, "Wavelog client not started");   // not fatal
     ota_confirm_running();   // reached only when Wi-Fi and the web server came up
 
     // Advertise https://<hostname>.local/ on the LAN (default: trx-remote.local)

@@ -5,6 +5,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include "wavelog_cfg.h"
 #include "wavelog_proto.h"
 
 static void test_urls(void)
@@ -226,8 +227,51 @@ static void test_queue(void)
     assert(q.count == 0 && s_allocs == 0);
 }
 
+static void test_cfg(void)
+{
+    wl_cfg_t c;
+    char why[128], out[WL_CFG_OUT_BYTES];
+    wl_cfg_defaults(&c);
+    assert(c.radio_push && c.qso_upload && c.verify_tls && !c.enabled && !strcmp(c.radio, "WLGate"));
+    assert(c.qsy_port == 54321 && c.ws_port == 54322 && c.udp_port == 2333);
+    // Uploads need URL, key and station
+    assert(!wl_cfg_apply_json("{\"enabled\":true}", &c, why, sizeof(why)) && strstr(why, "URL"));
+    assert(!wl_cfg_apply_json("{\"enabled\":true,\"url\":\"https://l.example/index.php\",\"key\":\"abc123\"}", &c, why,
+                              sizeof(why)) && strstr(why, "station"));
+    assert(!c.enabled && !c.key[0]);   // unchanged on an error
+    assert(wl_cfg_apply_json("{ \"enabled\" : true, \"url\":\" https://l.example/index.php/ \",\"key\":\"abc123\","
+                             "\"station\":\"3\",\"radio\":\"FTX-1\",\"qsy_on\":true,\"ws_on\":true,\"udp_on\":true,"
+                             "\"udp_port\":2334,\"allow\":\" 192.168.1.0/24, 10.8.0.5\",\"verify\":false}", &c, why, sizeof(why)));
+    assert(c.enabled && !strcmp(c.url, "https://l.example/index.php") && !strcmp(c.key, "abc123") && !strcmp(c.station, "3"));
+    assert(!strcmp(c.radio, "FTX-1") && c.qsy_on && c.ws_on && c.udp_on && c.udp_port == 2334 && !c.verify_tls);
+    assert(!strcmp(c.allow, "192.168.1.0/24,10.8.0.5"));
+    assert(wl_cfg_format(&c, out, sizeof(out)) > 0);
+    assert(!strstr(out, "abc123") && strstr(out, "\"key_set\":true,\"key_hint\":\"c123\",\"key_v2\":false"));
+    assert(strstr(out, "\"url\":\"https://l.example/index.php\"") && strstr(out, "\"allow\":\"192.168.1.0/24,10.8.0.5\""));
+    // An empty key keeps it, key_clear removes it (refused while uploads are on)
+    assert(wl_cfg_apply_json("{\"key\":\"\"}", &c, why, sizeof(why)) && !strcmp(c.key, "abc123"));
+    assert(!wl_cfg_apply_json("{\"key_clear\":true}", &c, why, sizeof(why)));
+    assert(wl_cfg_apply_json("{\"enabled\":false,\"key_clear\":true}", &c, why, sizeof(why)) && !c.key[0]);
+    assert(wl_cfg_apply_json("{\"key\":\"wl2_AbC-9\"}", &c, why, sizeof(why)));
+    wl_cfg_format(&c, out, sizeof(out));
+    assert(strstr(out, "\"key_v2\":true"));
+    // Refused: bad URL, key with a slash, station not a number, same TCP ports, web ports, bad CIDR, unknown key
+    assert(!wl_cfg_apply_json("{\"url\":\"l.example\"}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"key\":\"a/b\"}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"station\":\"x1\"}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"ws_port\":54321}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"udp_port\":443}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"allow\":\"10.0.0.1/8\"}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"bogus\":1}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"radio\":\"\"}", &c, why, sizeof(why)));
+    assert(!wl_cfg_apply_json("{\"radio\":\"x\"} x", &c, why, sizeof(why)));
+    assert(wl_cfg_apply_json("{}", &c, why, sizeof(why)) && c.udp_port == 2334);
+    assert(wl_cfg_apply_json("{\"udp_port\":54321}", &c, why, sizeof(why)));   // UDP may share a TCP port's number
+}
+
 int main(void)
 {
+    test_cfg();
     test_urls();
     test_json();
     test_classify();

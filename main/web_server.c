@@ -64,6 +64,7 @@
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "web_server.h"
+#include "wavelog.h"
 
 #define WEB_CORE             0
 #define STREAM_CHUNK_BYTES   4096
@@ -2649,6 +2650,7 @@ static esp_err_t log_post_handler(httpd_req_t *req)
     }
     ESP_LOGI(TAG, "QSO logged: %s %s", qso.call, qso_adif_band(qso.freq_hz));
     log_udp_send(record);   // to Log4OM, when its PC is set in the serial menu
+    wavelog_submit(record, strlen(record));   // to Wavelog, when its QSO uploads are on
     return send_log_stats(req);
 }
 
@@ -3386,9 +3388,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below plus /ota and the 6 of web_auth (login, logout, me, users); a route over the limit is not
-    // registered and the server does not start
-    config.httpd.max_uri_handlers = 35;
+    // The routes below plus /ota, the 6 of web_auth (login, logout, me, users) and the 4 of Wavelog; a route over
+    // the limit is not registered and the server does not start
+    config.httpd.max_uri_handlers = 39;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3432,6 +3434,7 @@ esp_err_t web_server_start(void)
     }
     ESP_RETURN_ON_ERROR(ota_register(server), TAG, "register ota");
     ESP_RETURN_ON_ERROR(web_auth_register(server), TAG, "register login");
+    ESP_RETURN_ON_ERROR(wavelog_register(server), TAG, "register wavelog");
     ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
     redirect_server_start();
     web_auth_log_startup();
