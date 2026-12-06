@@ -505,6 +505,10 @@
     color: #38bdf8;
   }
   .vfo-op-btn:disabled { opacity: .45; cursor: default; }
+  /* No double-tap zoom on the VFO buttons (SWAP, A -> B, A <- B act on a double tap) */
+  .vfo-op-btn { touch-action: manipulation; }
+  /* First click of a double click: waiting for the second */
+  .vfo-op-btn.dbl-armed { border-color: #fbbf24; color: #fbbf24; }
   .split-btn[aria-pressed="true"] {
     background: linear-gradient(180deg, #b45309 0%, #92400e 100%);
     border-color: #f59e0b;

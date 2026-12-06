@@ -410,6 +410,9 @@ function renderPanel() {
   }
 }
 
+// SWAP, A -> B and A <- B act on a double click (onDoubleClick below); their tooltips say so
+const DOUBLE_HINT = ' (double-click or double-tap)';
+
 function renderPanelNow() {
   const single = singleRx(), b = panelB();
   const card = document.querySelector('.main-card');
@@ -420,8 +423,8 @@ function renderPanelNow() {
   const swap = document.getElementById('btnSwapVfo');
   swap.innerHTML = single ? '<span class="vfo-op-icon">&#8645;</span> A / B' : '<span class="vfo-op-icon">&#8596;</span> SWAP (A &#8596; B)';
   // FTDX10: CAT VS moved the display but left the receiver on the old frequency, so A / B swaps the VFOs (SV)
-  swap.title = single ? 'A / B: swap VFO-A and VFO-B (SV). You hear the other frequency, and VFO-A, which remote PTT uses, takes it'
-                      : 'Swap frequency and mode between MAIN and SUB (SV;)';
+  swap.title = (single ? 'A / B: swap VFO-A and VFO-B (SV). You hear the other frequency, and VFO-A, which remote PTT uses, takes it'
+                       : 'Swap frequency and mode between MAIN and SUB (SV;)') + DOUBLE_HINT;
   if (!b) {
     if (panelShownB) {                 // back to VFO-A: repaint the panel with A's mode and step
       panelShownB = false;
@@ -449,7 +452,24 @@ function panelVfoChanged() {
   renderPanel();
 }
 
-document.getElementById('btnSwapVfo').addEventListener('click', () => {
+// SWAP, A -> B and A <- B overwrite a VFO: they act on a double click (a double tap on a phone), a second click
+// within DOUBLE_MS of the first, so a stray click or touch changes nothing. The first click only marks the button.
+const DOUBLE_MS = 500;
+function onDoubleClick(id, fn) {
+  const btn = document.getElementById(id);
+  let first = 0, timer = 0;
+  const disarm = () => { first = 0; clearTimeout(timer); btn.classList.remove('dbl-armed'); };
+  btn.addEventListener('click', () => {
+    const now = performance.now();
+    if (first && now - first <= DOUBLE_MS) { disarm(); fn(); return; }
+    disarm();
+    first = now;
+    btn.classList.add('dbl-armed');
+    timer = setTimeout(disarm, DOUBLE_MS);
+  });
+}
+
+onDoubleClick('btnSwapVfo', () => {
   resetChannelAudio(0);
   resetChannelAudio(1);
   lastUserChangeMain = Date.now();
@@ -467,7 +487,7 @@ document.getElementById('btnSwapVfo').addEventListener('click', () => {
   sendCatCommand({ action: 'swap' });
 });
 
-document.getElementById('btnCopyAtoB').addEventListener('click', () => {
+onDoubleClick('btnCopyAtoB', () => {
   resetChannelAudio(1);
   lastUserChangeSub = Date.now();
   curFreqSub = curFreqMain;
@@ -478,7 +498,7 @@ document.getElementById('btnCopyAtoB').addEventListener('click', () => {
   sendCatCommand({ action: 'copy_main_to_sub' });
 });
 
-document.getElementById('btnCopyBtoA').addEventListener('click', () => {
+onDoubleClick('btnCopyBtoA', () => {
   resetChannelAudio(0);
   lastUserChangeMain = Date.now();
   curFreqMain = curFreqSub;
