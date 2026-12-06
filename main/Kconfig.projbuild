@@ -30,6 +30,16 @@ menu "USB Audio Streamer"
             Size of the driver ring buffer between the USB host and the HTTP stream.
             Larger values tolerate slower Wi-Fi but add latency under congestion.
 
+    config RX_OPUS_ENABLE
+        bool "Opus for the receive audio stream (?codec=opus)"
+        default y
+        help
+            The board encodes the receive audio with Opus (micro-opus, SILK, 16 kHz) for browsers that ask for it:
+            about 1/20 of the data of PCM, for a VPN or mobile data. Off: no encoder and no self-benchmark;
+            a page that asks for Opus gets Compressed (ADPCM) and offers no Opus choice. The larger CPU caches
+            in sdkconfig.defaults are there for the encoder: a build without Opus can remove those three lines
+            and keep 48 KB more internal RAM.
+
     config RX_STREAM_MAX_LISTENERS
         int "Most receive audio streams at once (listeners)"
         range 1 8

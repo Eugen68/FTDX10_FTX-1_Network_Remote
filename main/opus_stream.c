@@ -9,6 +9,9 @@
 #include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
+#include "sdkconfig.h"
+
+#if CONFIG_RX_OPUS_ENABLE
 #include "opus.h"
 
 // Settings for receiver audio: SILK (speech mode), complexity 0 for both. On the board, stereo at complexity 0
@@ -272,3 +275,47 @@ const char *opus_stream_bench_name(unsigned i)
 {
     return i < OPUS_BENCH_CASES ? k_bench[i].name : "";
 }
+
+#else   // built without Opus (CONFIG_RX_OPUS_ENABLE off): nothing is encoded, and the page offers no Opus
+
+opus_pkt_t *opus_stream_open(unsigned mode, uint32_t rate)
+{
+    (void)mode;
+    (void)rate;
+    return NULL;
+}
+
+void opus_stream_close(unsigned mode)
+{
+    (void)mode;
+}
+
+void opus_stream_note(unsigned mode, uint32_t bytes)
+{
+    (void)mode;
+    (void)bytes;
+}
+
+void opus_stream_get_stats(unsigned mode, opus_stream_stats_t *st)
+{
+    (void)mode;
+    memset(st, 0, sizeof(*st));
+}
+
+void opus_stream_bench_start(bool (*busy)(void))
+{
+    (void)busy;
+}
+
+void opus_stream_get_bench(opus_bench_t *b)
+{
+    memset(b, 0, sizeof(*b));
+}
+
+const char *opus_stream_bench_name(unsigned i)
+{
+    (void)i;
+    return "";
+}
+
+#endif

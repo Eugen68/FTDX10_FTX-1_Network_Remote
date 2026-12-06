@@ -1587,7 +1587,11 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   runs on the second core (away from Wi-Fi and TLS) at the lowest priority, at complexity 0. A minute after boot
   (later, once no audio streams) the board measures its own Opus speed once (SILK and CELT, mono and stereo,
   1 s of a test signal each) and shows it in Settings → Audio ("Board: Opus bench") and in `/status` under `opus_bench`; it has to stay well
-  under 20 ms per frame. The browser decodes it itself (WebCodecs), so the choice appears only in
+  under 20 ms per frame. Opus is a build option, `CONFIG_RX_OPUS_ENABLE`
+  (menuconfig → the project's menu, on by default): off, the firmware is about 160 KB smaller, a page that asks
+  for Opus gets Compressed and the page offers no Opus choice (it reads `opus_available` from `/status`). The
+  larger CPU caches in `sdkconfig.defaults` are there for the encoder; a build without Opus can drop those three
+  lines and keep 48 KB more internal RAM. The browser decodes it itself (WebCodecs), so the choice appears only in
   browsers that can (current Chrome, Edge, Firefox and Safari); if decoding fails, the page goes on with
   Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel
   mode however many listeners use Opus, and takes several ms of the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,

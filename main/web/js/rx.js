@@ -336,10 +336,18 @@ let codecDec = null;   // the ADPCM or Opus decoder of the running stream
 // Opus is one channel (MAIN) by default: the stereo encoder costs the board about twice the CPU of the mono one
 const streamOpusOpt = streamCodecSel.querySelector('option[value="opus"]');
 const streamOpus2Opt = streamCodecSel.querySelector('option[value="opus2"]');
-opusSupported().then((ok) => {
+// Opus needs the browser's decoder and a board built with it (/status opus_available; older boards omit it)
+const boardOpus = fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+  .then((r) => (r.ok ? r.json() : null)).then((s) => s?.opus_available !== false).catch(() => true);
+Promise.all([opusSupported(), boardOpus]).then(([browserOk, boardOk]) => {
+  const ok = browserOk && boardOk;
   streamOpusOpt.hidden = streamOpusOpt.disabled = !ok;
   if (streamOpus2Opt) streamOpus2Opt.hidden = streamOpus2Opt.disabled = !ok;
-  if (!ok) return;
+  if (!ok) {
+    // Opus was chosen here before: go on with the other compressed stream
+    try { if (/^opus2?$/.test(localStorage.getItem(STREAM_CODEC_KEY) || '')) streamCodecSel.value = 'adpcm'; } catch (e) {}
+    return;
+  }
   try {
     const saved = localStorage.getItem(STREAM_CODEC_KEY);
     if ((saved === 'opus' || saved === 'opus2') && streamCodecSel.value !== saved) {

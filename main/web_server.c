@@ -25,6 +25,12 @@
 #include "opus_stream.h"
 #include "rx_ring.h"
 #include "psram_bss.h"
+
+#ifdef CONFIG_RX_OPUS_ENABLE
+#define RX_OPUS_ENABLED 1
+#else
+#define RX_OPUS_ENABLED 0   // built without Opus: ?codec=opus gets ADPCM
+#endif
 #include "http_chunk.h"
 #include "stream_backlog.h"
 #include "tcp_queue.h"
@@ -1002,9 +1008,10 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
             out_channels = 1;
         }
         if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK) {
-            adpcm = strcmp(value, "adpcm") == 0 && out_channels <= ADPCM_MAX_CHANNELS;
+            adpcm = (strcmp(value, "adpcm") == 0 || (!RX_OPUS_ENABLED && strcmp(value, "opus") == 0)) &&
+                    out_channels <= ADPCM_MAX_CHANNELS;
             // Opus is encoded at 16 kHz from the radio's rate, one or two channels
-            opus = strcmp(value, "opus") == 0 && out_channels <= OPUS_PKT_MAX_CHANNELS && fmt.channels <= 2 &&
+            opus = RX_OPUS_ENABLED && strcmp(value, "opus") == 0 && out_channels <= OPUS_PKT_MAX_CHANNELS && fmt.channels <= 2 &&
                    fmt.sample_rate % OPUS_RATE == 0 && fmt.sample_rate / OPUS_RATE <= DECIM_MAX_FACTOR;
         }
     }
@@ -1255,7 +1262,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112)
+                           MAX_LISTENERS * 112 + 192 + 112 + 32)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1388,8 +1395,9 @@ static esp_err_t status_handler(httpd_req_t *req)
         // The board's own Opus speed, measured once after boot: [avg, max, min] us per 20 ms frame
         opus_bench_t b;
         opus_stream_get_bench(&b);
-        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"opus_bench\":{\"done\":%s", b.done ? "true" : "false");
-        for (unsigned i = 0; i < OPUS_BENCH_CASES && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"opus_available\":%s,\"opus_bench\":{\"done\":%s",
+                      RX_OPUS_ENABLED ? "true" : "false", b.done ? "true" : "false");
+        for (unsigned i = 0; i < OPUS_BENCH_CASES && b.done && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
             n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"%s\":[%lu,%lu,%lu]", opus_stream_bench_name(i),
                           (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i], (unsigned long)b.min_us[i]);
         }
