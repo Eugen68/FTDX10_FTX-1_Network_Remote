@@ -56,7 +56,7 @@
     <div class="settings-tabs" role="tablist">
       <button type="button" role="tab" data-tab="page" aria-selected="true">Page</button>
       <button type="button" role="tab" data-tab="audio">Audio</button>
-      <button type="button" role="tab" data-tab="ft8">FT8</button>
+      <button type="button" role="tab" data-tab="ft8" title="My call and My grid: FT8, the CW and RTTY decoders, the CW keyer macros">Station</button>
       <button type="button" role="tab" data-tab="decoders">Decoders &amp; Log</button>
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="cw">TX / CW</button>
@@ -66,7 +66,8 @@
     <div class="settings-pane" data-pane="page" role="tabpanel"></div>
     <div class="settings-pane" data-pane="audio" role="tabpanel" hidden></div>
     <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden>
-      <p class="settings-note">My call is also used by the CW and RTTY decoders. Kept on the board.</p>
+      <label class="settings-item" title="Your location in words, for the CW keyer macros ({qth}). Kept on the board">QTH <input id="stationQth" maxlength="19" size="16" autocomplete="off" spellcheck="false"></label>
+      <p class="settings-note">Used by FT8, the CW and RTTY decoders and the CW keyer macros ({mycall}, {qth}). Kept on the board.</p>
     </div>
     <div class="settings-pane" data-pane="decoders" role="tabpanel" hidden>
       <p class="settings-intro">Decoders offered in the receivers' DECODER selector (kept on the board):</p>
@@ -100,7 +101,7 @@
           <label>Volume <input name="vol" type="range" min="0" max="100" step="5"></label>
         </div>
         <p class="settings-note">Radio: PC KEYING on DTR or RTS, BK-IN on, mode CW. Macros: {call} = To in the keyer panel (or a call
-          clicked in a decoder), {mycall} = My call (FT8 tab), {rig} = the radio.</p>
+          clicked in a decoder), {mycall} = My call, {qth} = QTH (Station tab), {rig} = the radio.</p>
         <div class="cwk-macros-edit">
           <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="M1 title" autocomplete="off">
             <input name="x0" maxlength="120" aria-label="M1 text" autocomplete="off" spellcheck="false"></div>
@@ -583,7 +584,7 @@
           <label title="Automatic QSO, as WSJT-X: after Enable TX (or a click on a CQ) the page sends each next message by itself, stops after 5 tries without an answer, and logs the QSO. Halt stops it">
             <input type="checkbox" id="ft8TxAuto" checked> Auto seq</label>
           <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7"></label>
-          <label>Grid <input id="ft8TxGrid" maxlength="4" autocomplete="off" size="4"></label>
+          <label title="4 or 6 characters (KN27 or KN27OK). FT8 messages send the first 4; the log keeps all 6">Grid <input id="ft8TxGrid" maxlength="6" autocomplete="off" size="6"></label>
           <span id="ft8TxInfo" role="status"></span>
           <span id="ft8TxNext" role="status" hidden></span>
         </div>

@@ -131,6 +131,9 @@ function parseFrame(buf) {
   await page.evaluate(() => { ft8Tx.Call.value = ''; document.getElementById('cwkCall').value = ''; });
   await page.dispatchEvent('[data-cwk-macro="1"]', 'focus');
   assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), '{call} DE {mycall} UR 599 K');
+  assert.equal(await page.evaluate(() => { document.getElementById('stationQth').value = 'Bacau';
+    const out = cwkExpand('QTH {qth} {QTH}'); document.getElementById('stationQth').value = ''; return out; }),
+    'QTH BACAU BACAU', '{qth} is the QTH of Settings → Station');
   // Training: the keyer runs, nothing is sent
   await page.check('#cwkTraining');
   await page.dispatchEvent('#cwkDit', 'pointerdown', { pointerId: 1, button: 0 });
