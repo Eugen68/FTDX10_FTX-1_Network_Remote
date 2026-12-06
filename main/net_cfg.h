@@ -3,7 +3,7 @@
 
 /*
  * The network settings the page's Settings → Network tab can change (the owner's decision, 2026-12-04): NET
- * rigctl, Yaesu CAT (each with read-only and its allowed client ranges), the CAT console, Log4OM UDP and the ACC Scope page. A change carries
+ * rigctl, Yaesu CAT, TCI (each with read-only and its allowed client ranges), the CAT console, Log4OM UDP and the ACC Scope page. A change carries
  * the TX password (checked by the caller) and takes effect after a restart. Wi-Fi, passwords, TX, the TX / SWR
  * limits, the host name and Yaesu CAT full access stay in the serial menu. No I/O here (test/host_net_cfg).
  */
@@ -13,7 +13,7 @@
 #include "app_config.h"
 
 #define NET_CFG_JSON_BYTES 768   // largest accepted POST body, including the NUL
-#define NET_CFG_OUT_BYTES  1024  // GET /netcfg answer
+#define NET_CFG_OUT_BYTES  1280  // GET /netcfg answer
 
 /** Parse {"pass":"...", "rigctl_on":true, "rigctl_port":4532, ...} into a copy of cfg (only the keys present
  *  change). pass receives the TX password. False, with why set, on anything malformed or out of range; then cfg

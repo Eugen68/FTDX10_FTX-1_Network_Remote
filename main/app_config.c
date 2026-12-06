@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 #include "app_config.h"
+#include "tci_proto.h"
 
 #define NVS_NAMESPACE     "app_cfg"
 #define NVS_KEY_WIFI_SSID "wifi_ssid"
@@ -43,6 +44,7 @@ esp_err_t app_config_load(app_config_t *cfg)
     cfg->rigctl_debug = true;
     cfg->rigctl_port = RIGCTL_DEFAULT_PORT;
     cfg->yaesu_port = YAESU_CAT_DEFAULT_PORT;
+    cfg->tci_port = TCI_DEFAULT_PORT;
     cfg->log_udp_port = LOG_UDP_DEFAULT_PORT;
     cfg->acc_web_port = ACC_WEB_DEFAULT_PORT;
     cfg->com_cat_baud = COM_CAT_DEFAULT_BAUD;
@@ -138,6 +140,21 @@ esp_err_t app_config_load(app_config_t *cfg)
         uint8_t yaesu_full = 0;      // absent key: off
         nvs_get_u8(handle, "yaesu_full", &yaesu_full);
         cfg->yaesu_full = yaesu_full != 0;
+        uint8_t tci_on = 0;          // absent key: off
+        nvs_get_u8(handle, "tci_enable", &tci_on);
+        cfg->tci_enabled = tci_on != 0;
+        ro = 0;
+        nvs_get_u8(handle, "tci_ro", &ro);
+        cfg->tci_ro = ro != 0;
+        nvs_get_u16(handle, "tci_port", &cfg->tci_port);
+        if (!cfg->tci_port) cfg->tci_port = TCI_DEFAULT_PORT;
+        acl_size = sizeof(cfg->tci_allow);
+        acl_err = nvs_get_str(handle, "tci_acl", cfg->tci_allow, &acl_size);
+        if (acl_err == ESP_ERR_NVS_NOT_FOUND) cfg->tci_allow[0] = '\0';
+        if ((acl_err != ESP_OK && acl_err != ESP_ERR_NVS_NOT_FOUND) || !net_acl_parse(cfg->tci_allow, &acl)) {
+            cfg->tci_allow[0] = '\0';
+            cfg->tci_enabled = false;   // fail closed
+        }
         uint8_t cat_console = 0;     // absent key: off
         nvs_get_u8(handle, "cat_console", &cat_console);
         cfg->cat_console = cat_console != 0;
@@ -216,6 +233,10 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_trace", cfg->yaesu_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "yaesu_port", cfg->yaesu_port);
     if (err == ESP_OK) err = nvs_set_u8(handle, "cat_console", cfg->cat_console);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tci_enable", cfg->tci_enabled);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tci_ro", cfg->tci_ro);
+    if (err == ESP_OK) err = nvs_set_u16(handle, "tci_port", cfg->tci_port);
+    if (err == ESP_OK) err = nvs_set_str(handle, "tci_acl", cfg->tci_allow);
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_full", cfg->yaesu_full);
     if (err == ESP_OK) err = nvs_set_u8(handle, "board_log", cfg->board_log);
     if (err == ESP_OK) err = nvs_set_u8(handle, "com_cat", cfg->com_cat);
@@ -315,11 +336,11 @@ bool app_config_cat_console_enabled(void)
 bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_service_t *out)
 {
     memset(out, 0, sizeof(*out));
-    const bool rig = id == APP_SERVICE_RIGCTL;
-    const bool parsed = net_acl_parse(rig ? cfg->rigctl_allow : cfg->yaesu_allow, &out->allow);
-    out->enabled = parsed && (rig ? cfg->rigctl_enabled : cfg->yaesu_enabled);
-    out->read_only = rig ? cfg->rigctl_ro : cfg->yaesu_ro;
-    out->port = rig ? cfg->rigctl_port : cfg->yaesu_port;
+    const bool rig = id == APP_SERVICE_RIGCTL, tci = id == APP_SERVICE_TCI;
+    const bool parsed = net_acl_parse(tci ? cfg->tci_allow : rig ? cfg->rigctl_allow : cfg->yaesu_allow, &out->allow);
+    out->enabled = parsed && (tci ? cfg->tci_enabled : rig ? cfg->rigctl_enabled : cfg->yaesu_enabled);
+    out->read_only = tci ? cfg->tci_ro : rig ? cfg->rigctl_ro : cfg->yaesu_ro;
+    out->port = tci ? cfg->tci_port : rig ? cfg->rigctl_port : cfg->yaesu_port;
     return parsed;
 }
 

@@ -102,6 +102,13 @@
           <label>Allowed clients <input type="text" name="yaesu_allow" class="net-acl" placeholder="any" maxlength="111"
                  title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
                  pattern="^[0-9.\/, ]*$"></label></fieldset>
+        <fieldset><legend>TCI (WSJT-X, JTDX, Log4OM; never transmits)</legend>
+          <label><input type="checkbox" name="tci_on"> On</label>
+          <label>TCP port <input type="number" name="tci_port" min="1" max="65535" required></label>
+          <label title="Frequency, mode, split and audio are read; every change of the radio refused"><input type="checkbox" name="tci_ro"> Read-only</label>
+          <label>Allowed clients <input type="text" name="tci_allow" class="net-acl" placeholder="any" maxlength="111"
+                 title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
+                 pattern="^[0-9.\/, ]*$"></label></fieldset>
         <fieldset><legend>Log4OM UDP (logged FT8 QSOs)</legend>
           <label>PC IPv4 <input type="text" name="log_udp_ip" placeholder="off" maxlength="15"
                  pattern="^$|^(\d{1,3}\.){3}\d{1,3}$"></label>

@@ -72,6 +72,10 @@ typedef struct {
     char yaesu_allow[NET_ACL_TEXT_MAX + 1];   /* allowed Yaesu CAT clients, IPv4 CIDR list, "" = any */
     bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
+    bool tci_enabled;        /* TCI server (WebSocket), off by default; it never keys the radio */
+    bool tci_ro;             /* TCI read-only: every change of the radio refused (audio and reads still served) */
+    uint16_t tci_port;
+    char tci_allow[NET_ACL_TEXT_MAX + 1];     /* allowed TCI clients, IPv4 CIDR list, "" = any */
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
     bool com_cat;            /* the COM (USB-serial) port answers Yaesu CAT after the boot menu; off by default */
@@ -120,9 +124,9 @@ bool app_config_yaesu_enabled(void);
 bool app_config_yaesu_full(void);
 bool app_config_cat_console_enabled(void);
 
-typedef enum { APP_SERVICE_RIGCTL, APP_SERVICE_YAESU } app_service_id_t;
+typedef enum { APP_SERVICE_RIGCTL, APP_SERVICE_YAESU, APP_SERVICE_TCI } app_service_id_t;
 /** A CAT server's settings (on, read-only, port, allowed clients). False if its allowed list does not parse:
- *  the service is then reported off (fail closed). A later TCI server would get its own id here. */
+ *  the service is then reported off (fail closed). */
 bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_service_t *out);
 
 /**

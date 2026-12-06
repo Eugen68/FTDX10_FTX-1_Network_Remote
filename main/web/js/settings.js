@@ -327,9 +327,10 @@ settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
 const netRestart = document.getElementById('netRestart');
-const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_trace', 'yaesu_ro', 'cat_console', 'acc_web_on'];
-const NET_PORTS = ['rigctl_port', 'yaesu_port', 'log_udp_port', 'acc_web_port'];
-const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'log_udp_ip'];
+const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_trace', 'yaesu_ro', 'tci_on', 'tci_ro',
+  'cat_console', 'acc_web_on'];
+const NET_PORTS = ['rigctl_port', 'yaesu_port', 'tci_port', 'log_udp_port', 'acc_web_port'];
+const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'tci_allow', 'log_udp_ip'];
 
 function netEditable() {
   const can = txAuthenticated;
