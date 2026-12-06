@@ -506,6 +506,7 @@ async function start() {
       const tRead = performance.now();
       const { done, value } = await reader.read();
       if (done) break;
+      dataUseAdd('audio', value.length);
       const tGot = performance.now();
       lastData = tGot;
       const readMs = tGot - tRead;
