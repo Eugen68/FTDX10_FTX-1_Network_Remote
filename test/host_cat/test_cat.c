@@ -788,13 +788,15 @@ int main(void) {
           "FTDX10 starts selected tuner");
     s_state.tune_active = false;
     s_state.tx_cat = true;
-    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused during PTT");
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE && strcmp(cat_tune_why(), "radio transmitting") == 0,
+          "TUNE refused during PTT, with its reason");
     s_state.tx_cat = false;
     s_state.tx = true;
     CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while radio is transmitting");
     s_state.tx = false;
     s_last_tx_status_us = g_now_us - RADIO_STATUS_MAX_AGE_US - 1;
-    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE, "TUNE refused while the radio's TX state is stale");
+    CHECK(cat_tune_start(-1) == ESP_ERR_INVALID_STATE && strcmp(cat_tune_why(), "radio TX state not read yet") == 0,
+          "TUNE refused while the radio's TX state is stale, with its reason");
     s_last_tx_status_us = s_tx_vfo_status_us = g_now_us;
 
     // FTDX10: the tune runs while TX is on; the result is the last Hi-SWR flag, not the high SWR at the start
