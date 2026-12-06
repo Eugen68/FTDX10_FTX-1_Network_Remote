@@ -53,10 +53,11 @@ RTS / DTR lines). The board already probes both and keeps DTR / RTS low on them.
 - The board opens the Standard COM Port (the CP210x that is not the CAT one) and only sends the CP210x vendor
   request `SET_MHS` to raise or lower DTR or RTS; no UART data. Kept open while CAT is connected, lines low.
 - **Keying line:** read from the radio's PC KEYING menu, read only, added to the profile's `ex_read` list:
-  FTDX10 `EX020216` (0 OFF, 1 DAKY, 2 RTS, 3 DTR), FTX-1 `EX020214` (0 OFF, 1 RTS, 2 DTR). Settings → TX / CW
+  FTDX10 `EX020116` (CW SETTING / MODE CW / PC KEYING: 0 OFF, 1 DAKY, 2 RTS, 3 DTR), FTX-1 `EX020114` (0 OFF,
+  1 RTS, 2 DTR). Settings → TX / CW
   offers Auto (this value) or DTR / RTS by hand; a hand choice that differs from the radio's menu is shown as a
   warning. PC KEYING OFF (or DAKY) refuses CW keying with "Set PC KEYING to DTR or RTS (CW SETTING menu)".
-- **BK-IN** must be on (read with `BI;`); the radio then goes to TX with the first element and back to RX after
+- **BK-IN** must be on (read with `BI;`, added to the allow-list as a read only); the radio then goes to TX with the first element and back to RX after
   its semi break-in delay. The board does not send `TX1` for CW.
 - **Mode:** MAIN (or the TX VFO) in CW-U or CW-L (`MD` 3 or 7), checked at the start and all the time.
 - **Warning kept in the README:** with PC KEYING on, an FTDX10 in CW can transmit briefly when the USB cable is
@@ -133,7 +134,7 @@ enabled on the board.
 - Element length capped (400 ms), queue capped: no continuous carrier from the keyer.
 - The keying line is low whenever the board has no CW session: at start, after every stop, when the Standard COM
   Port is opened.
-- CAT allow-list: only the two PC KEYING menus are added, **read only** (`ex_read`). No new write, no `TX1`.
+- CAT allow-list: only reads are added: the PC KEYING menu (`ex_read`) and `BI;`. No new write, no `TX1`.
 - No new port; one new endpoint for the CW settings (`/cwcfg`), with the web login and the CSRF header.
 
 Exception to add to GEMINI.md rule 1 when the board phase is merged (owner's approval needed):
