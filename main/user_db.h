@@ -57,6 +57,8 @@ typedef enum {
     USER_ERR_NOT_FOUND,
     USER_ERR_LAST_ADMIN,      // the last admin cannot be deleted or demoted
     USER_ERR_HASH,
+    USER_ERR_STORAGE,         // not saved (flash), nothing changed
+    USER_ERR_SETUP,           // the first admin exists already
 } user_err_t;
 
 typedef void (*user_random_fn)(void *buf, size_t n);

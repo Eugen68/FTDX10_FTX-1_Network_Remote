@@ -113,6 +113,8 @@ const char *user_err_text(user_err_t err)
     case USER_ERR_FULL: return "No room for another user (8 at most)";
     case USER_ERR_NOT_FOUND: return "No such user";
     case USER_ERR_LAST_ADMIN: return "The last admin cannot be deleted or demoted";
+    case USER_ERR_STORAGE: return "Not saved (flash error)";
+    case USER_ERR_SETUP: return "The admin account exists already: log in";
     default: return "Password hashing failed";
     }
 }

@@ -395,8 +395,7 @@ After flashing, or at boot, connect a PC to the USB-UART port and open a serial 
  2) Wi-Fi Password   : (empty / disabled)
  3) OTA User ID      : ota
  4) OTA Password     : (empty / disabled)
- 9) Web User ID      : admin
- 0) Web Password     : (empty / disabled)
+ 9) Users            : none: create the admin (9)
  h) Host name        : trx-remote.local
 ==================================================
 Options:
@@ -404,8 +403,8 @@ Options:
   2: Set Wi-Fi Password
   3: Set OTA User ID
   4: Set OTA Password
-  9: Set Web User ID
-  0: Set Web Password
+  9: Users: list them; create the admin when there is none (saved at once)
+  0: Reset an admin's password (recovery; saved at once)
   h: Set Host name (mDNS / DHCP)
   5: Show passwords in plain text
   6: Save to NVS and Restart device
@@ -415,21 +414,26 @@ Options:
 Enter selection (0-9, h):
 ```
 
-Set at least these three.
+While the board has no user account, the menu first asks for the **admin account** (user name, default `admin`, and a
+password of at least 6 characters). It is saved at once. Press Enter at the password to skip it and create the admin in
+the web page instead (see "User accounts and roles").
+
+Then set at least these two.
 
 1. Enter `1`, then the Wi-Fi SSID.
 2. Enter `2`, then the Wi-Fi password (shown masked).
-3. Enter `0`, then the **web password** (at least 6 characters; this is the password you use to log in from the browser).
 
 Then set the following as needed.
 
-- `9`: the web user ID (default `admin`)
+- `9`: list the user accounts (and create the admin when there is none)
+- `0`: reset an admin's password, if it is lost (recovery)
 - `3` / `4`: the OTA update user ID and password (the password must be at least 12 characters)
 - `h`: the host name (the default is `trx-remote`; see "Host name (mDNS)" below)
 
 Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effect until you save with `6`.**
 
-> **The web password is required.** Without it, the browser shows `Access is disabled (no password configured)` (HTTP 403) and nothing opens. It never opens without authentication.
+> **A login is required.** The page never opens without one. Until the first admin exists, the page shows only the
+> form that creates it: create it right after the first start, before anyone else on the LAN can.
 >
 > The SSID and passwords accept only half-width alphanumerics and symbols (ASCII). Other characters, such as letters with diacritics (ă, î, ș, ț), cannot be entered.
 
@@ -441,7 +445,7 @@ Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effe
 2. Turn on the FTX-1 and connect the ESP32-S3's **USB-OTG port** to a USB port on the FTX-1 (see "How to connect it").
 3. In a browser on a PC / Mac on the same LAN, open `https://trx-remote.local/` (or `https://<the IP shown in the log>/`). Use `https://`, not `http://`.
 4. Because the certificate is self-signed, **a warning appears**. This is your own device on your own LAN, so check the details and continue (accept) (see "Self-signed certificate").
-5. You are asked for a user ID and password. The ID is `admin` (or the ID you set with `9`), and the password is the web password you set with `0`.
+5. The login page opens. Log in with your account (on the first start: create the admin account there, if you did not in the serial menu).
 6. Press **POWER / PLAY** to start playing the received audio. The button changes to `PWR OFF / STOP`; press the same button again to stop.
 
 If it does not work, see "Troubleshooting".
@@ -642,7 +646,8 @@ The FTX-1, with two receivers, keeps its MAIN and SUB panels and SWAP.
 
 ### Endpoints
 
-All of them require Basic authentication (see "Security notes" below).
+All of them require a login (session cookie, API token or HTTP Basic) and a role; see "User accounts and roles"
+below. A request without a login gets 401 (JSON), one whose role is too low 403.
 
 | Path | Description |
 | --- | --- |
@@ -656,12 +661,16 @@ All of them require Basic authentication (see "Security notes" below).
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
-| `POST /ota` | Firmware update (Basic authentication; see "OTA update" below) |
+| `POST /ota` | Firmware update (admin, or the OTA credentials of the serial menu; see "OTA update" below) |
+| `GET /login`, `POST /login` | The login page; log in with JSON `{"user":…,"pass":…}` (sets the session cookie). While there is no account at all, `{"user":…,"pass":…,"setup":true}` creates the first admin |
+| `POST /logout` | End the session |
+| `GET /me` | Who is logged in: `user` (`id`, `name`, `role`, `tx`, `may_tx`, `token`), `via` (`session`, `token`, `basic`); 401 with `"setup":true` while the first admin has to be created |
+| `GET /users`, `POST /users` | User administration (admin): JSON `op` = `add` (`name`, `pass`, `role`, `tx`), `edit` (`id`, any of `role`, `tx`, `pass`), `delete` (`id`), `token` (`id`; answers the new token once), `untoken` (`id`). Any user: `password` (`old`, `pass`) for their own password |
 | `http://…` (port 80) | Redirects every request to the same host over `https://` (so typing just the IP or `trx-remote.local` works). Serves nothing else and asks for no login |
 
 Example with an external player (48 kHz / 16 bit / mono):
@@ -673,8 +682,10 @@ ffplay -nodisp -tls_verify 0 https://trx-remote.local/stream.wav
 ### Log4OM and WSJT-X over Wi-Fi (Hamlib NET rigctl)
 
 In the USB serial menu, use **n** to enable NET rigctl, **r** to change its TCP port
-(default **4532**) and **i** to optionally allow a single client IPv4 address. Use **6** to
-save and restart. The server is off by default and accepts up to two clients.
+(default **4532**), **i** for the allowed clients (IPv4 addresses or CIDR ranges, comma separated, e.g.
+`192.168.1.0/24,10.8.0.5`; empty = any) and **e** for read-only (reads answered, every frequency, mode, VFO or
+split change refused). Use **6** to save and restart. The server is off by default and accepts up to two clients.
+Settings → Network in the page (admin, with the TX password) changes the same settings.
 
 - **Log4OM** — open the CAT settings, choose **Hamlib** as the CAT engine and
   **NET rigctl** as the rig model. Set the connection to the board's IPv4 address
@@ -725,8 +736,9 @@ Program → OmniRig (FTDX10 or FTX-1 profile) → COM10 (virtual) → Wi-Fi → 
 ```
 
 1. In the USB serial menu, use **y** to enable the Yaesu CAT server, **u** to change its TCP
-   port (default **4533**) and **i** for the optional allowed client IPv4 address (shared with
-   NET rigctl). Save with **6**. The server is off by default and accepts up to two clients.
+   port (default **4533**), **j** for its allowed clients (IPv4 / CIDR list, its own) and **w** for read-only
+   (TCP clients: every write refused, and no full access; the COM port keeps its writes). Save with **6**. The
+   server is off by default and accepts up to two clients.
 2. On the PC, create a virtual COM port mapped to TCP, for example with
    **HW Virtual Serial Port** (HW group): a new port such as **COM10**, connected to the board's
    IPv4 address and port `4533`. com0com with hub4com works as well.
@@ -771,8 +783,8 @@ always go to the radio in this mode (a program that keys with `TX1;` unkeys with
 stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
 program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
-counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed client IPv4 set
-(`i`) on a trusted network.
+counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed clients set
+(`j`) on a trusted network.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.
@@ -1106,6 +1118,7 @@ unset PW
 The `X-Requested-With: ftx1` header is required as CSRF protection (without it the request gets 403).
 
 - Set the password with `4` in the serial menu (stored in NVS, at least 12 characters). Reading it with `read -rs` as above keeps it out of the command history. Keep `ota:` plus the password to 95 characters or fewer.
+- An admin account (HTTP Basic with its name and password, an admin's API token, or a logged-in admin) can update too.
 - Authentication is HTTP Basic and is sent over HTTPS only. The comparison is constant-time, and a failure is delayed by 1 second.
 - The received image is validated by `esp_ota_end()` (magic, chip, checksum, SHA-256). A broken image is rejected with 400 and does not affect the running version.
 - There are two 4 MB OTA slots (`ota_0` / `ota_1`, no factory app; see [`partitions.csv`](partitions.csv)). The update is written to the other slot, then the device switches to it and restarts.
@@ -1165,13 +1178,44 @@ After regenerating, remove the old trusted certificate, export the new one and i
 
 ### Authentication
 
-All endpoints (`/`, `/map`, `/status`, `/cat`, `POST /reboot`, `/stream.*`, `POST /ota`) are protected by HTTP Basic authentication. Use them over HTTPS only.
+Every endpoint except the login page needs a login. Use them over HTTPS only.
 
-- Set the web ID and password with `9` (Web User ID, default `admin`) and `0` (Web Password) in the serial menu. They are stored in NVS.
-- The web password must be at least 6 characters, the OTA password at least 12 (it can replace the firmware). IDs cannot contain `:` or spaces.
-- If no web password is set, the OTA ID / password is used instead. If neither is set, access is refused with 403 (it never opens without authentication).
-- Five failures from the same client IP lock it out for 60 seconds and return 429.
-- Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`) require the `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection.
+#### User accounts and roles
+
+Up to 8 user accounts are stored on the board (NVS). Each has a role and a TX flag:
+
+| Role | May |
+| --- | --- |
+| Listener | receive audio, status, scope, the QSO log (read) |
+| Operator | also CAT control (frequency, mode, filters, tuner, antenna), FT8 / QSO log writes, the CAT LOG and its console |
+| Admin | also Settings → Network, the users, OTA, reboot, the board log |
+
+**TX** lets an operator or admin transmit: the TX panel (PTT, voice, tones, FT8) and TUNE. Transmitting still needs
+the TX password, the time limit, the heartbeat and the SWR protection, as before. Users without TX do not see the TX
+panel, and the board refuses their TX WebSocket.
+
+- **First start**: while there is no account, the page shows only the form that creates the admin, and the serial
+  menu asks for it too. Create it at once. If the stored accounts become unreadable, only the serial menu can create
+  the admin (the page does not offer it then).
+- **Upgrade**: a board that had the single web password turns it into the first admin account (the same user name and
+  password, with TX) at the first start of this firmware, and removes the old password from the settings.
+- **Recovery**: serial menu `0` sets a new password for an admin (with no account at all it creates `admin`).
+- **Administration**: Settings → Users (admin) lists, adds, edits and deletes users and makes API tokens. The last
+  admin cannot be deleted or demoted. Every user changes their own password there.
+- Passwords: 6 to 64 characters, stored as salted PBKDF2-HMAC-SHA256 (10 000 iterations, about 0.3 s per login check).
+  User names: 1 to 24 of `a-z A-Z 0-9 . _ - @`.
+- **Sessions**: the login sets a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), kept in RAM: 30 minutes without
+  a request or 24 hours end it, as do logout, a restart, and any change to the account (role, TX, password, delete).
+- **API tokens**: `Authorization: Bearer <token>`, with that user's role. A token is shown once; the board keeps only
+  its SHA-256. A new token replaces the old one.
+- **HTTP Basic** with an account's name and password also works (curl, ffplay, scripts). A checked header is trusted
+  for 5 minutes, so the slow password check is not repeated for each request. A browser that still remembers the old
+  Basic login stays logged in that way (logout then only ends the cookie).
+- Five failed logins (password, token or Basic) from one address lock it out for 30 seconds (429); each further
+  failure locks it again. The TX password keeps its own lock-out (60 s).
+- Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`, `POST /users` …) require the
+  `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection (not with a Bearer
+  token, which a browser never sends on its own).
 - Responses carry `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a CSP.
 
 ### CAT command restrictions
@@ -1562,8 +1606,9 @@ the list reloads.
 
 ### Browser
 
-- `Access is disabled (no password configured)` (HTTP 403) is shown: the web password is not set. Set it with `0` in the serial menu.
-- You cannot log in (401), or `Too many failed attempts` (429) is shown: check the ID and password. After 5 failures in a row from the same device (IP address), requests are refused for 60 seconds.
+- The page asks to create the admin: the board has no user account yet. Create it there or with `9` in the serial menu.
+- You cannot log in, or `Too many failed attempts` (429) is shown: check the user name and password. After 5 failures in a row from the same device (IP address), logins are refused for 30 seconds. A forgotten admin password: `0` in the serial menu.
+- A control is greyed out or missing (TX panel, Settings → Network, reboot): your account's role or TX flag does not allow it; an admin changes it in Settings → Users.
 
 ### Audio / TX panel
 
