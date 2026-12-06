@@ -46,6 +46,7 @@
 #include "tx_voice.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
+#include "tci.h"
 #include "lwip/sockets.h"
 #include "esp_heap_caps.h"
 #include "esp_memory_utils.h"
@@ -959,7 +960,9 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
                          esp_ptr_external_ram(s_hub.ring_mem) ? "PSRAM" : "internal RAM");
             }
         }
-    } else if (memcmp(fmt, &s_hub.fmt, sizeof(*fmt)) != 0) {
+    } else if (fmt->sample_rate != s_hub.fmt.sample_rate || fmt->channels != s_hub.fmt.channels ||
+               fmt->subframe_size != s_hub.fmt.subframe_size || fmt->bit_resolution != s_hub.fmt.bit_resolution) {
+        // Field by field: a memcmp also compares the struct's padding byte, left as it was on each caller's stack
         fail = "The radio's audio format changed";   // the listeners already there end soon (device gone)
     }
 
@@ -1004,6 +1007,52 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
     }
     xSemaphoreGive(s_hub.lock);
     return fail;
+}
+
+// ---- The receive audio for other servers (TCI): one more listener of the ring, PCM only ----------------------------
+
+static listener_t *s_tap;   // PSRAM; only its ctx.opus (false) is read by hub_join / hub_leave
+static bool s_tap_joined;
+
+const char *web_rx_tap_join(usb_audio_format_t *fmt_out)
+{
+    usb_audio_format_t fmt;
+    if (s_tap_joined) return "Already joined";
+    // While the reader runs, the hub's format: usb_audio_get_format waits for the USB lock, which the reader
+    // (priority 19, core 1) takes again at once after each read, so a low-priority caller on core 1 (TCI) waited
+    // there for as long as the web listeners stayed
+    xSemaphoreTake(s_hub.lock, portMAX_DELAY);
+    const bool running = s_hub.listeners > 0 && !s_hub.device_gone;
+    if (running) fmt = s_hub.fmt;
+    xSemaphoreGive(s_hub.lock);
+    if ((!running && !usb_audio_get_format(&fmt)) || fmt.channels == 0 || fmt.channels > 2 ||
+        fmt.subframe_size != 2 || fmt.sample_rate == 0) {
+        return "No 16-bit USB audio from the radio";
+    }
+    if (!s_tap) s_tap = psram_calloc(1, sizeof(*s_tap));
+    if (!s_tap) return "No memory";
+    const char *fail = hub_join(s_tap, &fmt);
+    if (fail) return fail;
+    s_tap_joined = true;
+    *fmt_out = fmt;
+    return NULL;
+}
+
+const rx_ring_t *web_rx_tap_ring(void)
+{
+    return &s_hub.ring;
+}
+
+bool web_rx_tap_gone(void)
+{
+    return s_hub.device_gone;
+}
+
+void web_rx_tap_leave(void)
+{
+    if (!s_tap_joined) return;
+    hub_leave(s_tap);
+    s_tap_joined = false;
 }
 
 static esp_err_t start_stream(httpd_req_t *req, bool wav)
@@ -1336,7 +1385,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40)   // ... + stuck_ends, dram_*
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 384)   // ... + stuck_ends, dram_*, tci
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1646,6 +1695,19 @@ static esp_err_t status_handler(httpd_req_t *req)
                       yaesu.port, yaesu.clients, yaesu.commands, yaesu.writes, yaesu.rejected,
                       yaesu.debug ? "true" : "false", last_rejected,
                       yaesu.opened, yaesu.closed, yaesu.accept_errors, yaesu.send_errors);
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        const tci_stats_t tci = tci_stats();
+        char last_error[2 * sizeof(tci.last_error) + 1];
+        json_escape(tci.last_error, last_error, sizeof(last_error));
+        n--;
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"tci\":{\"enabled\":%s,\"listening\":%s,\"read_only\":%s,\"port\":%u,\"clients\":%u,"
+                      "\"audio_clients\":%u,\"opened\":%u,\"refused\":%u,\"commands\":%u,\"writes\":%u,"
+                      "\"blocks\":%u,\"dropped\":%u,\"last_error\":\"%s\"}}",
+                      tci.enabled ? "true" : "false", tci.listening ? "true" : "false",
+                      tci.read_only ? "true" : "false", tci.port, tci.clients, tci.audio_clients, tci.opened,
+                      tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, last_error);
     }
     const esp_err_t err = send_json(req, json, n, STATUS_JSON_BYTES);
     free(json);
