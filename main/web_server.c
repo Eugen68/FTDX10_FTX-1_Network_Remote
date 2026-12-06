@@ -1246,6 +1246,21 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
 }
 
+/** GET /sm: only the S meters and TX, about 60 bytes instead of the 1.3 KB of /cat. The page's Mobile mode reads
+ *  it 4 times a second between the /cat reads, once a second, so the meter keeps moving on mobile data. */
+static esp_err_t sm_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+        return ESP_OK;
+    }
+    cat_state_t st;
+    cat_get_state(&st);
+    char json[80];
+    const int n = snprintf(json, sizeof(json), "{\"connected\":%s,\"tx\":%s,\"s_main\":%u,\"s_sub\":%u}",
+                           st.connected ? "true" : "false", st.tx ? "true" : "false", st.s_main, st.s_sub);
+    return send_json(req, json, n, sizeof(json));
+}
+
 static esp_err_t cat_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
@@ -2846,7 +2861,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 28;
+    config.httpd.max_uri_handlers = 29;   // the list below, OTA and one spare
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2871,6 +2886,7 @@ esp_err_t web_server_start(void)
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
+        {.uri = "/sm",         .method = HTTP_GET,  .handler = sm_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
