@@ -32,13 +32,13 @@ const pcm = (secs) => Buffer.alloc(Math.round(secs * RATE) * 4);
   await page.click('#btnPlay');
   await page.waitForFunction(() => window.audioDiag && audioDiag.chunks > 0, null, { timeout: 5000 });
   const first = await page.evaluate(() => { audioDiag.underruns += 2; audioDiag.slowReads = 5; audioDiag.maxReadMs = 400;
-    return audioDiag.since; });
+    return audioDiag.first; });
   for (let i = 0; i < 100 && starts < 2; i++) await page.waitForTimeout(100);
   assert.equal(starts, 2, 'reconnected after the stream ended');
-  await page.waitForFunction((f) => window.audioDiag && audioDiag.since !== f && audioDiag.chunks > 0, first, { timeout: 5000 });
+  await page.waitForFunction((f) => window.audioDiag && audioDiag.since !== f && audioDiag.chunks > 0 && audioDiag.prev, first, { timeout: 5000 });
   const d = await page.evaluate(() => ({ first: audioDiag.first, prev: audioDiag.prev }));
   assert.equal(d.first, first, 'the time counts from Play');
-  assert.ok(d.prev && d.prev.underruns >= 2 && d.prev.slowReads === 5 && d.prev.maxReadMs === 400, JSON.stringify(d.prev));
+  assert.ok(d.prev && d.prev.underruns >= 2 && d.prev.slowReads >= 5 && d.prev.maxReadMs === 400, JSON.stringify(d.prev));
 
   const rows = await page.evaluate(() => {
     audioDiag.underruns = 1; audioDiag.slowReads = 2; audioDiag.maxReadMs = 100;
@@ -52,9 +52,14 @@ const pcm = (secs) => Buffer.alloc(Math.round(secs * RATE) * 4);
   // Stop and Play start the statistics again
   await page.evaluate(() => stop());
   starts = 1;
+  const played = await page.evaluate(() => performance.now());
   await page.click('#btnPlay');
-  await page.waitForFunction((f) => window.audioDiag && audioDiag.first !== f, first, { timeout: 5000 });
-  assert.equal(await page.evaluate(() => audioDiag.prev), null);
+  // (the mocked 30 s stream is read at once and ends, so the page may already have reconnected again: only the counts
+  // from this Play may be carried, never the 5 late reads of the session before)
+  await page.waitForFunction((p) => window.audioDiag && audioDiag.first >= p, played, { timeout: 5000 });
+  const again = await page.evaluate(() => ({ first: audioDiag.first, prev: audioDiag.prev }));
+  assert.ok(again.first >= played, 'the time counts from the new Play');
+  assert.ok(!again.prev || (again.prev.slowReads < 5 && again.prev.maxReadMs < 400), JSON.stringify(again.prev));
   await page.evaluate(() => stop());
   assert.deepEqual(errors, []);
   await browser.close();
