@@ -1517,6 +1517,7 @@ M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the 
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → FT8) and `{rig}` the radio. A
 prosign in angle brackets, in a macro or the free text (`<AR>`, `<SK>`, `<BT>`, `<KN>`, or any letters such as
 `<SOS>`), is sent as one character: its letters run together, without the letter space.
+A macro button's tooltip shows its text with these filled in where they are known.
 
 ```
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]
