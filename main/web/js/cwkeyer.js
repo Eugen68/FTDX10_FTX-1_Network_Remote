@@ -21,7 +21,7 @@ const CwKeyerCore = (() => {
   // Text to elements [{start, down}] in ms from the first, at wpm (PARIS: a dot is 1200 / wpm ms).
   // Unknown characters are skipped; spaces are word gaps.
   function textElements(text, wpm) {
-    const dot = 1200 / wpm, out = [];
+    const dot = Math.floor(1200 / wpm), dah = Math.floor(3600 / wpm), out = [];   // whole ms, as the keyer
     let t = 0, gap = 0;
     for (const ch of String(text).toUpperCase()) {
       if (ch === ' ') { if (out.length) gap = 7 * dot; continue; }
@@ -30,7 +30,7 @@ const CwKeyerCore = (() => {
       if (out.length) t += Math.max(gap, 3 * dot);
       for (let i = 0; i < code.length; i++) {
         if (i) t += dot;
-        const down = code[i] === '.' ? dot : 3 * dot;
+        const down = code[i] === '.' ? dot : dah;
         out.push({ start: t, down });
         t += down;
       }
@@ -39,20 +39,23 @@ const CwKeyerCore = (() => {
     return out;
   }
 
-  // Iambic A / B and straight key. Times are performance.now() ms. paddle() and step() return the elements that
-  // start (iambic: decided at their start; straight: known when the key comes up, or at the 400 ms cap).
+  // Iambic A / B: a port of PaddleKeyerEngine (with MorseKeyerThread / MorseTimingEngine) from the Android app:
+  // a latch per paddle (a touch is never lost), squeeze alternates, Iambic B decided at the middle of each element
+  // (the opposite paddle still held then adds one element; a finger lifted late does not turn A into R), the next
+  // element decided when the element and its space end. Whole-ms durations as in Java: dit 1200 / wpm, dah
+  // 3600 / wpm, space 1200 / wpm. Straight key: sent when it comes up, capped at 400 ms (the board's limit).
+  // Times are performance.now() ms; paddle() and step() return the elements that start.
   class Keyer {
     constructor() {
-      this.dot = 60; this.modeB = true; this.rev = false; this.straight = false;
+      this.modeB = true; this.rev = false; this.straight = false;
+      this.setWpm(20);
       this.left = false; this.right = false;
-      this.dotIntent = false; this.dashIntent = false;   // a short touch is never lost
-      this.memory = 0; this.last = 2; this.cur = 0;        // 1 dot, 2 dash
-      this.busyUntil = 0; this.squeezed = false; this.keyDownAt = null;
+      this.ditDown = false; this.dahDown = false; this.ditLatch = false; this.dahLatch = false;
+      this.busy = false; this.last = 0;                    // 0 none, 1 dit, 2 dah
+      this.start = 0; this.tone = 0; this.midDone = true; this.keyDownAt = null;
     }
-    setWpm(wpm) { this.dot = 1200 / wpm; }
-    dotHeld() { return this.rev ? this.right : this.left; }
-    dashHeld() { return this.rev ? this.left : this.right; }
-    busy(t) { return this.cur !== 0 && t < this.busyUntil; }
+    setWpm(wpm) { this.ditMs = Math.floor(1200 / wpm); this.dahMs = Math.floor(3600 / wpm); this.spaceMs = Math.floor(1200 / wpm); }
+    get dot() { return this.ditMs; }
     paddle(side, down, t) {
       if (side === 'L') this.left = down; else this.right = down;
       if (this.straight) {
@@ -66,18 +69,39 @@ const CwKeyerCore = (() => {
         }
         return [];
       }
-      if (down) {
-        const kind = (side === 'L') !== this.rev ? 1 : 2;
-        if (kind === 1) this.dotIntent = true; else this.dashIntent = true;
-        if (this.busy(t) && kind !== this.cur) this.memory = kind;   // the other paddle during an element
+      const out = this.step(t);       // the element in progress first (its middle may be due)
+      const dit = (side === 'L') !== this.rev;   // setLeftPaddle: dit = !reversed
+      if (dit) {
+        if (down && !this.ditDown) this.ditLatch = true;
+        this.ditDown = down;
+      } else {
+        if (down && !this.dahDown) this.dahLatch = true;
+        this.dahDown = down;
       }
-      if (this.dotHeld() && this.dashHeld()) this.squeezed = true;
-      return this.step(t);
+      if (down) out.push(...this.startNext(t, t, true));
+      return out;
+    }
+    startNext(at, t, useHeld) {
+      if (this.busy) return [];
+      const dit = this.ditLatch || (useHeld && this.ditDown), dah = this.dahLatch || (useHeld && this.dahDown);
+      let next;
+      if (dit && dah) next = this.last === 1 ? 2 : 1;
+      else if (dit) next = 1;
+      else if (dah) next = 2;
+      else { this.last = 0; return []; }
+      this.ditLatch = this.dahLatch = false;
+      this.last = next;
+      this.busy = true;
+      this.start = at;
+      this.tone = next === 1 ? this.ditMs : this.dahMs;
+      this.midDone = false;
+      return [{ start: at, down: this.tone }];
     }
     // The next time step() must run, or null
     next() {
       if (this.straight) return this.keyDownAt !== null && this.keyDownAt >= 0 ? this.keyDownAt + DOWN_MAX_MS : null;
-      return this.cur ? this.busyUntil : null;
+      if (!this.busy) return null;
+      return this.midDone ? this.start + this.tone + this.spaceMs : this.start + Math.floor(this.tone / 2);
     }
     step(t) {
       if (this.straight) {
@@ -88,29 +112,23 @@ const CwKeyerCore = (() => {
         }
         return [];
       }
-      if (this.busy(t)) return [];
-      const dotA = this.dotHeld() || this.dotIntent, dashA = this.dashHeld() || this.dashIntent;
-      // Iambic B: a squeeze released during the element still sends the other element once
-      if (this.modeB && this.squeezed && this.cur && !this.memory && !this.dotHeld() && !this.dashHeld()) {
-        this.memory = this.cur === 1 ? 2 : 1;
+      if (!this.busy) return [];
+      if (!this.midDone && t >= this.start + Math.floor(this.tone / 2)) {
+        this.midDone = true;     // onElementMidpoint
+        if (this.modeB) {
+          if (this.last === 1 && this.dahDown) this.dahLatch = true;
+          else if (this.last === 2 && this.ditDown) this.ditLatch = true;
+        }
       }
-      let el = 0;
-      if (dotA && dashA) el = this.last === 1 ? 2 : 1;
-      else if (dotA) el = 1;
-      else if (dashA) el = 2;
-      else if (this.memory) el = this.memory;
-      // Keep the rhythm when the timer ran a little late; after a pause, start now
-      const start = this.cur && t - this.busyUntil < this.dot ? this.busyUntil : t;
-      this.dotIntent = this.dashIntent = false;
-      this.memory = 0;
-      if (!el) { this.cur = 0; this.squeezed = false; return []; }
-      this.cur = this.last = el;
-      this.squeezed = this.dotHeld() && this.dashHeld();
-      const down = el === 1 ? this.dot : 3 * this.dot;
-      this.busyUntil = start + down + this.dot;
-      return [{ start, down }];
+      const end = this.start + this.tone + this.spaceMs;
+      if (t < end) return [];
+      this.busy = false;         // onElementDone: the next one at once, in rhythm (later only if the timer was late)
+      return this.startNext(t - end < this.ditMs ? end : t, t, true);
     }
-    release() { this.left = this.right = false; this.dotIntent = this.dashIntent = false; this.memory = 0; }
+    release() {
+      this.left = this.right = this.ditDown = this.dahDown = this.ditLatch = this.dahLatch = false;
+      if (this.straight && this.keyDownAt !== null) this.keyDownAt = null;
+    }
   }
 
   // One binary type-5 frame: [5, flags | line << 3 | d << 5, burst LE16, n, n × {start_ms LE32, down_ms LE16}]
@@ -224,7 +242,6 @@ function cwkSave() {
 }
 
 function cwkUnavailable() {
-  cwkPanelBox.closest('label').hidden = true;
   settingsDlg.querySelector('[data-tab="cw"]').hidden = true;
 }
 
@@ -468,7 +485,7 @@ window.addEventListener('keyup', (e) => cwkKey(e, false));
 window.addEventListener('blur', () => { if (cwkKeyer.left || cwkKeyer.right) { cwkKeyer.release(); cwkSchedule(); } });
 window.addEventListener('pagehide', () => { if (cwkBusy()) cwkStop(); });
 
-// ---- Settings: TX / mic check box, TX / CW tab ----
+// ---- Settings → TX / CW: the panel check box (first in the tab) and the keyer settings ----
 cwkPanelBox.addEventListener('change', () => {
   if (!cwkCfg) return;
   cwkCfg.panel = cwkPanelBox.checked;

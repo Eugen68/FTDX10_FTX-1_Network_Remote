@@ -1506,9 +1506,10 @@ TX time left or than 512 elements.
 
 ### CW keyer panel (paddles and macros)
 
-Turn it on in **Settings → TX / mic → CW keyer panel**; it appears under the decoders while TX is enabled on the
+Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
 board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
-Iambic A / Iambic B / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
+Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
+middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → FT8) and `{rig}` the radio.

@@ -77,10 +77,10 @@
       <label class="settings-item"><input type="checkbox" id="qsoLogShown" checked> FT8 LOG table (under the decoders)</label>
     </div>
     <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
-      <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port (Settings → TX / CW). Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
       <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
     </div>
     <div class="settings-pane" data-pane="cw" role="tabpanel" hidden>
+      <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
       <form id="cwkForm" class="cwk-form" autocomplete="off">
         <div class="settings-row">
           <label>Speed <input name="wpm" type="number" min="10" max="35" step="1" required> WPM</label>
@@ -671,7 +671,7 @@
           </table>
         </div>
       </details>
-      <!-- CW keyer (cwkeyer.js): shown from Settings → TX / mic, with TX enabled on the board -->
+      <!-- CW keyer (cwkeyer.js): shown from Settings → TX / CW, with TX enabled on the board -->
       <details class="rx-sec cwk-sec" data-sec="cwKey" id="cwKeySec" open hidden>
         <summary class="button-group-label rx-sec-sum">CW KEYER <span id="cwkState" class="qso-log-count"></span></summary>
         <div class="cwk-macros"><button type="button" class="ft8-btn" data-cwk-macro="0">M1</button><button type="button" class="ft8-btn" data-cwk-macro="1">M2</button><button type="button" class="ft8-btn" data-cwk-macro="2">M3</button><button type="button" class="ft8-btn" data-cwk-macro="3">M4</button></div>

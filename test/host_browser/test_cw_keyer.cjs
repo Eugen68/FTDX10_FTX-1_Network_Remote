@@ -61,16 +61,20 @@ function parseFrame(buf) {
     let k = new C.Keyer(); k.setWpm(20);
     r.dot1 = k.paddle('L', true, 0); r.next1 = k.next();
     r.dot2 = k.step(120); k.paddle('L', false, 130); r.none = k.step(240);
-    // Squeeze dit then dah, released during the dah: iambic B adds a dot, iambic A does not
-    const squeeze = (modeB) => {
+    // Squeeze dit then dah, released after the dah's middle (210 ms): iambic B adds a dit, iambic A does not
+    const squeeze = (modeB, liftL, liftR) => {
       const q = new C.Keyer(); q.setWpm(20); q.modeB = modeB;
       const out = [...q.paddle('L', true, 0), ...q.paddle('R', true, 10)];
-      out.push(...q.step(120));
-      q.paddle('L', false, 200); q.paddle('R', false, 210);
-      out.push(...q.step(360), ...q.step(600));
+      for (let t = 0; t <= 800; t += 5) {
+        if (t === liftL) out.push(...q.paddle('L', false, t));
+        if (t === liftR) out.push(...q.paddle('R', false, t));
+        out.push(...q.step(t));
+      }
       return out.map((e) => [e.start, e.down]);
     };
-    r.modeB = squeeze(true); r.modeA = squeeze(false);
+    r.modeB = squeeze(true, 250, 260); r.modeA = squeeze(false, 250, 260);
+    // A typed on a touch screen: the dit finger lifted late, but before the dah's middle: still A, not R
+    r.lateLift = squeeze(true, 150, 260);
     // A short dah touch during a dot is remembered
     k = new C.Keyer(); k.setWpm(20);
     k.paddle('L', true, 0); k.paddle('L', false, 20); k.paddle('R', true, 30); k.paddle('R', false, 40);
@@ -89,11 +93,12 @@ function parseFrame(buf) {
   assert.deepEqual(core.paris, [14, 43 * 60]);
   assert.deepEqual(core.word, [0, 8 * 60], 'E, a 7-dot word gap, E');
   assert.deepEqual(core.dot1, [{ start: 0, down: 60 }]);
-  assert.equal(core.next1, 120);
+  assert.equal(core.next1, 30, 'the middle of the dit (Iambic B decision)');
   assert.deepEqual(core.dot2, [{ start: 120, down: 60 }]);
   assert.deepEqual(core.none, []);
   assert.deepEqual(core.modeB, [[0, 60], [120, 180], [360, 60]], 'iambic B: dit, dah, dit');
   assert.deepEqual(core.modeA, [[0, 60], [120, 180]], 'iambic A: dit, dah');
+  assert.deepEqual(core.lateLift, [[0, 60], [120, 180]], 'A, not R');
   assert.deepEqual(core.memory, [[120, 180]], 'dah memory');
   assert.deepEqual(core.rev, [180]);
   assert.deepEqual([core.s1, core.s2], [[], [{ start: 0, down: 150 }]]);
@@ -228,7 +233,7 @@ function parseFrame(buf) {
   await page.dispatchEvent('#cwkDah', 'pointerup', { pointerId: 2, button: 0 });
   await page.waitForTimeout(250);
   assert.equal(frames[0].line, 2, 'line DTR in the frame');
-  assert.equal(frames[0].elems[0][1], Math.round(3 * 1200 / 21), 'a dah at 21 WPM');
+  assert.equal(frames[0].elems[0][1], Math.floor(3600 / 21), 'a dah at 21 WPM (whole ms, as in Java)');
   // TX / mic: the panel off
   await page.evaluate(() => { const b = document.getElementById('cwkPanelShown'); b.checked = false; b.dispatchEvent(new Event('change')); });
   await page.waitForTimeout(3000);   // saved once the keyer has been idle 2.5 s
