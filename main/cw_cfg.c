@@ -28,7 +28,7 @@ void cw_cfg_defaults(cw_cfg_t *cfg)
 static bool text_char(char c)
 {
     return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
-           (c != 0 && strchr(" .,?/=+-'():;@!&{}", c) != NULL);
+           (c != 0 && strchr(" .,?/=+-'():;@!&{}<>", c) != NULL);
 }
 
 static void skip_ws(const char **p)
