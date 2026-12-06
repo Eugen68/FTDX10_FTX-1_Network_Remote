@@ -1219,6 +1219,34 @@ static char safe_mode_char(char c)
 
 static atomic_uint s_tls_opened, s_tls_closed, s_tls_handshake_errors;
 
+// When the internal heap reached its lowest point, and what ran then (/status int_low): sampled every 100 ms
+// from an esp_timer callback (no task of its own)
+static struct {
+    uint32_t min, at_ms, tls_open, listeners;
+    bool opus;
+} s_int_low = {.min = UINT32_MAX};
+
+static void int_low_sample(void *arg)
+{
+    (void)arg;
+    const uint32_t m = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (m < s_int_low.min) {
+        s_int_low.min = m;
+        s_int_low.at_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        s_int_low.tls_open = atomic_load(&s_tls_opened) - atomic_load(&s_tls_closed);
+        s_int_low.listeners = s_hub.listeners;
+        s_int_low.opus = s_hub.opus_running;
+    }
+}
+
+static void int_low_start(void)
+{
+    static esp_timer_handle_t timer;
+    if (timer) return;
+    const esp_timer_create_args_t args = {.callback = int_low_sample, .name = "int_low"};
+    if (esp_timer_create(&args, &timer) == ESP_OK) esp_timer_start_periodic(timer, 100 * 1000);
+}
+
 static void count_tls_events(esp_https_server_user_cb_arg_t *event)
 {
     switch (event->user_cb_state) {
@@ -1262,7 +1290,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32)
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1402,6 +1430,13 @@ static esp_err_t status_handler(httpd_req_t *req)
                           (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i], (unsigned long)b.min_us[i]);
         }
         if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "}");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The internal heap's lowest point: when (ms since boot) and what ran then
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"int_low\":{\"min\":%lu,\"at_ms\":%lu,\"tls_open\":%lu,\"listeners\":%lu,\"opus\":%s}",
+                      (unsigned long)s_int_low.min, (unsigned long)s_int_low.at_ms, (unsigned long)s_int_low.tls_open,
+                      (unsigned long)s_int_low.listeners, s_int_low.opus ? "true" : "false");
     }
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         // The Opus task as a whole (shared by all Opus listeners): per 20 ms of audio, and its catch-ups
@@ -3226,6 +3261,7 @@ esp_err_t web_server_start(void)
 {
     s_boot_id = esp_random();
     opus_stream_bench_start(audio_streaming);
+    int_low_start();
     if (s_hub.lock == NULL) {
         s_hub.lock = xSemaphoreCreateMutex();
         if (s_hub.lock == NULL) return ESP_ERR_NO_MEM;
