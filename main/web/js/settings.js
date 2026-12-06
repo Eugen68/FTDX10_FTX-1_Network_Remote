@@ -121,7 +121,8 @@ function audioDiagRows(d, b) {
   if (b) {
     if (b.listeners !== undefined) {
       const kinds = (b.listenerList || []).map((x) => x.codec).join(', ');
-      rows.push(['Board: listeners', `${b.listeners} of ${b.maxListeners}` + (kinds ? ` (${kinds})` : '')]);
+      rows.push(['Board: listeners', `${b.listeners} of ${b.maxListeners}` + (kinds ? ` (${kinds})` : '') +
+        (b.refused || b.lowRam ? `, refused: ${b.refused || 0} full, ${b.lowRam || 0} low internal RAM` : '')]);
     }
     if (b.intFree !== undefined) {
       // The scarce kind: below about 20 KB at its lowest, TLS and Wi-Fi start to fail
@@ -168,7 +169,7 @@ async function audioDiagLoad() {
     const res = await fetch('/status' + (id ? '?stream=' + encodeURIComponent(id) : ''), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
     audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusTask: s.opus_task, intFree: s.int_free, intMin: s.int_min, intBlock: s.int_block, intLow: s.int_low, opusBench: s.opus_bench, listeners: s.listeners,
-      maxListeners: s.max_listeners, listenerList: s.listener_list } : null;
+      maxListeners: s.max_listeners, listenerList: s.listener_list, refused: s.listeners_refused, lowRam: s.listeners_low_ram } : null;
     audioDiagBoardErr = res.ok ? '' : 'HTTP ' + res.status;
   } catch (e) {
     audioDiagBoard = null;

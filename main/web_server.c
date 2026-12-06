@@ -200,6 +200,11 @@ static volatile uint32_t s_st_starts;        // streams started since boot
 static volatile uint32_t s_st_usb_timeouts;  // 200 ms without USB audio data (the reader)
 static volatile uint32_t s_st_last_id;       // the newest stream, shown when /status names none
 static volatile uint32_t s_st_refused;       // streams refused because all listener places were taken
+static volatile uint32_t s_st_low_ram;       // streams refused because internal RAM was low
+// A new stream is refused (503, the page asks again later) while free internal RAM is below this: a stream
+// itself lives in PSRAM, but its socket, TLS records and Wi-Fi TX buffers need internal RAM, and below about
+// 8 KB TLS and Wi-Fi start to fail for everyone already listening.
+#define STREAM_MIN_INTERNAL_FREE (12 * 1024)
 
 static struct {
     SemaphoreHandle_t lock;    // listeners joining and leaving; starts and stops the reader and the Opus task
@@ -1025,6 +1030,14 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         decim = (uint8_t)(fmt.sample_rate / OPUS_RATE);
     }
 
+    if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < STREAM_MIN_INTERNAL_FREE) {
+        s_st_low_ram++;
+        web_auth_set_common_headers(req);
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_hdr(req, "X-Reason", "low-memory");
+        return httpd_resp_send(req, "The board is short of internal RAM: no new listener for now", HTTPD_RESP_USE_STRLEN);
+    }
+
     // A free listener place: the count only guards the board's resources (sockets, TLS, RAM, Wi-Fi time)
     listener_t *l = NULL;
     for (int i = 0; i < MAX_LISTENERS && l == NULL; i++) {
@@ -1293,7 +1306,7 @@ static unsigned lwip_sockets_used(void)
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
-                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112)
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1452,7 +1465,8 @@ static esp_err_t status_handler(httpd_req_t *req)
     if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         // Everyone listening now: the count is a resource guard (CONFIG_RX_STREAM_MAX_LISTENERS)
         n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"listeners\":%u,\"max_listeners\":%d,\"listeners_refused\":%lu,"
-                      "\"listener_list\":[", s_hub.listeners, MAX_LISTENERS, (unsigned long)s_st_refused);
+                      "\"listeners_low_ram\":%lu,\"listener_list\":[", s_hub.listeners, MAX_LISTENERS,
+                      (unsigned long)s_st_refused, (unsigned long)s_st_low_ram);
         bool first = true;
         for (int i = 0; i < MAX_LISTENERS && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
             const listener_stats_t st = s_listeners[i].st;

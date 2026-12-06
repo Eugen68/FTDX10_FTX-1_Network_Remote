@@ -397,7 +397,9 @@ async function start() {
       if (abort !== myAbort) return;
       // All listener places on the board are taken: say so, and ask again every few seconds
       let full = false;
-      if (res.status === 503 && res.headers.get('X-Reason') === 'listeners-full') {
+      // ... or the board is short of internal RAM: the same, until it recovers
+      const reason = res.status === 503 ? res.headers.get('X-Reason') : null;
+      if (reason === 'listeners-full' || reason === 'low-memory') {
         full = true;
         const msg = await res.text().catch(() => '');
         document.getElementById('scopeRateText').textContent = msg || 'The board is full: no more listeners';

@@ -29,9 +29,14 @@ encoded once per channel mode (mono, stereo) and the packets are shared by all O
 The most listeners at once is a build setting, `CONFIG_RX_STREAM_MAX_LISTENERS` (menuconfig → the project's menu;
 default 6, range 1–8). It is only a resource guard: one more gets **503** with `X-Reason: listeners-full` and the
 page shows "The board is full" and tries again every 5 s. Settings → Audio shows "Board: listeners" (how many and
-their codecs); `/status` has `listeners`, `max_listeners`, `listeners_refused` and `listener_list`, and
-`/status?stream=<id>` (the `X-Stream-Id` the stream answered with) gives that listener's statistics under `stream`.
-TX stays single-user.
+their codecs, and how many were refused); `/status` has `listeners`, `max_listeners`, `listeners_refused`,
+`listeners_low_ram` and `listener_list`, and `/status?stream=<id>` (the `X-Stream-Id` the stream answered with)
+gives that listener's statistics under `stream`. TX stays single-user.
+
+A new stream is also refused while the board's free internal RAM is below 12 KB (**503** with
+`X-Reason: low-memory`, counted in `listeners_low_ram`): the audio buffers are in PSRAM, but each connection's
+socket, TLS and Wi-Fi buffers need internal RAM, and below about 8 KB the listeners already playing would start to
+fail. The page waits and asks again, as when the board is full.
 
 One browser plays in at most **4 tabs** at once; a fifth tab says so and waits. A browser keeps only 6
 connections to one host, shared by all its tabs, and each playing tab holds one for its audio: with 6 playing
@@ -654,7 +659,7 @@ All of them require Basic authentication (see "Security notes" below).
 | `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
-| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving |
+| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
 | `POST /ota` | Firmware update (Basic authentication; see "OTA update" below) |
 | `http://…` (port 80) | Redirects every request to the same host over `https://` (so typing just the IP or `trx-remote.local` works). Serves nothing else and asks for no login |
