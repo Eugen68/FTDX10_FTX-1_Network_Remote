@@ -337,6 +337,10 @@ async function rxPlayerStart(c, ch) {
 // second, and ends a stream whose link stays stuck for 4 s (STREAM_STUCK_END_US).
 const STREAM_STALL_MS = 4000;
 const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Settings → Audio statistics)
+// The statistics of the stream an automatic reconnect replaces: carried into the new one, so an hour on mobile data
+// with one reconnect still shows the whole hour. Play / stop and a settings change start them again.
+let rxDiagCarry = null;
+const RX_DIAG_SUMS = ['underruns', 'slowReads', 'dropped', 'catchups', 'stretches'];
 
 async function start() {
   isUserStopped = false;
@@ -436,7 +440,15 @@ async function start() {
     // Diagnostics (console: audioDiag): tells a server/network stall (maxReadMs) from a browser stall (maxProcMs)
     const diag = window.audioDiag = { since: performance.now(), stream: document.getElementById('scopeRateText').textContent,
       underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0,
-      engine: player ? 'worklet' : 'buffers', stretches: 0 };
+      engine: player ? 'worklet' : 'buffers', stretches: 0, first: 0, prev: null };
+    diag.first = diag.since;
+    if (rxDiagCarry) {
+      const c = rxDiagCarry, prev = { maxReadMs: Math.max(c.maxReadMs, c.prev ? c.prev.maxReadMs : 0) };
+      for (const k of RX_DIAG_SUMS) prev[k] = c[k] + (c.prev ? c.prev[k] : 0);
+      diag.first = c.first || c.since;
+      diag.prev = prev;
+      rxDiagCarry = null;
+    }
     // Measured stream rate (frames received per second of wall time, from the first frame): if it is
     // below the nominal rate, samples are lost before the browser and the playout delay drains slowly.
     let rxFrames = 0, rxT0 = 0, rxCtx0 = 0;
@@ -593,6 +605,7 @@ function scheduleReconnect() {
       }
       console.log('Reconnecting audio stream...');
       rxReconnects.count++;
+      if (window.audioDiag && !rxDiagCarry) rxDiagCarry = window.audioDiag;
       start();
     }
   }, 500);
@@ -600,6 +613,7 @@ function scheduleReconnect() {
 
 function stop() {
   isUserStopped = true;
+  rxDiagCarry = null;
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
   closePlaybackElement();
