@@ -1477,7 +1477,7 @@ the list reloads.
 
 ### CW keyer (board side)
 
-The page's CW keyer (paddles and macros; the panel comes in the next update) keys the radio through the **DTR or
+The page's CW keyer (paddles and macros, below) keys the radio through the **DTR or
 RTS line of the radio's Standard COM Port**, the second port of the radio's USB serial chip. The page's keyer times each
 element (dot or dash) and sends whole elements over the authenticated TX WebSocket; the board plays them 200 ms
 (100–450 ms) after the first one arrives, so Wi-Fi or mobile network jitter below that delay does not change the
@@ -1505,6 +1505,34 @@ SWR / power readings missing, CAT or USB lost, mode no longer CW. PC KEYING and 
 between overs and checked when an over starts. A key-down
 longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
 TX time left or than 512 elements.
+
+### CW keyer panel (paddles and macros)
+
+Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
+board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
+Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
+middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
+(200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
+M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → FT8) and `{rig}` the radio.
+
+```
+[ M1 ] [ M2 ] [ M3 ] [ M4 ]
+[    DIT     ] [    DAH    ]
+[ M5 ] [ M6 ] [ M7 ] [ M8 ]
+[ free text ........ ][SEND]
+[ ] Training  [STOP]  [-] 20 WPM [+]  To [     ]
+```
+
+- Transmitting needs **Authorize TX** in the TX panel (TX password), as voice and FT8 do. **Training** runs the
+  keyer, macros and sidetone without transmitting.
+- Paddles: touch (several fingers for a squeeze), the mouse, or **Ctrl left / Ctrl right** on a PC (USB paddle
+  adapters send these). Touching a paddle during a macro stops the macro.
+- **STOP** empties the board's queue and raises the keying line at once.
+- The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
+- The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
+  left, elements that arrived late, and SWR. A refusal from the board (BK-IN off, not in CW, PC KEYING OFF, …)
+  is shown under the panel and stops a macro.
 
 ## Input validation and build settings
 

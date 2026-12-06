@@ -8,3 +8,5 @@ out=$(mktemp -d)
 trap 'rm -rf "$out"' EXIT
 cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -I"$here/../../main" "$here/test_cw_keyer.c" "$here/../../main/cw_sched.c" -o "$out/t"
 "$out/t"
+cc -std=c11 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -I"$here/../../main" "$here/test_cw_cfg.c" "$here/../../main/cw_cfg.c" -o "$out/c"
+"$out/c"

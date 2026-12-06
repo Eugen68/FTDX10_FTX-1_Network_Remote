@@ -59,6 +59,7 @@
       <button type="button" role="tab" data-tab="ft8">FT8</button>
       <button type="button" role="tab" data-tab="decoders">Decoders &amp; Log</button>
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
+      <button type="button" role="tab" data-tab="cw">TX / CW</button>
       <button type="button" role="tab" data-tab="network">Network</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
@@ -77,6 +78,48 @@
     </div>
     <div class="settings-pane" data-pane="tx" role="tabpanel" hidden>
       <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
+    </div>
+    <div class="settings-pane" data-pane="cw" role="tabpanel" hidden>
+      <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
+      <form id="cwkForm" class="cwk-form" autocomplete="off">
+        <div class="settings-row">
+          <label>Speed <input name="wpm" type="number" min="10" max="35" step="1" required> WPM</label>
+          <label>Keyer <select name="mode"><option value="A">Iambic A</option><option value="B">Iambic B</option>
+            <option value="S">Straight key</option></select></label>
+          <label><input name="rev" type="checkbox"> Paddles reversed</label>
+        </div>
+        <div class="settings-row">
+          <label title="The line of the radio's Standard COM Port that keys it. Auto follows the radio's PC KEYING menu (CW SETTING)">Keying line
+            <select name="line"><option value="auto">Auto (PC KEYING)</option><option value="dtr">DTR</option><option value="rts">RTS</option></select></label>
+          <label title="The board plays the CW this long after the first element arrives, so Wi-Fi or mobile network jitter does not change it. More for a slow link or a straight key">Delay
+            <input name="delay" type="number" min="100" max="450" step="50" required> ms</label>
+        </div>
+        <div class="settings-row">
+          <label>Sidetone <input name="pitch" type="number" min="300" max="1000" step="10" required> Hz</label>
+          <label>Volume <input name="vol" type="range" min="0" max="100" step="5"></label>
+        </div>
+        <p class="settings-note">Radio: PC KEYING on DTR or RTS, BK-IN on, mode CW. Macros: {call} = To in the keyer panel (or a call
+          clicked in a decoder), {mycall} = My call (FT8 tab), {rig} = the radio.</p>
+        <div class="cwk-macros-edit">
+          <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="M1 title" autocomplete="off">
+            <input name="x0" maxlength="120" aria-label="M1 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M2</span><input name="t1" maxlength="8" size="6" aria-label="M2 title" autocomplete="off">
+            <input name="x1" maxlength="120" aria-label="M2 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M3</span><input name="t2" maxlength="8" size="6" aria-label="M3 title" autocomplete="off">
+            <input name="x2" maxlength="120" aria-label="M3 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M4</span><input name="t3" maxlength="8" size="6" aria-label="M4 title" autocomplete="off">
+            <input name="x3" maxlength="120" aria-label="M4 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M5</span><input name="t4" maxlength="8" size="6" aria-label="M5 title" autocomplete="off">
+            <input name="x4" maxlength="120" aria-label="M5 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M6</span><input name="t5" maxlength="8" size="6" aria-label="M6 title" autocomplete="off">
+            <input name="x5" maxlength="120" aria-label="M6 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M7</span><input name="t6" maxlength="8" size="6" aria-label="M7 title" autocomplete="off">
+            <input name="x6" maxlength="120" aria-label="M7 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M8</span><input name="t7" maxlength="8" size="6" aria-label="M8 title" autocomplete="off">
+            <input name="x7" maxlength="120" aria-label="M8 text" autocomplete="off" spellcheck="false"></div>
+        </div>
+        <output id="cwkSaved" class="settings-note" role="status"></output>
+      </form>
     </div>
     <div class="settings-pane" data-pane="network" role="tabpanel" hidden>
       <form id="netForm" class="net-form" autocomplete="off">
@@ -628,6 +671,22 @@
           </table>
         </div>
       </details>
+      <!-- CW keyer (cwkeyer.js): shown from Settings → TX / CW, with TX enabled on the board -->
+      <details class="rx-sec cwk-sec" data-sec="cwKey" id="cwKeySec" open hidden>
+        <summary class="button-group-label rx-sec-sum">CW KEYER <span id="cwkState" class="qso-log-count"></span></summary>
+        <div class="cwk-macros"><button type="button" class="ft8-btn" data-cwk-macro="0">M1</button><button type="button" class="ft8-btn" data-cwk-macro="1">M2</button><button type="button" class="ft8-btn" data-cwk-macro="2">M3</button><button type="button" class="ft8-btn" data-cwk-macro="3">M4</button></div>
+        <div class="cwk-paddles"><button type="button" class="cwk-paddle" id="cwkDit">DIT</button><button type="button" class="cwk-paddle" id="cwkDah">DAH</button></div>
+        <div class="cwk-macros"><button type="button" class="ft8-btn" data-cwk-macro="4">M5</button><button type="button" class="ft8-btn" data-cwk-macro="5">M6</button><button type="button" class="ft8-btn" data-cwk-macro="6">M7</button><button type="button" class="ft8-btn" data-cwk-macro="7">M8</button></div>
+        <div class="cwk-row"><input id="cwkText" maxlength="120" placeholder="free text" aria-label="Free text to send" autocomplete="off" spellcheck="false" autocapitalize="characters">
+          <button type="button" class="ft8-btn" id="cwkSend">SEND</button></div>
+        <div class="cwk-row">
+          <label title="Keyer, macros and sidetone without transmitting"><input type="checkbox" id="cwkTraining"> Training</label>
+          <button type="button" class="ft8-btn cwk-stop" id="cwkStopBtn">STOP</button>
+          <button type="button" class="ft8-btn" id="cwkSlower" aria-label="Slower">−</button><output id="cwkWpm">20 WPM</output><button type="button" class="ft8-btn" id="cwkFaster" aria-label="Faster">+</button>
+          <label>To <input id="cwkCall" size="9" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+        </div>
+        <output id="cwkInfo" class="cwk-info" role="status"></output>
+      </details>
     </div>
 
     <!-- RIGHT: SUB Controls Card -->
@@ -1044,6 +1103,7 @@
 <!-- #include js/boardlog.js -->
 <!-- #include js/hamnoise.js -->
 <!-- #include js/mobile.js -->
+<!-- #include js/cwkeyer.js -->
 </script>
 <script type="text/plain" id="ft8-worker-src">
 <!-- #include workers/ft8_worker.js -->
