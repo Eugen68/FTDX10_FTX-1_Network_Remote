@@ -866,6 +866,9 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
 - **WSJT-X / JTDX / MSHV** (versions with TCI): Radio = **TCI Client RX1**, server `ws://<board-IPv4>:40001`; Audio
   input and output = TCI. They read and set the frequency and mode; with TCI transmit on they transmit too (PTT
   method CAT, mode DATA-USB with DATA MOD SOURCE = USB). With it off, use the page's FT8 to transmit.
+  The board answers the way these programs expect: AUDIO_START / AUDIO_STOP are echoed (without it they stop with
+  "TCI Audio could not be switched on"), DRIVE in the TCI 1.x form (`drive:50;`) is accepted and answered in that
+  form, and their TX audio blocks are read by the header's length, with an unset channel count taken as stereo.
 - **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 

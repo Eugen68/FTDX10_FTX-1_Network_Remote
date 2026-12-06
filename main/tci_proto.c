@@ -318,16 +318,21 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
         }
         EMIT("%s:0,%s;", n, tf(trx ? st->tx : st->tune));
     } else if (!strcmp(n, "drive") || !strcmp(n, "tune_drive")) {
-        // One power setting (the radio's PC): TUNE_DRIVE answers it, only DRIVE sets it
-        if (!rx0(c)) return;
-        if (n[0] == 'd' && c->argc >= 2 && st->tx_allowed && !read_only && tci_arg_int(c->arg[1], &v) && v >= 0 &&
-            v <= 100) {
+        // One power setting (the radio's PC): TUNE_DRIVE answers it, only DRIVE sets it. JTDX and WSJT-X Improved
+        // send the TCI 1.x form without the receiver (DRIVE:50;) and read the answer's first argument: they get it
+        // in that form. DRIVE:0; stays the 2.0 query of receiver 0.
+        const bool v1 = c->argc == 1 && strcmp(c->arg[0], "0");
+        if (!v1 && !rx0(c)) return;
+        const char *value = v1 ? c->arg[0] : c->argc >= 2 ? c->arg[1] : NULL;
+        if (n[0] == 'd' && value && st->tx_allowed && !read_only && tci_arg_int(value, &v) && v >= 0 && v <= 100) {
             act->kind = TCI_ACT_DRIVE;
             act->percent = (uint8_t)v;
-            EMIT("drive:0,%d;", (int)v);
+            if (v1) EMIT("drive:%d;", (int)v);
+            else EMIT("drive:0,%d;", (int)v);
             return;
         }
-        if (st->drive >= 0) EMIT("%s:0,%d;", n, st->drive);
+        if (st->drive >= 0 && v1) EMIT("%s:%d;", n, st->drive);
+        else if (st->drive >= 0) EMIT("%s:0,%d;", n, st->drive);
     } else if (!strcmp(n, "tx_enable")) {
         if (!rx0(c)) return;
         EMIT("tx_enable:0,%s;", tf(st->tx_allowed));
@@ -369,6 +374,8 @@ void tci_handle(const tci_cmd_t *c, const tci_state_t *st, tci_client_t *cl, boo
         act->kind = TCI_ACT_AUDIO;
         act->on = n[6] == 's' && n[7] == 't' && n[8] == 'a';   // "audio_start"
         cl->audio = act->on;
+        // Echoed: JTDX and WSJT-X Improved wait for it ("TCI Audio could not be switched on" without it)
+        EMIT("%s:0;", n);
     } else if (!strcmp(n, "rx_sensors_enable")) {
         if (c->argc >= 1) cl->sensors = tci_arg_bool(c->arg[0]);
         if (c->argc >= 2 && tci_arg_int(c->arg[1], &v)) cl->sensors_ms = v < 30 ? 30 : v > 1000 ? 1000 : (uint16_t)v;
@@ -560,13 +567,19 @@ int tci_txconv_block(tci_txconv_t *c, const uint8_t *msg, size_t len, tci_frame_
 {
     if (len < TCI_HEADER_BYTES) return -1;
     if (get32(msg + 24) != TCI_STREAM_TX_AUDIO) return 0;
-    const uint32_t rate = get32(msg + 4), format = get32(msg + 8), channels = get32(msg + 28);
-    if ((rate != 8000 && rate != 12000 && rate != 24000 && rate != 48000) || format > TCI_FLOAT32 || channels < 1 ||
-        channels > 2) {
-        return -1;
-    }
+    const uint32_t rate = get32(msg + 4), format = get32(msg + 8), length = get32(msg + 20);
+    uint32_t channels = get32(msg + 28);
+    // JTDX and WSJT-X Improved leave the channels field unset (0, or what was in the buffer): stereo, the stream default
+    if (channels < 1 || channels > 2) channels = 2;
+    if ((rate != 8000 && rate != 12000 && rate != 24000 && rate != 48000) || format > TCI_FLOAT32) return -1;
     const unsigned frame_bytes = tci_sample_bytes(format) * channels;
-    const size_t payload = len - TCI_HEADER_BYTES;
+    // The header's length (samples of all channels) counts, not the message size: JTDX sends a buffer twice as big
+    size_t payload = len - TCI_HEADER_BYTES;
+    if (length) {
+        const size_t want = (size_t)length * tci_sample_bytes(format);
+        if (want > payload) return -1;
+        payload = want;
+    }
     if (payload % frame_bytes) return -1;
     if (c->rate != rate) {
         // A new stream or a new rate: start over (the partial frame goes)

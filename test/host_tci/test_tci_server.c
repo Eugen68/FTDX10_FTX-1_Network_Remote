@@ -291,7 +291,7 @@ static void test_audio_tx(void)
     b[24] = TCI_STREAM_RX_AUDIO;
     send_bin(10, HTTPD_WS_TYPE_BINARY, b, len);
     b[24] = TCI_STREAM_TX_AUDIO;
-    b[28] = 7;   // channels
+    b[4] = 0x44; b[5] = 0xAC; b[6] = 0; b[7] = 0;   // 44100 Hz
     send_bin(10, HTTPD_WS_TYPE_BINARY, b, len);
     assert(s_heartbeats == 10);
     // Pongs and text do not keep TCI audio alive: only its audio does

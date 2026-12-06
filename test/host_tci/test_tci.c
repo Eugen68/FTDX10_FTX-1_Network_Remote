@@ -200,9 +200,9 @@ static void test_handle(void)
     handle("audio_stream_samples:333", &st, &cl, false, &a, &s);
     assert(tci_client_length(&cl) == 333);
     handle("audio_start:0", &st, &cl, false, &a, &s);
-    assert(a.kind == TCI_ACT_AUDIO && a.on && cl.audio);
+    assert(a.kind == TCI_ACT_AUDIO && a.on && cl.audio && !strcmp(s.text, "audio_start:0;"));
     handle("audio_stop:0", &st, &cl, false, &a, &s);
-    assert(a.kind == TCI_ACT_AUDIO && !a.on && !cl.audio);
+    assert(a.kind == TCI_ACT_AUDIO && !a.on && !cl.audio && !strcmp(s.text, "audio_stop:0;"));
     handle("rx_sensors_enable:true,5", &st, &cl, false, &a, &s);
     assert(cl.sensors && cl.sensors_ms == 30);
     handle("iq_start:0", &st, &cl, false, &a, &s);
@@ -352,12 +352,64 @@ static void test_tx_audio(void)
     for (int i = 0; i < TCI_TX_FRAME; ++i) assert(tx_out[i] >= -32768 && tx_out[i] <= 32767);
 }
 
+/** JTDX / WSJT-X Improved (TCITransceiver.cpp), as they talk to an SDR: replayed here command by command */
+static void test_jtdx(void)
+{
+    tci_state_t st = radio();
+    st.tx_allowed = true;
+    tci_client_t cl;
+    tci_client_defaults(&cl);
+    tci_action_t a;
+    sink_t s;
+    // They never set the audio format: the defaults must be what they assume (48 kHz, float32, stereo)
+    assert(cl.rate == 48000 && cl.format == TCI_FLOAT32 && cl.channels == 2);
+    // do_start: audio_start:<rx>; then it waits 500 ms for audio_start:<rx>; back, else "TCI Audio could not be
+    // switched on"
+    handle("audio_start:0", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_AUDIO && a.on && !strcmp(s.text, "audio_start:0;"));
+    handle("smeter:0,0", &st, &cl, false, &a, &s);
+    handle("drive:50", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_DRIVE && a.percent == 50 && !strcmp(s.text, "drive:50;"));
+    handle("modulation:0,DIGU", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_MODE);
+    handle("trx:0,true,tci", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && a.on && a.tci_audio);
+    // Its TX block answers a TX_CHRONO: receiver, rate, format, length copied, type 2; the channels field is left
+    // unset and the message is twice the length (length * 2 floats), the second half not written
+    static uint8_t b[TCI_HEADER_BYTES + 2 * 2048 * 4];
+    static tci_txconv_t c;
+    tci_txconv_reset(&c);
+    tx_frames = 0;
+    unsigned phase = 0;
+    for (int k = 0; k < 10; ++k) {
+        const size_t len = tx_block(b, 48000, TCI_FLOAT32, 2, 960, &phase, 16000);
+        memset(b + 28, 0, 4);   // channels unset
+        for (size_t i = len; i < len + 1920 * 4; i += 4) {
+            const float junk = 1e9f;
+            memcpy(b + i, &junk, 4);
+        }
+        assert(tci_txconv_block(&c, b, len + 1920 * 4, tx_sink, NULL) == 960);
+    }
+    assert(tx_frames >= 9 && tx_frames <= 10);
+    int peak = 0;
+    for (int i = 2 * TCI_TX_FRAME; i < 8 * TCI_TX_FRAME; ++i) peak = abs(tx_out[i]) > peak ? abs(tx_out[i]) : peak;
+    assert(peak > 15000 && peak < 16800);   // the tone, not the junk past the length
+    // A length beyond the message is refused
+    const size_t len = tx_block(b, 48000, TCI_FLOAT32, 2, 960, &phase, 16000);
+    assert(tci_txconv_block(&c, b, len - 8, tx_sink, NULL) == -1);
+    handle("trx:0,false", &st, &cl, false, &a, &s);
+    assert(a.kind == TCI_ACT_TRX && !a.on);
+    handle("audio_stop:0", &st, &cl, false, &a, &s);
+    assert(!strcmp(s.text, "audio_stop:0;"));
+}
+
 int main(void)
 {
     test_parse();
     test_state();
     test_handle();
     test_audio();
+    test_jtdx();
     test_tx_audio();
     test_tx_enable_push();
     printf("host_tci: OK\n");
