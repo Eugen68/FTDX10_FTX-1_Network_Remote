@@ -209,7 +209,7 @@ function cwkApplyCfg() {
   cwkMacroBtns.forEach((btn) => {
     const i = Number(btn.dataset.cwkMacro);
     btn.textContent = cwkCfg.macros[i].t || `M${i + 1}`;
-    btn.title = cwkCfg.macros[i].x;
+    btn.title = cwkMacroTitle(cwkCfg.macros[i].x);
     btn.disabled = !cwkCfg.macros[i].x;
   });
   if (cwkForm && !cwkForm.contains(document.activeElement)) cwkFillForm();
@@ -362,6 +362,14 @@ function cwkExpand(text) {
   return String(text).replace(/\{mycall\}/gi, decMyCall()).replace(/\{call\}/gi, call)
     .replace(/\{rig\}/gi, (lastCatState?.rig || '').replace('-', ''));
 }
+// A macro button's tooltip: the text with {mycall}, {call} and {rig} filled in where they are known
+// (My call in Settings, the To field, the radio); an unknown one stays as written
+function cwkMacroTitle(text) {
+  const fill = (value) => (match) => value || match;
+  return String(text).replace(/\{mycall\}/gi, fill(decMyCall()))
+    .replace(/\{call\}/gi, fill(cwkCall.value.trim().toUpperCase()))
+    .replace(/\{rig\}/gi, fill((lastCatState?.rig || '').replace('-', '')));
+}
 function cwkSendText(text) {
   if (!cwkCfg) return;
   if (/\{call\}/i.test(text) && !cwkCall.value.trim()) { cwkInfo.textContent = 'Enter the call (To) first'; return; }
@@ -454,9 +462,15 @@ function cwkBindPaddle(btn, side) {
 }
 cwkBindPaddle(cwkDit, 'L');
 cwkBindPaddle(cwkDah, 'R');
-cwkMacroBtns.forEach((btn) => btn.addEventListener('click', () => {
-  if (cwkCfg) cwkSendText(cwkCfg.macros[Number(btn.dataset.cwkMacro)].x);
-}));
+cwkMacroBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (cwkCfg) cwkSendText(cwkCfg.macros[Number(btn.dataset.cwkMacro)].x);
+  });
+  // My call, the To field or the radio may have changed since: the tooltip is filled again when it is about to show
+  const retitle = () => { if (cwkCfg) btn.title = cwkMacroTitle(cwkCfg.macros[Number(btn.dataset.cwkMacro)].x); };
+  btn.addEventListener('pointerenter', retitle);
+  btn.addEventListener('focus', retitle);
+});
 document.getElementById('cwkSend').addEventListener('click', () => cwkSendText(cwkText.value));
 cwkText.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cwkSendText(cwkText.value); } });
 document.getElementById('cwkStopBtn').addEventListener('click', () => cwkStop('Stopped'));

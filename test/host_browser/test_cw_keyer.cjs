@@ -111,6 +111,15 @@ function parseFrame(buf) {
   assert.equal(await page.textContent('[data-cwk-macro="0"]'), 'CQ');
   assert.equal(await page.textContent('[data-cwk-macro="3"]'), 'M4');
   assert.equal(await page.isDisabled('[data-cwk-macro="3"]'), true, 'an empty macro is off');
+  // Macro tooltips: {mycall} / {call} filled in when known, left as written otherwise
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), '{call} DE {mycall} UR 599 K');
+  await page.evaluate(() => { ft8Tx.Call.value = 'yo9va'; document.getElementById('cwkCall').value = 'dl1abc'; });
+  await page.dispatchEvent('[data-cwk-macro="1"]', 'pointerenter');
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), 'DL1ABC DE YO9VA UR 599 K',
+    'the tooltip shows My call and the To call');
+  await page.evaluate(() => { ft8Tx.Call.value = ''; document.getElementById('cwkCall').value = ''; });
+  await page.dispatchEvent('[data-cwk-macro="1"]', 'focus');
+  assert.equal(await page.getAttribute('[data-cwk-macro="1"]', 'title'), '{call} DE {mycall} UR 599 K');
   // Training: the keyer runs, nothing is sent
   await page.check('#cwkTraining');
   await page.dispatchEvent('#cwkDit', 'pointerdown', { pointerId: 1, button: 0 });
@@ -264,5 +273,5 @@ function parseFrame(buf) {
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings, on-screen paddles) browser test passed');
+  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings, on-screen paddles, macro tooltips) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });

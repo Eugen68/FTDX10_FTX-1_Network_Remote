@@ -1515,6 +1515,7 @@ middle of each element, so a finger lifted late does not turn A into R) / Straig
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Settings → FT8) and `{rig}` the radio.
+A macro button's tooltip shows its text with these filled in where they are known.
 
 ```
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]
