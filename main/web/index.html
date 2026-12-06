@@ -81,6 +81,7 @@
     </div>
     <div class="settings-pane" data-pane="cw" role="tabpanel" hidden>
       <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
+      <label class="settings-item" title="DIT / DAH buttons on the screen. By default shown on a touch screen (phone, tablet) and hidden on a PC, where Ctrl left / right (or a USB paddle adapter) key. Kept in this browser"><input type="checkbox" id="cwkPaddlesShown"> On-screen paddles (this browser)</label>
       <form id="cwkForm" class="cwk-form" autocomplete="off">
         <div class="settings-row">
           <label>Speed <input name="wpm" type="number" min="10" max="35" step="1" required> WPM</label>
@@ -675,7 +676,7 @@
       <details class="rx-sec cwk-sec" data-sec="cwKey" id="cwKeySec" open hidden>
         <summary class="button-group-label rx-sec-sum">CW KEYER <span id="cwkState" class="qso-log-count"></span></summary>
         <div class="cwk-macros"><button type="button" class="ft8-btn" data-cwk-macro="0">M1</button><button type="button" class="ft8-btn" data-cwk-macro="1">M2</button><button type="button" class="ft8-btn" data-cwk-macro="2">M3</button><button type="button" class="ft8-btn" data-cwk-macro="3">M4</button></div>
-        <div class="cwk-paddles"><button type="button" class="cwk-paddle" id="cwkDit">DIT</button><button type="button" class="cwk-paddle" id="cwkDah">DAH</button></div>
+        <div class="cwk-paddles" id="cwkPaddles"><button type="button" class="cwk-paddle" id="cwkDit">DIT</button><button type="button" class="cwk-paddle" id="cwkDah">DAH</button></div>
         <div class="cwk-macros"><button type="button" class="ft8-btn" data-cwk-macro="4">M5</button><button type="button" class="ft8-btn" data-cwk-macro="5">M6</button><button type="button" class="ft8-btn" data-cwk-macro="6">M7</button><button type="button" class="ft8-btn" data-cwk-macro="7">M8</button></div>
         <div class="cwk-row"><input id="cwkText" maxlength="120" placeholder="free text" aria-label="Free text to send" autocomplete="off" spellcheck="false" autocapitalize="characters">
           <button type="button" class="ft8-btn" id="cwkSend">SEND</button></div>

@@ -1007,6 +1007,7 @@
   .cwk-macros, .cwk-row { display: flex; flex-wrap: wrap; align-items: center; gap: .3rem; margin: .3rem 0; font-size: .7rem; color: #cbd5e1; }
   .cwk-macros .ft8-btn { flex: 1 1 0; min-width: 3.5rem; padding: .35rem .2rem; font-size: .7rem; }
   .cwk-paddles { display: flex; gap: .5rem; }
+  .cwk-paddles[hidden] { display: none; }
   .cwk-paddle { flex: 1 1 0; height: 7rem; font-size: 1.1rem; font-weight: 700; letter-spacing: .1em; color: #e2e8f0;
                 background: #1e293b; border: 2px solid #334155; border-radius: 10px; touch-action: none; user-select: none;
                 -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }

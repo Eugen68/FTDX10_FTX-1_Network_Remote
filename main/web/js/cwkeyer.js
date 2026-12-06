@@ -190,6 +190,8 @@ const cwkCall = document.getElementById('cwkCall');
 const cwkTraining = document.getElementById('cwkTraining');
 const cwkWpmOut = document.getElementById('cwkWpm');
 const cwkPanelBox = document.getElementById('cwkPanelShown');
+const cwkPaddlesBox = document.getElementById('cwkPaddlesShown');
+const cwkPaddlesRow = document.getElementById('cwkPaddles');
 const cwkForm = document.getElementById('cwkForm');
 const cwkMacroBtns = [...document.querySelectorAll('[data-cwk-macro]')];
 
@@ -484,6 +486,26 @@ window.addEventListener('keydown', (e) => cwkKey(e, true));
 window.addEventListener('keyup', (e) => cwkKey(e, false));
 window.addEventListener('blur', () => { if (cwkKeyer.left || cwkKeyer.right) { cwkKeyer.release(); cwkSchedule(); } });
 window.addEventListener('pagehide', () => { if (cwkBusy()) cwkStop(); });
+
+// On-screen paddles: shown by default on a touch screen, hidden on a PC (Ctrl left / right key there).
+// A choice made in Settings → TX / CW is kept in this browser only (a phone and a PC differ).
+function cwkPaddlesDefault() {
+  try { return window.matchMedia('(pointer: coarse)').matches; } catch (e) { return true; }
+}
+function cwkPaddlesApply() {
+  let saved = null;
+  try { saved = localStorage.getItem('cwkPaddles'); } catch (e) { /* storage blocked: the default */ }
+  const shown = saved === '1' ? true : saved === '0' ? false : cwkPaddlesDefault();
+  cwkPaddlesBox.checked = shown;
+  if (!shown && (cwkKeyer.left || cwkKeyer.right)) { cwkKeyer.release(); cwkSchedule(); }
+  cwkPaddlesRow.hidden = !shown;
+}
+cwkPaddlesBox.addEventListener('change', () => {
+  try { localStorage.setItem('cwkPaddles', cwkPaddlesBox.checked ? '1' : '0'); } catch (e) { /* this session only */ }
+  cwkPaddlesRow.hidden = !cwkPaddlesBox.checked;
+  cwkPaddlesApply();
+});
+cwkPaddlesApply();
 
 // ---- Settings → TX / CW: the panel check box (first in the tab) and the keyer settings ----
 cwkPanelBox.addEventListener('change', () => {
