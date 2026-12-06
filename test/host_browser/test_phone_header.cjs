@@ -9,8 +9,9 @@ const html = require('../page.cjs');
 (async () => {
   const browser = await chromium.launch({ headless: true });
   const errors = [];
-  const look = async (width, height) => {
-    const page = await browser.newPage({ viewport: { width, height } });
+  const look = async (width, height, touch = false) => {
+    const ctx = await browser.newContext({ viewport: { width, height }, hasTouch: touch, isMobile: touch });
+    const page = await ctx.newPage();
     page.on('pageerror', e => errors.push(e.message));
     await page.route('**/*', route => {
       const url = new URL(route.request().url());
@@ -29,6 +30,9 @@ const html = require('../page.cjs');
         title: box('brandTitle'), leds: document.querySelector('.led-group').getBoundingClientRect(),
         reboot: box('btnReboot'), settings: box('btnSettings'), mobile: box('btnMobile'),
         wordsShown: words.map(w => getComputedStyle(w).display !== 'none'),
+        titleRight: box('brandTitle').right, ledsLeft: document.querySelector('.led-group').getBoundingClientRect().left,
+        settingsRight: box('btnSettings').right, width: window.innerWidth,
+        more: getComputedStyle(document.querySelector('.brand-more')).display !== 'none',
         settingsName: document.getElementById('btnSettings').getAttribute('aria-label'),
         mobileName: document.getElementById('btnMobile').getAttribute('aria-label'),
         scroll: document.documentElement.scrollWidth - window.innerWidth,
@@ -39,13 +43,16 @@ const html = require('../page.cjs');
     // The Settings button still opens the dialog
     await page.click('#btnSettings');
     r.dialog = await page.evaluate(() => document.querySelector('dialog.settings-dlg').open);
-    await page.close();
+    await ctx.close();
     return r;
   };
 
-  for (const w of [360, 412]) {
-    const p = await look(w, 900);
+  for (const [w, h, touch] of [[360, 900, true], [384, 800, true], [412, 900, true], [915, 412, true]]) {
+    const p = await look(w, h, touch);
+    assert.ok(p.titleRight <= p.ledsLeft, `${w} px: the title does not run into the LEDs (${p.titleRight} > ${p.ledsLeft})`);
+    assert.equal(p.more, w > 680, `${w} px: "Network Remote" only when there is room`);
     assert.ok(p.header < 100, `${w} px: the header is compact (${p.header} px)`);
+    assert.ok(p.settingsRight <= p.width, `${w} px: Settings on the screen`);
     assert.ok(p.title.height <= p.titleLine + 1, `${w} px: the title on one line (${p.title.height} px)`);
     assert.ok(Math.abs((p.leds.top + p.leds.bottom) / 2 - (p.title.top + p.title.bottom) / 2) < 16, `${w} px: the LEDs beside the title`);
     assert.ok(p.reboot.top >= p.title.bottom, `${w} px: the buttons below the title`);
@@ -57,6 +64,11 @@ const html = require('../page.cjs');
     assert.equal(p.scroll, 0, `${w} px: no sideways scroll`);
     assert.equal(p.dialog, true, 'the ⚙ button opens Settings');
   }
+  // A narrow PC window: the buttons wrap under the title, nothing off the screen
+  const m = await look(900, 700);
+  assert.deepEqual(m.wordsShown, [true, true]);
+  assert.ok(m.settingsRight <= m.width && m.scroll === 0, 'narrow window: Settings on the screen, no sideways scroll');
+  assert.ok(m.title.height <= m.titleLine + 1, 'narrow window: the title on one line');
   const d = await look(1280, 900);
   assert.deepEqual(d.wordsShown, [true, true], 'wide screen: the words MOBILE and SETTINGS');
   assert.equal(d.dialog, true);
