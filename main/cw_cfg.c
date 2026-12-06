@@ -1,0 +1,166 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#include "cw_cfg.h"
+#include <stdio.h>
+#include <string.h>
+
+// Defaults after the owner's Android app (Yaesu-FTX1-CAT-Control), with {mycall} in place of a fixed call
+static const char *const s_titles[CW_CFG_MACROS] = {"CQ", "RST", "73", "NAME", "RIG", "WX", "QSL", "TNX"};
+static const char *const s_texts[CW_CFG_MACROS] = {
+    "CQ CQ CQ DE {mycall} {mycall} K",
+    "{call} DE {mycall} UR RST 599 599 = BTU {call} DE {mycall} K",
+    "73 GL SK DE {mycall} SK",
+    "NAME IS OP QTH IS HOME = BTU DE {mycall} K",
+    "MY RIG IS YAESU {rig} = BTU DE {mycall} K",
+    "WX HERE IS SUNNY TEMP 25C K",
+    "PSE QSL ON LOTW = K",
+    "TNX FOR QSO BI BI DE {mycall} SK",
+};
+
+void cw_cfg_defaults(cw_cfg_t *cfg)
+{
+    *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50};
+    for (int i = 0; i < CW_CFG_MACROS; i++) {
+        snprintf(cfg->title[i], sizeof(cfg->title[i]), "%s", s_titles[i]);
+        snprintf(cfg->text[i], sizeof(cfg->text[i]), "%s", s_texts[i]);
+    }
+}
+
+static bool text_char(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') ||
+           (c != 0 && strchr(" .,?/=+-'():;@!&{}", c) != NULL);
+}
+
+static void skip_ws(const char **p)
+{
+    while (**p == ' ' || **p == '\t' || **p == '\n' || **p == '\r') ++*p;
+}
+
+static bool expect(const char **p, char c)
+{
+    skip_ws(p);
+    if (**p != c) return false;
+    ++*p;
+    return true;
+}
+
+/** A string of text_char characters only (no escapes are needed or accepted), at most max long */
+static bool parse_string(const char **p, char *out, size_t max)
+{
+    skip_ws(p);
+    if (**p != '"') return false;
+    ++*p;
+    size_t n = 0;
+    while (**p != '"') {
+        if (!text_char(**p) || n == max) return false;
+        out[n++] = *(*p)++;
+    }
+    ++*p;
+    out[n] = '\0';
+    return true;
+}
+
+static bool parse_uint(const char **p, unsigned min, unsigned max, unsigned *out)
+{
+    skip_ws(p);
+    unsigned v = 0;
+    int digits = 0;
+    while (**p >= '0' && **p <= '9') {
+        if (++digits > 5) return false;
+        v = v * 10 + (unsigned)(*(*p)++ - '0');
+    }
+    if (!digits || v < min || v > max) return false;
+    *out = v;
+    return true;
+}
+
+static bool parse_bool(const char **p, bool *out)
+{
+    skip_ws(p);
+    if (strncmp(*p, "true", 4) == 0) { *out = true; *p += 4; return true; }
+    if (strncmp(*p, "false", 5) == 0) { *out = false; *p += 5; return true; }
+    return false;
+}
+
+static bool parse_macros(const char **p, cw_cfg_t *cfg)
+{
+    if (!expect(p, '[')) return false;
+    for (int i = 0; i < CW_CFG_MACROS; i++) {
+        if (i && !expect(p, ',')) return false;
+        char key[4];
+        if (!expect(p, '{') || !parse_string(p, key, 1) || strcmp(key, "t") || !expect(p, ':') ||
+            !parse_string(p, cfg->title[i], CW_CFG_TITLE_MAX) || !expect(p, ',') ||
+            !parse_string(p, key, 1) || strcmp(key, "x") || !expect(p, ':') ||
+            !parse_string(p, cfg->text[i], CW_CFG_TEXT_MAX) || !expect(p, '}')) return false;
+    }
+    return expect(p, ']');
+}
+
+static bool parse_fields(const char *json, cw_cfg_t *cfg)
+{
+    const char *p = json;
+    if (!expect(&p, '{')) return false;
+    skip_ws(&p);
+    if (*p == '}') {   // {}: all defaults
+        ++p;
+        skip_ws(&p);
+        return *p == '\0';
+    }
+    for (unsigned seen = 0;;) {
+        char key[8], word[8];
+        unsigned v, bit;
+        if (!parse_string(&p, key, sizeof(key) - 1) || !expect(&p, ':')) return false;
+        if (!strcmp(key, "panel")) { bit = 1; if (!parse_bool(&p, &cfg->panel)) return false; }
+        else if (!strcmp(key, "wpm")) { bit = 2; if (!parse_uint(&p, 10, 35, &v)) return false; cfg->wpm = (uint8_t)v; }
+        else if (!strcmp(key, "mode")) {
+            bit = 4;
+            if (!parse_string(&p, word, 1) || !word[0] || !strchr("ABS", word[0])) return false;
+            cfg->mode = word[0];
+        } else if (!strcmp(key, "rev")) { bit = 8; if (!parse_bool(&p, &cfg->rev)) return false; }
+        else if (!strcmp(key, "line")) {
+            bit = 16;
+            if (!parse_string(&p, word, 4)) return false;
+            if (!strcmp(word, "auto")) cfg->line = 0;
+            else if (!strcmp(word, "rts")) cfg->line = 1;
+            else if (!strcmp(word, "dtr")) cfg->line = 2;
+            else return false;
+        } else if (!strcmp(key, "delay")) {
+            bit = 32;
+            if (!parse_uint(&p, 100, 450, &v) || v % 50) return false;
+            cfg->delay_ms = (uint16_t)v;
+        } else if (!strcmp(key, "pitch")) { bit = 64; if (!parse_uint(&p, 300, 1000, &v)) return false; cfg->pitch = (uint16_t)v; }
+        else if (!strcmp(key, "vol")) { bit = 128; if (!parse_uint(&p, 0, 100, &v)) return false; cfg->vol = (uint8_t)v; }
+        else if (!strcmp(key, "macros")) { bit = 256; if (!parse_macros(&p, cfg)) return false; }
+        else return false;
+        if (seen & bit) return false;   // a key given twice
+        seen |= bit;
+        skip_ws(&p);
+        if (*p == ',') { ++p; continue; }
+        if (*p != '}') return false;
+        ++p;
+        skip_ws(&p);
+        return *p == '\0';
+    }
+}
+
+bool cw_cfg_parse(const char *json, cw_cfg_t *cfg)
+{
+    cw_cfg_defaults(cfg);
+    if (parse_fields(json, cfg)) return true;
+    cw_cfg_defaults(cfg);
+    return false;
+}
+
+int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size)
+{
+    static const char *const lines[] = {"auto", "rts", "dtr"};
+    int n = snprintf(out, size, "{\"panel\":%s,\"wpm\":%u,\"mode\":\"%c\",\"rev\":%s,\"line\":\"%s\",\"delay\":%u,"
+                     "\"pitch\":%u,\"vol\":%u,\"macros\":[",
+                     cfg->panel ? "true" : "false", cfg->wpm, cfg->mode, cfg->rev ? "true" : "false",
+                     lines[cfg->line > 2 ? 0 : cfg->line], cfg->delay_ms, cfg->pitch, cfg->vol);
+    for (int i = 0; i < CW_CFG_MACROS && n >= 0 && (size_t)n < size; i++) {
+        n += snprintf(out + n, size - n, "%s{\"t\":\"%s\",\"x\":\"%s\"}", i ? "," : "", cfg->title[i], cfg->text[i]);
+    }
+    if (n >= 0 && (size_t)n < size) n += snprintf(out + n, size - n, "]}");
+    return n >= 0 && (size_t)n < size ? n : -1;
+}

@@ -1,0 +1,36 @@
+/* SPDX-License-Identifier: GPL-3.0-only */
+#pragma once
+/*
+ * The web CW keyer's settings (Settings → TX / CW), kept on the board so a phone and a PC share them:
+ * the panel shown, speed, keyer mode, paddles reversed, keying line, playout delay, sidetone, macros M1–M8.
+ * GET / POST /cwcfg; its own NVS entry (the 1 KB UI preferences have no room). No I/O here (test/host_cw_keyer).
+ */
+#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+#define CW_CFG_JSON_BYTES   1600   // largest stored or accepted JSON, including the NUL
+#define CW_CFG_MACROS       8
+#define CW_CFG_TITLE_MAX    8
+#define CW_CFG_TEXT_MAX     120
+
+typedef struct {
+    bool panel;           // the keyer panel under the decoders (Settings → TX / mic)
+    uint8_t wpm;          // 10..35
+    char mode;            // 'A' iambic A, 'B' iambic B, 'S' straight key
+    bool rev;             // paddles swapped
+    uint8_t line;         // 0 Auto (the radio's PC KEYING), 1 RTS, 2 DTR
+    uint16_t delay_ms;    // playout delay 100..450, steps of 50
+    uint16_t pitch;       // sidetone Hz, 300..1000
+    uint8_t vol;          // sidetone volume 0..100
+    char title[CW_CFG_MACROS][CW_CFG_TITLE_MAX + 1];
+    char text[CW_CFG_MACROS][CW_CFG_TEXT_MAX + 1];
+} cw_cfg_t;
+
+void cw_cfg_defaults(cw_cfg_t *cfg);
+/** Parse a whole settings object; keys left out keep their default. False on anything malformed, unknown or out
+ *  of range (then cfg holds the defaults). Macro text: letters, digits, space and . , ? / = + - ' ( ) : ; @ ! &
+ *  { } (for {call}, {mycall}, {rig}). */
+bool cw_cfg_parse(const char *json, cw_cfg_t *cfg);
+/** The settings as JSON. Length, or -1 when it does not fit. */
+int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size);

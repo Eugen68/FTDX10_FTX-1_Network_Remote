@@ -37,6 +37,7 @@
 #include "tx_voice.h"
 #include "cw_key.h"
 #include "cw_sched.h"
+#include "cw_cfg.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
 #include "lwip/sockets.h"
@@ -2109,6 +2110,69 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
     return send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
 }
 
+#define CW_CFG_NAMESPACE "cw_cfg"
+#define CW_CFG_KEY "cfg"
+
+/* GET /cwcfg: the CW keyer's settings and macros (main/cw_cfg.h), defaults when none are stored */
+static esp_err_t cwcfg_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    int n = -1;
+    if (json && cfg) {
+        size_t capacity = CW_CFG_JSON_BYTES;
+        nvs_handle_t handle;
+        bool stored = false;
+        if (nvs_open(CW_CFG_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+            stored = nvs_get_str(handle, CW_CFG_KEY, json, &capacity) == ESP_OK;
+            nvs_close(handle);
+        }
+        if (!stored || !cw_cfg_parse(json, cfg)) cw_cfg_defaults(cfg);
+        n = cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES);
+    }
+    const esp_err_t err = json ? send_json(req, json, n, CW_CFG_JSON_BYTES) : httpd_resp_send_500(req);
+    free(cfg);
+    free(json);
+    return err;
+}
+
+/* POST /cwcfg: the whole settings object, checked, stored normalized in its own NVS entry */
+static esp_err_t cwcfg_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= CW_CFG_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    esp_err_t result;
+    if (!json || !cfg) {
+        result = httpd_resp_send_500(req);
+    } else if (!content_type_is_json(req) || !read_body(req, json, CW_CFG_JSON_BYTES)) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    } else if (!cw_cfg_parse(json, cfg) || cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES) < 0) {
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid CW keyer setting");
+    } else if (flash_write_would_disturb_tx()) {
+        result = send_tx_busy(req);
+    } else {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(CW_CFG_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_str(handle, CW_CFG_KEY, json);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        result = send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+    }
+    free(cfg);
+    free(json);
+    return result;
+}
+
 static esp_err_t send_log_stats(httpd_req_t *req)
 {
     unsigned count;
@@ -2883,7 +2947,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 29;   // the list below, OTA and one spare
+    config.httpd.max_uri_handlers = 31;   // the list below, OTA and one spare
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2913,6 +2977,8 @@ esp_err_t web_server_start(void)
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
+        {.uri = "/cwcfg",      .method = HTTP_GET,  .handler = cwcfg_get_handler},
+        {.uri = "/cwcfg",      .method = HTTP_POST, .handler = cwcfg_post_handler},
         {.uri = "/syslog",     .method = HTTP_GET,  .handler = syslog_handler},
         {.uri = "/syscmd",     .method = HTTP_POST, .handler = syscmd_handler},
         {.uri = "/catlog",     .method = HTTP_GET,  .handler = catlog_handler},

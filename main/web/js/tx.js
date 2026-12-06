@@ -993,7 +993,7 @@ txConnect.addEventListener('click', () => {
     } else if (!txHeartbeat) {
       // pageInterval (audio.js): the heartbeat keeps its pace with the page in the background
       txHeartbeat = pageInterval(() => {
-        sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
+        sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending || cwkBusy() ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
         if (ft8Armed && !txStopping && level !== ft8SentLevel) {
           sendTx({t: 'ft8_level', dbfs: level});
@@ -1007,7 +1007,8 @@ txConnect.addEventListener('click', () => {
     // Quiet only while the radio is (being) keyed. Not for all the time FT8 stays armed: the automatic QSO
     // keeps it armed for minutes, and the ACC scope stream (reopened only when not quiet) and the CAT polls
     // then stopped until Halt. Between our frames the radio receives and the page works as usual.
-    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
+    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending || cwkBusy();
+    cwkTxState(state);
   });
   socket.addEventListener('close', () => {
     clearPageInterval(txHeartbeat);
@@ -1022,6 +1023,7 @@ txConnect.addEventListener('click', () => {
     updateTxControls();
     releasePtt();
     txKeyRequested = txNetworkQuiet = false;
+    cwkTxState(null);
     stopMic();
     muteReceptionForTx(false);
     showTransmitState(false);
@@ -1379,6 +1381,7 @@ function applyRigProfile(d) {
     : 'Set SSB MOD SOURCE to USB or AUTO';
   updateTxControls();
   txPanel.hidden = !d.tx_enabled;
+  cwkApplyCfg();   // the CW keyer panel shows only with TX enabled
   if (txPanel.hidden && txSocket) {
     releasePtt();
     txSocket.close();
