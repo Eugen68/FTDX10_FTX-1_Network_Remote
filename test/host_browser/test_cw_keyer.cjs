@@ -1,7 +1,8 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test: the CW keyer panel (main/web/js/cwkeyer.js). The keyer (iambic A / B, straight key,
 // text to Morse), the binary type-5 frames on the TX WebSocket (paddles, a macro sent ahead in parts, STOP), the
-// heartbeat while keying, a board refusal, and the settings kept on the board (/cwcfg).
+// heartbeat while keying, a board refusal, the settings kept on the board (/cwcfg) and the on-screen paddles
+// shown by default on a touch screen only.
 // The TX WebSocket is mocked. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -240,7 +241,28 @@ function parseFrame(buf) {
   assert.equal(posts.at(-1).panel, false);
   assert.equal(await page.isHidden('#cwKeySec'), true);
 
+  // On-screen paddles: hidden by default on a PC (fine pointer), the choice kept in this browser
+  const paddles = () => page.evaluate(() => [document.getElementById('cwkPaddles').hidden,
+    document.getElementById('cwkPaddlesShown').checked, localStorage.getItem('cwkPaddles')]);
+  assert.deepEqual(await paddles(), [true, false, null], 'no on-screen paddles by default on a PC');
+  await page.evaluate(() => { const b = document.getElementById('cwkPaddlesShown'); b.checked = true; b.dispatchEvent(new Event('change')); });
+  assert.deepEqual(await paddles(), [false, true, '1'], 'paddles shown on request, kept in this browser');
+  await page.reload();
+  await page.waitForFunction(() => document.getElementById('cwkPaddlesShown').checked, null, { timeout: 5000 });
+  assert.equal(await page.evaluate(() => document.getElementById('cwkPaddles').hidden), false, 'the choice survives a reload');
+  // A touch screen shows them by default
+  const phone = await browser.newPage({ viewport: { width: 400, height: 800 }, hasTouch: true, isMobile: true });
+  phone.on('pageerror', e => errors.push(e.message));
+  await phone.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await phone.goto('http://localhost/');
+  assert.deepEqual(await phone.evaluate(() => [document.getElementById('cwkPaddles').hidden,
+    document.getElementById('cwkPaddlesShown').checked]), [false, true], 'on-screen paddles by default on a touch screen');
+
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings) browser test passed');
+  console.log('CW keyer (iambic A / B, straight key, frames, macros, STOP, refusal, settings, on-screen paddles) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });

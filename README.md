@@ -1528,6 +1528,9 @@ clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call (Setting
   keyer, macros and sidetone without transmitting.
 - Paddles: touch (several fingers for a squeeze), the mouse, or **Ctrl left / Ctrl right** on a PC (USB paddle
   adapters send these). Touching a paddle during a macro stops the macro.
+- The on-screen paddles show by default on a touch screen (phone, tablet) and are hidden on a PC, where Ctrl left /
+  Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
+  in that browser only.
 - **STOP** empties the board's queue and raises the keying line at once.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
 - The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
