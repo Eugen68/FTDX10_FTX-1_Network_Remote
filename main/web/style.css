@@ -1280,8 +1280,10 @@
     .scope-header { flex-wrap: wrap; row-gap: .25rem; }
     .scope-spans { flex-wrap: wrap; row-gap: .25rem; }
     .scope-span-btn { min-height: 1.9rem; min-width: 2.2rem; }
-    /* Phone: REC, MUTE, AI NR and the spans on one row, the volume slider under them across the width */
-    .scope-vol { order: 1; flex: 1 1 100%; width: auto; height: 18px; margin: 0; }
+    .scope-vol { width: 90px; height: 18px; }
+    /* Phone, audio scope: REC, MUTE, AI NR and the 1k / 3.5k / 6k buttons on one row, the volume slider under them
+       across the width. The ACC scope (FTDX10) keeps its SPAN drop-down and its layout */
+    .scope-container:not(.acc-on) .scope-vol { order: 1; flex: 1 1 100%; width: auto; margin: 0; }
     .scope-rate-row { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: .3rem; }
     .ft8-header { flex-wrap: wrap; row-gap: .3rem; }
     .ft8-ctrls { flex-wrap: wrap; }

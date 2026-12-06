@@ -45,6 +45,15 @@ const cw = { panel: true, wpm: 20, mode: 'B', rev: false, line: 'auto', delay: 2
       return { spans, vol, row, call: pick('cwkCall'), sec: pick('cwKeySec'), stop: pick('cwkStopBtn'), faster: pick('cwkFaster'),
         m1: box(document.querySelector('[data-cwk-macro="0"]')), scroll: document.documentElement.scrollWidth - window.innerWidth };
     });
+    r.acc = await page.evaluate(() => {
+      const c = document.querySelector('.scope-container');
+      c.classList.add('acc-on');
+      const mid = el => { const b = el.getBoundingClientRect(); return b.top + b.height / 2; };
+      const res = { sameRow: Math.abs(mid(document.getElementById('volMain')) - mid(document.getElementById('btnRecMain'))) <= 4,
+        select: getComputedStyle(document.getElementById('accSpanSel').closest('label')).display !== 'none' };
+      c.classList.remove('acc-on');
+      return res;
+    });
     await ctx.close();
     return r;
   };
@@ -57,6 +66,8 @@ const cw = { panel: true, wpm: 20, mode: 'B', rev: false, line: 'auto', delay: 2
   assert.ok(p.stop.height >= 36 && p.faster.height >= 36 && p.faster.width >= 40, 'STOP, − and + large enough for a finger');
   assert.ok(p.m1.height >= 36, 'the macro buttons large enough for a finger');
   assert.equal(p.scroll, 0, 'no sideways scroll');
+  // The FTDX10's ACC scope keeps its layout: the volume slider in the row beside the SPAN drop-down
+  assert.deepEqual(p.acc, { sameRow: true, select: true }, 'ACC scope: slider beside REC / MUTE / AI NR, SPAN drop-down shown');
 
   // A wide screen keeps its layout: the volume slider in the row, the To field small
   const d = await look({ viewport: { width: 1400, height: 900 } });
