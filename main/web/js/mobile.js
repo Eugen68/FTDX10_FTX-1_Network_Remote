@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Mobile mode (the MOBILE button): less data for mobile networks, remembered in this browser.
-// - Receive audio at 16 kHz, Compressed (ADPCM), LATENCY Auto: 8 KB/s on one receiver, the settings that ran 35
+// - Receive audio at 16 kHz, Compressed (ADPCM), LATENCY Auto with a cushion of at least 0.3 s: 8 KB/s on one receiver, the settings that ran 35
 //   minutes without a gap on 4G. The audio settings in use before are kept and come back when it is turned off.
 // - The ACC scope at ACC_MOBILE_FPS frames a second instead of 25 (22 KB/s down to 4.4 KB/s).
 // - /cat read every SM_POLL_MOBILE_MS instead of every SM_POLL_MS (about 5.5 KB/s down to 2.2 KB/s).
@@ -18,7 +18,6 @@ function mobileSetAudio(a) {
   streamRateSel.value = a.rate;
   streamCodecSel.value = a.codec;
   latencySel.value = a.latency;
-  LAT = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
   try {
     localStorage.setItem(STREAM_RATE_KEY, streamRateSel.value);
     localStorage.setItem(STREAM_CODEC_KEY, streamCodecSel.value);
@@ -44,6 +43,7 @@ function mobileSet(on) {
     try { prev = JSON.parse(localStorage.getItem(MOBILE_PREV_KEY) || 'null'); } catch (e) {}
     if (prev && prev.rate && prev.codec && prev.latency) mobileSetAudio(prev);
   }
+  LAT = latencyProfile();   // Auto keeps at least 0.3 s in Mobile mode (audio.js AUTO_MOBILE)
   try { localStorage.setItem(MOBILE_KEY, mobileMode ? '1' : '0'); } catch (e) {}
   // The ACC scope's frame rate is chosen when its stream opens: open it again
   if (accState.ctrl) { accState.ctrl.abort(); accState.ctrl = null; accManage(); }
@@ -53,4 +53,5 @@ function mobileSet(on) {
 btnMobile.addEventListener('click', () => mobileSet(!mobileMode));
 // Saved on: the audio settings were saved with it; the scope and the polling follow mobileMode from here on
 try { mobileMode = localStorage.getItem(MOBILE_KEY) === '1'; } catch (e) {}
+LAT = latencyProfile();
 mobileShow();

@@ -119,6 +119,13 @@ function fadeIn(buf, rate) {
     for (let i = 0; i < n; i++) x[i] *= i / n;
   }
 }
+// Auto in Mobile mode (mobile.js) keeps at least 0.3 s: on 4G single chunks came up to 0.25 s late while the measured
+// spread held the cushion near 0.16 s, and each one was a gap; 0.15 s more delay does not matter on a phone
+const AUTO_MOBILE = { ...LATENCY_PROFILES.auto, min: 0.30 };
+function latencyProfile() {
+  const p = LATENCY_PROFILES[latencySel.value] || LATENCY_PROFILES.auto;
+  return p.auto && mobileMode ? AUTO_MOBILE : p;
+}
 let LAT = LATENCY_PROFILES.normal;
 const TARGET_DECAY_MS = 30000, TARGET_DECAY = 0.05;
 let playLead = null;       // seconds of audio scheduled ahead of now (for the delay readout), null = idle
