@@ -36,6 +36,10 @@ static void test_urls(void)
     wl_build_url(u, sizeof(u), "https://l.example", "wl2_xyz", WL_EP_RADIO);
     assert(!strcmp(u, "https://l.example/api/v2/radio"));
     assert(wl_build_url(u, 10, "https://l.example", "abc", WL_EP_QSO) < 0);
+    // POST /api/version (v1 only, in the reference since Wavelog 2.0)
+    wl_build_url(u, sizeof(u), "https://l.example/index.php", "abc", WL_EP_VERSION);
+    assert(!strcmp(u, "https://l.example/index.php/api/version"));
+    assert(wl_build_url(u, sizeof(u), "https://l.example", "wl2_xyz", WL_EP_VERSION) < 0);
 }
 
 static void test_json(void)
@@ -45,18 +49,26 @@ static void test_json(void)
     assert(!strcmp(j, "{\"key\":\"k1\",\"station_profile_id\":\"3\",\"type\":\"adif\","
                       "\"string\":\"<CALL:4>YO9X \\\"q\\\"<EOR>\"}"));
     wl_json_qso(j, sizeof(j), "wl2_t", "3", "<CALL:4>YO9X<EOR>", true);
-    assert(!strcmp(j, "{\"station_profile_id\":\"3\",\"import_type\":\"adif\",\"adif\":\"<CALL:4>YO9X<EOR>\","
+    assert(!strcmp(j, "{\"station_profile_id\":3,\"import_type\":\"adif\",\"adif\":\"<CALL:4>YO9X<EOR>\","
                       "\"dryrun\":true}"));
     assert(wl_json_qso(j, 20, "k1", "3", "<CALL:4>YO9X<EOR>", false) < 0);
+    assert(wl_json_qso(j, sizeof(j), "wl2_t", "", "<CALL:4>YO9X<EOR>", false) < 0);   // v2: a number is required
+    assert(wl_json_key(j, sizeof(j), "k\"1") > 0 && !strcmp(j, "{\"key\":\"k\\\"1\"}"));
+    char v[24];
+    assert(wl_version_parse("{\"status\": \"ok\", \"version\": \"2.0.5\"}", v, sizeof(v)) && !strcmp(v, "2.0.5"));
+    assert(!wl_version_parse("{\"status\":\"failed\",\"reason\":\"missing api key\"}", v, sizeof(v)));
 
     wl_radio_t r;
     wl_radio_from_cat(&r, 14074000, 'C', 14080000, '2', false, 10);
     assert(r.freq_hz == 14074000 && !strcmp(r.mode, "PKTUSB") && r.power_w == 10 && r.freq_rx_hz == 0);
-    wl_json_radio(j, sizeof(j), "k1", "FTX-1", &r);
+    wl_json_radio(j, sizeof(j), "k1", "FTX-1", &r, "");
     assert(!strcmp(j, "{\"radio\":\"FTX-1\",\"key\":\"k1\",\"frequency\":14074000,\"mode\":\"PKTUSB\",\"power\":10}"));
+    wl_json_radio(j, sizeof(j), "k1", "FTX-1", &r, "https://trx-remote.local:54321");
+    assert(!strcmp(j, "{\"radio\":\"FTX-1\",\"key\":\"k1\",\"cat_url\":\"https://trx-remote.local:54321\","
+                      "\"frequency\":14074000,\"mode\":\"PKTUSB\",\"power\":10}"));
     wl_radio_from_cat(&r, 7074000, '1', 7080000, '2', true, 0);   // split: TX on SUB
     assert(r.freq_hz == 7080000 && !strcmp(r.mode, "USB") && r.freq_rx_hz == 7074000 && !strcmp(r.mode_rx, "LSB"));
-    wl_json_radio(j, sizeof(j), "wl2_t", "R\\1", &r);
+    wl_json_radio(j, sizeof(j), "wl2_t", "R\\1", &r, "https://x.local:54321");   // v2 cannot set cat_url
     assert(!strcmp(j, "{\"radio\":\"R\\\\1\",\"frequency\":7080000,\"mode\":\"USB\",\"frequency_rx\":7074000,"
                       "\"mode_rx\":\"LSB\"}"));
     wl_json_ws_status(j, sizeof(j), "WLGate", &r, 1700000000123LL);
@@ -89,6 +101,16 @@ static void test_classify(void)
                            true, why, sizeof(why)) == WL_FAIL && !strcmp(why, "Missing scope qso:write"));
     assert(wl_classify_qso(200, "{\"data\":null,\"error\":{\"code\":\"dupe\"}}", true, why, sizeof(why)) == WL_FAIL);
     assert(!strcmp(why, "dupe"));
+    // v2 ADIF import (the reference): 201 with counts; nothing imported is a refusal, a dry run is fine
+    assert(wl_classify_qso(201, "{\"data\":{\"parsed\":1,\"imported\":1,\"skipped\":0,\"messages\":[]},\"meta\":{}}", true,
+                           why, sizeof(why)) == WL_OK);
+    assert(wl_classify_qso(201, "{\"data\":{\"parsed\":1,\"imported\":0,\"skipped\":1,\"messages\":[\"Duplicate for DL1X\"]}}",
+                           true, why, sizeof(why)) == WL_FAIL && !strcmp(why, "Duplicate for DL1X"));
+    assert(wl_classify_qso(201, "{\"data\":{\"parsed\":1,\"imported\":0,\"skipped\":1,\"messages\":[]}}", true, why,
+                           sizeof(why)) == WL_FAIL && strstr(why, "not imported"));
+    assert(wl_classify_qso(200, "{\"data\":{\"dryrun\":true,\"parsed\":1}}", true, why, sizeof(why)) == WL_OK);
+    assert(wl_classify_qso(400, "{\"error\":{\"code\":\"validation_error\",\"message\":\"station_profile_id invalid\"}}",
+                           true, why, sizeof(why)) == WL_FAIL && !strcmp(why, "station_profile_id invalid"));
     assert(wl_classify_other(200, "{}", false, why, sizeof(why)) == WL_OK);
     assert(wl_classify_other(401, "{\"status\":\"failed\",\"reason\":\"missing api key\"}", false, why, sizeof(why)) == WL_FAIL);
     assert(!strcmp(why, "HTTP 401: missing api key"));
@@ -97,7 +119,7 @@ static void test_classify(void)
     assert(wl_format_stations("[{\"station_profile_name\":\"Home\",\"station_callsign\":\"YO9VA\",\"station_id\":\"1\","
                               "\"station_active\":\"1\"},{\"station_profile_name\":\"Portable {x}\",\"station_callsign\":"
                               "\"YO9VA/P\",\"station_id\":\"7\"}]", false, s, sizeof(s)) == 2);
-    assert(!strcmp(s, "1 YO9VA (Home); 7 YO9VA/P (Portable {x})"));
+    assert(!strcmp(s, "1 YO9VA (Home) active; 7 YO9VA/P (Portable {x})"));
     assert(wl_format_stations("{\"data\":[{\"id\":3,\"name\":\"Home\",\"callsign\":\"DL1X\"}],\"error\":null}", true, s,
                               sizeof(s)) == 1);
     assert(!strcmp(s, "3 DL1X (Home)"));
@@ -106,14 +128,16 @@ static void test_classify(void)
     assert(wl_stations_json("[{\"station_profile_name\":\"Home \\\"A\\\"\",\"station_callsign\":\"YO9VA\",\"station_id\":\"1\"},"
                             "{\"station_id\":\"x\"},{\"station_id\":\"12\",\"station_callsign\":\"YO9VA/P\"}]", false, js,
                             sizeof(js)) == 2);
-    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"Home \\\"A\\\"\"},"
-                       "{\"id\":\"12\",\"call\":\"YO9VA/P\",\"name\":\"\"}]"));
-    assert(wl_stations_json("{\"data\":[{\"id\":3,\"name\":\"H\",\"callsign\":\"DL1X\"}],\"error\":null}", true, js,
-                            sizeof(js)) == 1 && !strcmp(js, "[{\"id\":\"3\",\"call\":\"DL1X\",\"name\":\"H\"}]"));
+    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"Home \\\"A\\\"\",\"active\":false},"
+                       "{\"id\":\"12\",\"call\":\"YO9VA/P\",\"name\":\"\",\"active\":false}]"));
+    // v2 station object (the reference): id number, name, callsign, active boolean
+    assert(wl_stations_json("{\"data\":[{\"id\":3,\"uuid\":\"c8\",\"name\":\"H\",\"callsign\":\"DL1X\",\"dxcc\":230,"
+                            "\"active\":true}],\"meta\":{}}", true, js, sizeof(js)) == 1);
+    assert(!strcmp(js, "[{\"id\":\"3\",\"call\":\"DL1X\",\"name\":\"H\",\"active\":true}]"));
     assert(wl_stations_json("[]", false, js, sizeof(js)) == 0 && !strcmp(js, "[]"));
     assert(wl_stations_json("{\"status\":\"failed\"}", false, js, sizeof(js)) < 0);
-    assert(wl_stations_json("[{\"station_id\":\"1\",\"station_callsign\":\"YO9VA\"},{\"station_id\":\"2\"}]", false, js, 40) == 1);
-    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"\"}]"));
+    assert(wl_stations_json("[{\"station_id\":\"1\",\"station_callsign\":\"YO9VA\"},{\"station_id\":\"2\"}]", false, js, 56) == 1);
+    assert(!strcmp(js, "[{\"id\":\"1\",\"call\":\"YO9VA\",\"name\":\"\",\"active\":false}]"));
     {
         // 60 profiles with Wavelog's many fields (an answer of ~30 KB): all of them in a 12 KB list, as on the board
         static char big[64 * 1024], list[12 * 1024];
@@ -130,7 +154,7 @@ static void test_classify(void)
         snprintf(big + n, sizeof(big) - n, "]");
         assert(strlen(big) > 16 * 1024);
         assert(wl_stations_json(big, false, list, sizeof(list)) == 60);
-        assert(strstr(list, "{\"id\":\"60\",\"call\":\"YO9VA/60\",\"name\":\"Profile number 60 with a long name\"}]"));
+        assert(strstr(list, "{\"id\":\"60\",\"call\":\"YO9VA/60\",\"name\":\"Profile number 60 with a long name\",\"active\":false}]"));
     }
     wl_token_missing_scopes("{\"data\":{\"scopes\":[\"station:read\",\"qso:write\"]}}", s, sizeof(s));
     assert(!strcmp(s, "radio:write"));

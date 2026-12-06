@@ -40,6 +40,7 @@ int wl_build_url(char *out, size_t cap, const char *base, const char *key, wl_en
     case WL_EP_RADIO: path = v2 ? "/api/v2/radio" : "/api/radio"; break;
     case WL_EP_STATIONS: path = v2 ? "/api/v2/station" : "/api/station_info/"; break;
     case WL_EP_TOKEN: if (!v2) return -1; path = "/api/v2/token"; break;
+    case WL_EP_VERSION: if (v2) return -1; path = "/api/version"; break;   // v2: only for admin tokens
     default: return -1;
     }
     // The v1 key goes into a path: only URL-safe characters
@@ -106,8 +107,10 @@ int wl_json_qso(char *out, size_t cap, const char *key, const char *station_id, 
     int n = 0;
     if (cap) out[0] = '\0';
     if (wl_key_is_v2(key)) {
+        // v2 wants the id as a number (the v1 reference shows a string)
         put(out, cap, &n, "{\"station_profile_id\":");
-        put_str(out, cap, &n, station_id);
+        if (!station_id[0] || strspn(station_id, "0123456789") != strlen(station_id)) return -1;
+        put(out, cap, &n, station_id);
         put(out, cap, &n, ",\"import_type\":\"adif\",\"adif\":");
         put_str(out, cap, &n, adif);
         if (dryrun) put(out, cap, &n, ",\"dryrun\":true");
@@ -143,7 +146,7 @@ static void put_radio_fields(char *out, size_t cap, int *n, const wl_radio_t *r)
     }
 }
 
-int wl_json_radio(char *out, size_t cap, const char *key, const char *radio, const wl_radio_t *r)
+int wl_json_radio(char *out, size_t cap, const char *key, const char *radio, const wl_radio_t *r, const char *cat_url)
 {
     int n = 0;
     if (cap) out[0] = '\0';
@@ -152,10 +155,34 @@ int wl_json_radio(char *out, size_t cap, const char *key, const char *radio, con
     if (!wl_key_is_v2(key)) {
         put(out, cap, &n, ",\"key\":");
         put_str(out, cap, &n, key);
+        // Where Wavelog's page sends a click-to-QSY (v1 only, Wavelog 2.1.1+; v2 cannot set it)
+        if (cat_url && cat_url[0]) {
+            put(out, cap, &n, ",\"cat_url\":");
+            put_str(out, cap, &n, cat_url);
+        }
     }
     put_radio_fields(out, cap, &n, r);
     put(out, cap, &n, "}");
     return n;
+}
+
+int wl_json_key(char *out, size_t cap, const char *key)
+{
+    int n = 0;
+    if (cap) out[0] = '\0';
+    put(out, cap, &n, "{\"key\":");
+    put_str(out, cap, &n, key);
+    put(out, cap, &n, "}");
+    return n;
+}
+
+bool wl_version_parse(const char *body, char *out, size_t cap)
+{
+    char st[16];
+    out[0] = '\0';
+    const size_t len = strlen(body);
+    if (!wl_json_get(body, len, "status", st, sizeof(st)) || strcmp(st, "ok") != 0) return false;
+    return wl_json_get(body, len, "version", out, cap) && out[0];
 }
 
 int wl_json_ws_status(char *out, size_t cap, const char *radio, const wl_radio_t *r, int64_t timestamp_ms)
@@ -329,8 +356,31 @@ wl_result_t wl_classify_qso(int status, const char *body, bool v2, char *why, si
     if (v2) {
         const char *stop;
         const char *data = find_key(body, strlen(body), "data", &stop);
-        if (data && strncmp(data, "null", 4) != 0) return WL_OK;
-        snprintf(why, why_size, "invalid response");
+        if (!data || !strncmp(data, "null", 4)) {
+            snprintf(why, why_size, "invalid response");
+            return WL_FAIL;
+        }
+        // An ADIF import answers 201 {"data":{"parsed","imported","skipped","messages"}}: 0 imported is a refusal
+        char num[12];
+        const size_t dlen = (size_t)(stop - data);
+        if (wl_json_get(data, dlen, "dryrun", num, sizeof(num)) && !strcmp(num, "true")) return WL_OK;
+        if (!wl_json_get(data, dlen, "imported", num, sizeof(num)) || atoi(num) > 0) return WL_OK;
+        const char *ms;
+        const char *m = find_key(data, dlen, "messages", &ms);
+        char msg[96] = "";
+        if (m) {
+            while (m < ms && *m != '"' && *m != ']') ++m;
+            if (m < ms && *m == '"') {
+                // The first message: wl_json_get wants a key, so read the string by hand
+                size_t k = 0;
+                for (++m; m < ms && *m != '"' && k + 1 < sizeof(msg); ++m) {
+                    if (*m == '\\' && m + 1 < ms) ++m;
+                    msg[k++] = (unsigned char)*m < 0x20 ? ' ' : *m;
+                }
+                msg[k] = '\0';
+            }
+        }
+        snprintf(why, why_size, "%s", msg[0] ? msg : "not imported (a duplicate?)");
         return WL_FAIL;
     }
     char s[48] = "";
@@ -365,8 +415,8 @@ static const char *next_object(const char *p, const char *stop, const char **obj
 }
 
 /* Calls fn for each station profile of a station list answer; the number found, -1 if the answer has no list */
-static int each_station(const char *body, bool v2, void (*fn)(void *, const char *, const char *, const char *),
-                        void *arg)
+static int each_station(const char *body, bool v2,
+                        void (*fn)(void *, const char *, const char *, const char *, bool), void *arg)
 {
     const char *stop = body + strlen(body);
     const char *p = body;
@@ -389,7 +439,10 @@ static int each_station(const char *body, bool v2, void (*fn)(void *, const char
         if (!digits) continue;
         if (!wl_json_get(o, olen, v2 ? "callsign" : "station_callsign", call, sizeof(call))) call[0] = '\0';
         if (!wl_json_get(o, olen, v2 ? "name" : "station_profile_name", name, sizeof(name))) name[0] = '\0';
-        fn(arg, id, call, name);
+        char act[8];
+        const bool active = wl_json_get(o, olen, v2 ? "active" : "station_active", act, sizeof(act)) &&
+                            (!strcmp(act, "1") || !strcmp(act, "true"));
+        fn(arg, id, call, name, active);
         ++count;
     }
     return count;
@@ -402,11 +455,12 @@ typedef struct {
     bool full;
 } st_out_t;
 
-static void st_text(void *arg, const char *id, const char *call, const char *name)
+static void st_text(void *arg, const char *id, const char *call, const char *name, bool active)
 {
     st_out_t *o = arg;
     if (o->full) return;
-    const int k = snprintf(o->out + o->n, o->cap - o->n, "%s%s %s (%s)", o->count ? "; " : "", id, call, name);
+    const int k = snprintf(o->out + o->n, o->cap - o->n, "%s%s %s (%s)%s", o->count ? "; " : "", id, call, name,
+                           active ? " active" : "");
     if (k < 0 || o->n + (size_t)k >= o->cap) { o->out[o->n] = '\0'; o->full = true; return; }
     o->n += (size_t)k;
     ++o->count;
@@ -420,14 +474,15 @@ int wl_format_stations(const char *body, bool v2, char *out, size_t cap)
     return n > 0 && o.count > 0 ? o.count : -1;
 }
 
-static void st_json(void *arg, const char *id, const char *call, const char *name)
+static void st_json(void *arg, const char *id, const char *call, const char *name, bool active)
 {
     st_out_t *o = arg;
     if (o->full) return;
     char c[24 * 6 + 1], m[64 * 6 + 1];
     if (wl_json_escape(c, sizeof(c), call) < 0 || wl_json_escape(m, sizeof(m), name) < 0) return;
-    const int k = snprintf(o->out + o->n, o->cap - o->n, "%s{\"id\":\"%s\",\"call\":\"%s\",\"name\":\"%s\"}",
-                           o->count ? "," : "", id, c, m);
+    const int k = snprintf(o->out + o->n, o->cap - o->n,
+                           "%s{\"id\":\"%s\",\"call\":\"%s\",\"name\":\"%s\",\"active\":%s}",
+                           o->count ? "," : "", id, c, m, active ? "true" : "false");
     // Keep room for the closing ']'
     if (k < 0 || o->n + (size_t)k + 2 > o->cap) { o->full = true; return; }
     o->n += (size_t)k;

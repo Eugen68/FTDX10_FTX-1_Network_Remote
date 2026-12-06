@@ -802,12 +802,16 @@ over a VPN.
 ### Wavelog (instead of WaveLogGate)
 
 The board does what [WaveLogGate](https://github.com/wavelog/WaveLogGate) does on a PC, for the radio on its USB
-port, with no PC running. Settings → **Wavelog** (admin):
+port, with no PC running. It follows the [Wavelog API reference](https://docs.wavelog.org/developer/api/) (v1
+keys) and the [API v2](https://docs.wavelog.org/developer/api-v2/) (`wl2_` tokens, Wavelog 3.1+). Settings →
+**Wavelog** (admin):
 
 - **URL** of the Wavelog installation, usually ending in `/index.php` (`https://log.example.com/index.php`), an
   **API key** (Wavelog: account menu → API keys, read/write) or a v2 token (`wl2_…`, scopes `station:read`,
-  `qso:write`, `radio:write`), the **station profile id** and the **radio name** shown in Wavelog (default
-  `WLGate`). **Test connection** checks the saved URL and key and lists the station profiles with their ids.
+  `qso:write`, `radio:write`), the **station profile** (a list of all your station locations, fetched by the board
+  from Wavelog; Wavelog's active one is marked and preselected when none is saved yet) and the **radio name** shown
+  in Wavelog (default `WLGate`). **Test connection** checks the saved URL and key, lists the station profiles
+  with their ids and, for a v1 key, shows Wavelog's version (`/api/version`, Wavelog 2.0+).
   The key is stored in NVS and never sent back to a browser (the tab shows its last 4 characters only).
 - **Check the certificate:** on by default (public CAs, e.g. Let's Encrypt). Off for a Wavelog with a
   self-signed certificate, as WaveLogGate does (then the connection is encrypted but not authenticated).
@@ -825,9 +829,10 @@ port, with no PC running. Settings → **Wavelog** (admin):
   The same QSO from two sources within 10 s (ADIF and WSJT-X message) is sent once.
 - **Listeners** (off by default, for the **allowed clients** only, IPv4 addresses or CIDR ranges, empty = any;
   LAN / VPN only, do not forward them to the Internet). They start and stop when saved:
-  - **QSY** (port **54321**, HTTPS with the board's own certificate): Wavelog's "CAT URL" of a radio. In Wavelog
-    edit the radio the board created (its radio list, under the account menu) and set its CAT URL to
-    `https://trx-remote.local:54321` (your host name). A click on a spot or a DX cluster entry then sends
+  - **QSY** (port **54321**, HTTPS with the board's own certificate): Wavelog's "CAT URL" of a radio. With a v1
+    key the board sends it with each radio status (`cat_url`, Wavelog 2.1.1+) as `https://trx-remote.local:54321`
+    (your host name and port); with a v2 token (which cannot set it) edit the radio in Wavelog (its radio list,
+    under the account menu) and set its CAT URL by hand. A click on a spot or a DX cluster entry then sends
     `GET /{Hz}/{mode}` and the board sets MAIN's frequency and mode (`lsb`, `usb`, `cw`, `fm`, `am`, `rtty`,
     `pkt` / `dig` / `pktusb` = DATA-USB, `pktlsb`, `pktfm`; an unknown mode sets the frequency only). The answer
     carries the CORS and Private Network Access headers a Wavelog page on another host needs. Open

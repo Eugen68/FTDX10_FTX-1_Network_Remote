@@ -13,18 +13,22 @@ const WL_PORTS = ['qsy_port', 'ws_port', 'udp_port'];
 const WL_TEXTS = ['url', 'station', 'radio', 'allow'];
 let wlFormFilled = false;
 let wlStationsKey = '';
+let wlStationTouched = false;   // the admin picked one: no default from Wavelog's active station
 const wlStation = wlForm.elements.station;
+wlStation.addEventListener('change', () => { wlStationTouched = true; });
 
 // The station list from Wavelog (the board fetches it: the key stays on the board). The saved id stays selectable
-// even when Wavelog cannot be reached; what the admin picked is kept across the 3 s refreshes.
+// even when Wavelog cannot be reached; what the admin picked is kept across the 3 s refreshes. With none saved yet,
+// Wavelog's active station is preselected.
 function wlStationsShow(d, saved) {
   const list = Array.isArray(d.stations) ? d.stations : [];
-  const keep = saved !== undefined ? saved : wlStation.value;
+  const active = list.find((s) => s.active);
+  const keep = (saved !== undefined ? saved : wlStation.value) || (!wlStationTouched && active ? active.id : '');
   const key = JSON.stringify(list) + '|' + keep;
   if (key === wlStationsKey) return;
   wlStationsKey = key;
   const opts = [new Option('—', '')];
-  for (const s of list) opts.push(new Option(`${s.name || '(no name)'} · ${s.call || '?'} · id ${s.id}`, s.id));
+  for (const s of list) opts.push(new Option(`${s.name || '(no name)'} · ${s.call || '?'} · id ${s.id}${s.active ? ' (active)' : ''}`, s.id));
   if (keep && !list.some((s) => s.id === keep)) {
     opts.push(new Option(`id ${keep} (saved${d.stations ? ', not in Wavelog\'s list' : ''})`, keep));
   }
@@ -100,6 +104,7 @@ async function wlLoad(fresh) {
   if (fresh === true) {
     wlFormFilled = false;
     wlStationsKey = '';
+    wlStationTouched = false;
     // Ask the board for Wavelog's station list each time the tab opens (admin; the answer comes with the refreshes)
     if (authRoleAtLeast('admin') && authMe) wlPost('/wavelog/op', { op: 'stations' }).catch(() => {});
   }

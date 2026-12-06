@@ -24,14 +24,15 @@ bool wl_key_is_v2(const char *key);
 /** "http://..." or "https://..." with a host, printable ASCII, no spaces / quotes; a trailing '/' is allowed */
 bool wl_url_valid(const char *url);
 
-typedef enum { WL_EP_QSO, WL_EP_QSO_DRYRUN, WL_EP_RADIO, WL_EP_STATIONS, WL_EP_TOKEN } wl_endpoint_t;
+typedef enum { WL_EP_QSO, WL_EP_QSO_DRYRUN, WL_EP_RADIO, WL_EP_STATIONS, WL_EP_TOKEN, WL_EP_VERSION } wl_endpoint_t;
 
 /** The endpoint's URL (base without its trailing '/'). The v1 station list carries the key in the path.
- *  Length, or -1 if it does not fit. WL_EP_TOKEN exists only for v2 tokens (-1 for a v1 key). */
+ *  Length, or -1 if it does not fit. WL_EP_TOKEN exists only for v2 tokens, WL_EP_VERSION
+ *  (POST /api/version) only for v1 keys (else -1). */
 int wl_build_url(char *out, size_t cap, const char *base, const char *key, wl_endpoint_t ep);
 
 /** POST body of a QSO upload: v1 {"key","station_profile_id","type":"adif","string"}, v2 {"station_profile_id",
- *  "import_type":"adif","adif"[,"dryrun":true]} (v2 authenticates with Authorization: Bearer). -1 if too long. */
+ *  "import_type":"adif","adif"[,"dryrun":true]} (v2: the id as a number, Authorization: Bearer). -1 if too long. */
 int wl_json_qso(char *out, size_t cap, const char *key, const char *station_id, const char *adif, bool dryrun);
 
 typedef struct {
@@ -42,8 +43,12 @@ typedef struct {
     char mode_rx[10];
 } wl_radio_t;
 
-/** POST body of /api/radio (v1 with the key, v2 without). -1 if too long. */
-int wl_json_radio(char *out, size_t cap, const char *key, const char *radio, const wl_radio_t *r);
+/** POST body of /api/radio (v1 with the key and cat_url when given, v2 without either). -1 if too long. */
+int wl_json_radio(char *out, size_t cap, const char *key, const char *radio, const wl_radio_t *r, const char *cat_url);
+/** {"key":"..."}: the body of v1 POST /api/version */
+int wl_json_key(char *out, size_t cap, const char *key);
+/** The version of a /api/version answer {"status":"ok","version":"2.0"}; false if none */
+bool wl_version_parse(const char *body, char *out, size_t cap);
 /** The WebSocket status message, as WaveLogGate's hub sends it ({"type":"radio_status",...}) */
 int wl_json_ws_status(char *out, size_t cap, const char *radio, const wl_radio_t *r, int64_t timestamp_ms);
 
@@ -63,7 +68,7 @@ wl_result_t wl_classify_other(int status, const char *body, bool v2, char *why, 
 
 /** The station profiles of a station list answer as "id call (name); ..." Count, or -1 if none parse. */
 int wl_format_stations(const char *body, bool v2, char *out, size_t cap);
-/** The station profiles as a JSON array [{"id","call","name"},...] (as many as fit). Count, -1 if no list. */
+/** The station profiles as a JSON array [{"id","call","name","active"},...] (as many as fit). Count, -1 if no list. */
 int wl_stations_json(const char *body, bool v2, char *out, size_t cap);
 /** The scopes a v2 token lacks of station:read, qso:write and radio:write, comma separated ("" = none) */
 void wl_token_missing_scopes(const char *body, char *out, size_t cap);

@@ -24,6 +24,7 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "app_config.h"
 #include "https_identity.h"
 #include "lwip/inet.h"
 #include "lwip/sockets.h"
@@ -470,7 +471,15 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
         found = strstr(c->stations, needle) != NULL;
         unlock();
     }
-    snprintf(out, sizeof(out), "OK (%s API). Stations: %s.%s%s%s%s", v2 ? "v2" : "v1", stations,
+    // Wavelog's version (v1 POST /api/version, Wavelog 2.0+; for v2 only an admin token may read it)
+    char version[24] = "", api[40];
+    if (!v2 && wl_build_url(url, sizeof(url), cfg->url, cfg->key, WL_EP_VERSION) > 0 &&
+        wl_json_key(c->body, WL_BODY_BYTES, cfg->key) > 0) {
+        const int vs = http_do(c, cfg, HTTP_METHOD_POST, url, c->body);
+        if (vs < 200 || vs >= 300 || !wl_version_parse(c->resp.buf, version, sizeof(version))) version[0] = '\0';
+    }
+    snprintf(api, sizeof(api), "%s API%s%s", v2 ? "v2" : "v1", version[0] ? ", Wavelog " : "", version);
+    snprintf(out, sizeof(out), "OK (%s). Stations: %s.%s%s%s%s", api, stations,
              cfg->station[0] && !found ? " Station profile id " : "", cfg->station[0] && !found ? cfg->station : "",
              cfg->station[0] && !found ? " is not in the list." : "", missing[0] ? " Missing token scopes: " : "");
     if (missing[0]) {
@@ -832,9 +841,24 @@ static void radio_step(wl_ctx_t *c, const wl_cfg_t *cfg, bool force)
     const bool due = force || (changed && now - c->radio_try_ms >= WL_RADIO_MIN_MS) ||
                      now - c->radio_ok_ms >= WL_KEEPALIVE_MS;
     if (!due || now < c->radio_next_ms) return;
-    char url[WL_URL_MAX + 32];
+    char url[WL_URL_MAX + 32], cat_url[APP_CONFIG_HOSTNAME_MAX_LEN + 24] = "";
+    lock();
+    const uint16_t qsy_port = c->qsy_port_running;
+    unlock();
+    if (qsy_port) {
+        // The QSY listener as the radio's CAT URL (Wavelog's documented "cat_url"), so a click on a spot reaches the board
+        app_config_t *ac = psram_calloc(1, sizeof(*ac));
+        if (ac) {
+            app_config_get(ac);
+            snprintf(cat_url, sizeof(cat_url), "https://%s.local:%u",
+                     app_config_hostname_is_valid(ac->hostname) ? ac->hostname : APP_CONFIG_DEFAULT_HOSTNAME,
+                     (unsigned)qsy_port);
+            memset(ac, 0, sizeof(*ac));   // it holds the passwords too
+            free(ac);
+        }
+    }
     if (wl_build_url(url, sizeof(url), cfg->url, cfg->key, WL_EP_RADIO) < 0 ||
-        wl_json_radio(c->body, WL_BODY_BYTES, cfg->key, cfg->radio, &r) < 0) return;
+        wl_json_radio(c->body, WL_BODY_BYTES, cfg->key, cfg->radio, &r, cat_url) < 0) return;
     c->radio_try_ms = now;
     const int status = http_do(c, cfg, HTTP_METHOD_POST, url, c->body);
     char why[sizeof(c->radio_why)];
