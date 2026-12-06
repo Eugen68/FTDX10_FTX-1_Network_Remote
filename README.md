@@ -556,7 +556,8 @@ Under FRONT END, each receiver has two more boxes, read the same way:
 
 - **ROOF** (FTDX10 only, at the top; the FTX-1 has no roofing filter command): the roofing filter, 12 kHz,
   3 kHz, 500 Hz or 300 Hz (CAT `RF`). 300 Hz needs the optional filter; the list always shows what the radio reports.
-  Picking the filter already shown sends it again (after a WIDTH change, for example).
+  After you move **WIDTH**, ROOF shows no filter (it no longer matches the width) until you pick one or the radio's
+  filter changes; picking any filter, the one already shown too, sends it again.
 - **WIDTH**: the receiver filter width (CAT `SH`), in the steps of the radio's bandwidth chart for the mode,
   shown in Hz. SSB has 23 steps from 300 Hz to 4 kHz; CW, RTTY, DATA and PSK 21 steps from 50 Hz to 4 kHz.
   AM and FM have fixed widths: the slider is greyed out and shows `fixed`. `default` means the radio uses

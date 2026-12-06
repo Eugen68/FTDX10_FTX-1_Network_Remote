@@ -1,6 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test: the FTDX10's ROOF drop-down (WIDTH / IF SHIFT) sends RF again when the filter already
 // shown is picked again (a drop-down alone sends no change then). Closed without a pick, it shows the radio's filter.
+// After a WIDTH move it shows nothing until a pick or a change on the radio.
 // Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -67,6 +68,23 @@ const cat = {
   await page.evaluate(() => document.getElementById('fltRoof').blur());
   assert.equal(await page.inputValue('#fltRoof'), '4', 'closed: the radio filter again');
   assert.deepEqual(sent, [2, 4], 'nothing sent');
+
+  // A WIDTH move: ROOF shows nothing (it no longer matches) and stays so over the polls; any pick sends RF
+  await page.evaluate(() => { const w = document.getElementById('fltWidthMain'); w.value = '2'; w.dispatchEvent(new Event('input', { bubbles: true })); });
+  assert.equal(await page.evaluate(() => document.getElementById('fltRoof').selectedIndex), -1, 'WIDTH moved: ROOF deselected');
+  await page.waitForTimeout(2500);
+  assert.equal(await page.evaluate(() => document.getElementById('fltRoof').selectedIndex), -1, 'still deselected after the polls');
+  await page.evaluate(() => { const el = document.getElementById('fltRoof'); el.focus(); el.blur(); });
+  assert.equal(await page.evaluate(() => document.getElementById('fltRoof').selectedIndex), -1, 'a blur keeps it deselected');
+  await pick('4');
+  await page.waitForTimeout(600);
+  assert.deepEqual(sent, [2, 4, 4], 'the same filter picked after a WIDTH move is sent');
+  await page.waitForTimeout(2000);
+  assert.equal(await page.inputValue('#fltRoof'), '4', 'shown again after the pick');
+  // A change on the radio after a WIDTH move is shown
+  await page.evaluate(() => { const w = document.getElementById('fltWidthMain'); w.value = '3'; w.dispatchEvent(new Event('input', { bubbles: true })); });
+  cat.roofing = 1;
+  await page.waitForFunction(() => document.getElementById('fltRoof').value === '1', null, { timeout: 5000 });
 
   assert.deepEqual(errors, []);
   await browser.close();
