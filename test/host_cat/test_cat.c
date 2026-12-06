@@ -1573,6 +1573,37 @@ int main(void) {
               g_write_timeout_ms == 200, "TX0 keeps its independent short budget");
     }
 
+    // CW keyer session: keyed by DTR / RTS without TX1, so tx_cat stays false; its keyed polls must still go out
+    {
+        use("0761");
+        s_state.tx_cat = false;
+        s_unkey_requested = false;
+        cat_cw_session(true);
+        CHECK(cat_tx_requested(), "a CW session counts as TX requested");
+        g_now_us += 1000;
+        g_sent[0] = '\0';
+        keyed_poll_t poll = {0};
+        poll_keyed((void *)1, s_rig, &poll);
+        CHECK(strcmp(g_sent, "TX;RI0;FT;MD0;") == 0, "CW session: the keyed status poll is sent");
+        CHECK(cat_tx((void *)1, "FA;") == ESP_ERR_INVALID_STATE, "CW session: ordinary writes stay blocked");
+        handle_cat_packet("TX0;");
+        handle_cat_packet("RI00;");
+        handle_cat_packet("FT0;");
+        handle_cat_packet("MD03;");
+        g_sent[0] = '\0';
+        g_now_us += POLL_PERIOD_MS * 1000;
+        poll_keyed((void *)1, s_rig, &poll);
+        CHECK(strcmp(g_sent, "RM5;RM6;") == 0, "CW session: the meters are read (SWR watchdog)");
+        g_sent[0] = '\0';
+        CHECK(cat_ptt(false) == ESP_OK && strcmp(g_sent, "TX0;") == 0, "CW session: TX0 at its end");
+        g_sent[0] = '\0';
+        g_now_us += FTX1_KEYED_REPLY_TIMEOUT_US;
+        poll_keyed((void *)1, s_rig, &poll);
+        CHECK(g_sent[0], "CW session: polls go on after TX0, for the RX confirmation");
+        cat_cw_session(false);
+        CHECK(!cat_tx_requested(), "the CW session ended: normal polling again");
+    }
+
     use("0761");
     s_state.tx_cat = true;
     g_now_us += 1000;
