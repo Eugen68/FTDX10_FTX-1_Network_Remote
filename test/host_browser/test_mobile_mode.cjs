@@ -13,6 +13,8 @@ const html = require('../page.cjs');
   page.on('pageerror', e => errors.push(e.message));
   const scopeFps = [];
   const catTimes = [];
+  const smTimes = [];
+  let smStatus = 200;
   await page.addInitScript(() => {
     if (!sessionStorage.getItem('seeded')) {
       sessionStorage.setItem('seeded', '1');
@@ -29,6 +31,11 @@ const html = require('../page.cjs');
       return route.fulfill({ status: 404, body: '' });
     }
     if (url.pathname === '/cat') catTimes.push(Date.now());
+    if (url.pathname === '/sm') {
+      smTimes.push(Date.now());
+      return route.fulfill({ status: smStatus, contentType: 'application/json',
+        body: '{"connected":true,"tx":false,"s_main":120,"s_sub":0}' });
+    }
     if (url.pathname.startsWith('/stream') || url.pathname === '/ft8.wasm') return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
@@ -56,6 +63,9 @@ const html = require('../page.cjs');
   await page.waitForTimeout(300);
   assert.equal(scopeFps.at(-1), '5', 'the scope stream opened again at 5 frames a second');
   assert.equal(await page.evaluate(() => smPollMs()), 1000, '/cat once a second');
+  const sm0 = smTimes.length;
+  await page.waitForTimeout(1200);
+  assert.ok(smTimes.length - sm0 >= 3, 'the S meter from /sm about 4 times a second: ' + (smTimes.length - sm0));
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('ftx1.mobile'), localStorage.getItem('ftx1.streamRate'),
     localStorage.getItem('ftx1.streamCodec'), localStorage.getItem('ftx1.latency')]), ['1', '16000', 'adpcm', 'auto']);
 
@@ -75,8 +85,21 @@ const html = require('../page.cjs');
   assert.equal(await page.evaluate(() => { latencySel.value = 'auto'; const m = latencyProfile().min; latencySel.value = 'low'; return m; }), 0.15,
     'Auto keeps its 0.15 s floor without Mobile mode');
   assert.equal(await page.evaluate(() => smPollMs()), 400);
+  await page.waitForTimeout(400);
+  const smOff = smTimes.length;
+  await page.waitForTimeout(800);
+  assert.equal(smTimes.length, smOff, 'no /sm without Mobile mode (/cat carries the meter)');
+
+  // A firmware without /sm: asked once, then not again
+  smStatus = 404;
+  await page.click('#btnMobile');
+  await page.waitForFunction(() => smLiteMissing === true, null, { timeout: 3000 });
+  const sm404 = smTimes.length;
+  await page.waitForTimeout(800);
+  assert.equal(smTimes.length, sm404, 'not asked again after 404');
+  await page.click('#btnMobile');
   assert.equal(await page.evaluate(() => localStorage.getItem('ftx1.mobile')), '0');
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('Mobile mode (audio settings, ACC scope 5 fps, /cat once a second, restore) browser test passed');
+  console.log('Mobile mode (audio settings, ACC scope 5 fps, /cat once a second, /sm 4 times, restore) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });

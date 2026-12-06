@@ -593,6 +593,7 @@ All of them require Basic authentication (see "Security notes" below).
 | --- | --- |
 | `/` | Browser player |
 | `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot |
+| `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes; the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
@@ -1543,7 +1544,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   It sets the receive audio to 16 kHz, Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
   (on 4G single chunks came up to 0.25 s late; 8 KB/s on one receiver), asks the ACC scope for
   5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
-  second instead of every 0.4 s: about 15 KB/s in all instead of about 35 KB/s. Turned off, it restores the audio
+  second instead of every 0.4 s, with the S meter alone (`GET /sm`, about 60 bytes) 4 times a second between, so
+  the needle keeps moving: about 15 KB/s in all instead of about 35 KB/s. Turned off, it restores the audio
   settings that were in use before. Settings → Audio shows "Mobile mode" on the Settings line.
 - **Data received** (Settings → Audio statistics): what this page has received, in total and on average since the
   tab started counting, and the rate over the last 10-15 s, each split into the receive audio, the ACC scope, the

@@ -31,7 +31,7 @@ function dataUseCountEntry(e) {
   try { path = new URL(e.name, location.href).pathname; } catch (err) { return; }
   if (path.startsWith('/stream') || path === '/scope.bin') return;   // counted while they are read
   const n = e.transferSize || e.encodedBodySize || 0;
-  dataUseAdd(path === '/cat' ? 'cat' : 'other', n);
+  dataUseAdd(path === '/cat' || path === '/sm' ? 'cat' : 'other', n);
 }
 try {
   performance.getEntriesByType('navigation').forEach(dataUseCountEntry);   // the page itself

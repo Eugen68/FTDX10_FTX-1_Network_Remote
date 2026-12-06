@@ -1555,3 +1555,23 @@ async function smPoll() {
 }
 smPoll();
 
+// Mobile mode: /cat comes once a second and the S meter stood still between. GET /sm (about 60 bytes, the S meters
+// and TX) 4 times a second keeps it moving for about 1 KB/s. A firmware without /sm answers 404: not asked again.
+const SM_LITE_MS = 250;
+let smLiteMissing = false;
+async function smLitePoll() {
+  if (mobileMode && !smLiteMissing && !rebooting && !txNetworkQuiet && document.visibilityState === 'visible') {
+    try {
+      const d = await pollDeviceJson('/sm');
+      if (d && d.connected) {
+        smMeters[0].set(d.s_main);
+        smMeters[1].set(d.s_sub);
+      }
+    } catch (e) {
+      if (/HTTP 404/.test(e.message)) smLiteMissing = true;
+    }
+  }
+  setTimeout(smLitePoll, SM_LITE_MS);
+}
+smLitePoll();
+
