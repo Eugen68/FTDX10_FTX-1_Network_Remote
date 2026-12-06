@@ -1544,6 +1544,12 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
   second instead of every 0.4 s: about 15 KB/s in all instead of about 35 KB/s. Turned off, it restores the audio
   settings that were in use before. Settings → Audio shows "Mobile mode" on the Settings line.
+- **Data received** (Settings → Audio statistics): what this page has received, in total and on average since the
+  tab started counting, and the rate over the last 10-15 s, each split into the receive audio, the ACC scope, the
+  radio's state (`/cat`) and everything else (the page, `/status`, the logs). The two streams are counted as they
+  are read; the other requests with their headers, from the browser's Resource Timing. TLS and TCP add about 5-15 %
+  on the wire, so a phone's own data counter shows a little more. Kept in the tab over a reload (Chrome on a phone
+  reloads a page it closed while the screen was off) for at most an hour after the last update.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
   (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About
