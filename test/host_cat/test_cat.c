@@ -589,6 +589,7 @@ static void test_rigctl_cat_writes(void)
 
 int main(void) {
     s_lock = (void*)1; s_cmd_queue = (void*)1;
+    s_log = psram_calloc(CAT_LOG_LEN, sizeof(*s_log));   // cat_init (not run here) allocates it
     // profile tables: every polled string must pass its own allow-list
     for (size_t i = 0; i < sizeof s_profiles / sizeof s_profiles[0]; i++) {
         s_rig = &s_profiles[i];

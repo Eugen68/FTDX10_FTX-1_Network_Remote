@@ -5,6 +5,7 @@
 #include <stddef.h>
 #include "ft8/encode.h"
 #include "ft8/message.h"
+#include "psram_alloc.h"
 
 #define PI 3.14159265358979323846f
 #define RAMP (FT8_TX_SYMBOL_SAMPLES / 8)
@@ -51,15 +52,23 @@ static float pulse(float x)
     return (erff(k * (x + 0.5f)) - erff(k * (x - 0.5f))) * 0.5f;
 }
 
-// Owned by the single FT8 renderer and reused after the first frame.
-static int16_t sine[SINE_SIZE + 1];
-static int16_t ramp[RAMP];
-static uint32_t gaussian[PULSE_STEPS + 1], edge[PULSE_STEPS + 1];
+// Owned by the single FT8 renderer and reused after the first frame; 6 KB, allocated on first use (PSRAM).
+static struct ft8_tables {
+    int16_t sine[SINE_SIZE + 1];
+    int16_t ramp[RAMP];
+    uint32_t gaussian[PULSE_STEPS + 1], edge[PULSE_STEPS + 1];
+} *s_tables;
+#define sine (s_tables->sine)
+#define ramp (s_tables->ramp)
+#define gaussian (s_tables->gaussian)
+#define edge (s_tables->edge)
 
-static void prepare_tables(void)
+static bool prepare_tables(void)
 {
-    static bool ready;
-    if (ready) return;
+    if (s_tables) return true;
+    struct ft8_tables *t = psram_calloc(1, sizeof(*t));
+    if (!t) return false;
+    s_tables = t;
     for (unsigned i = 0; i < SINE_SIZE; ++i) {
         sine[i] = (int16_t)lroundf(sinf(2.f * PI * i / SINE_SIZE) * 32767.f);
     }
@@ -73,13 +82,13 @@ static void prepare_tables(void)
         gaussian[k] = (uint32_t)lroundf(pulse(fraction - 0.5f) * phase_step);
         edge[k] = (uint32_t)lroundf(pulse(fraction + 0.5f) * phase_step);
     }
-    ready = true;
+    return true;
 }
 
 bool ft8_wave_render(int16_t *pcm, const uint8_t tones[FT8_TX_SYMBOLS], unsigned hz, int dbfs,
                      bool (*yield)(void))
 {
-    prepare_tables();
+    if (!prepare_tables()) return false;   // no memory: the frame is cancelled like a stopped one
     const int32_t level = (int32_t)lroundf(32767.f * powf(10.f, dbfs / 20.f));
     const uint32_t carrier = (uint32_t)(hz * (PHASE_PER_TURN / FT8_TX_RATE) + 0.5);
     const unsigned step_samples = FT8_TX_SYMBOL_SAMPLES / PULSE_STEPS;

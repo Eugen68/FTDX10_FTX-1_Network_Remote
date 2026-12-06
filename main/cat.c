@@ -81,6 +81,7 @@
 #include "app_config.h"
 #include "nvs.h"
 #include "usb_audio.h"
+#include "psram_alloc.h"
 
 // The FTX-1 exposes two CP210x UARTs (Silicon Labs VID 0x10C4). Both have the same VID/PID, so they are
 // opened by USB device address. Whichever returns a valid ID at a supported speed is used as the CAT port.
@@ -883,7 +884,7 @@ static bool cat_cmds_allowed(const char *s, size_t max_cmds, cat_auth_t auth)
 
 // ---- CAT traffic log (shown in the page's CAT LOG panel through GET /catlog) ---------------------------
 #define CAT_LOG_LEN 160
-static cat_log_entry_t s_log[CAT_LOG_LEN];
+static cat_log_entry_t *s_log;   // [CAT_LOG_LEN], 5.8 KB, allocated in cat_init (PSRAM)
 static uint32_t s_log_seq;
 static portMUX_TYPE s_log_mux = portMUX_INITIALIZER_UNLOCKED;
 
@@ -897,6 +898,7 @@ static void log_add(char dir, uint8_t kind, const char *text, size_t len)
         const char c = text[i];
         e.text[i] = (c >= 0x20 && c < 0x7f) ? c : '.';
     }
+    if (!s_log) return;
     taskENTER_CRITICAL(&s_log_mux);
     e.seq = ++s_log_seq;
     s_log[e.seq % CAT_LOG_LEN] = e;
@@ -928,6 +930,7 @@ static bool is_poll_answer(const char *pkt)
 size_t cat_log_read(uint32_t since_seq, cat_log_entry_t *out, size_t max)
 {
     size_t n = 0;
+    if (!s_log) return 0;
     taskENTER_CRITICAL(&s_log_mux);
     const uint32_t last = s_log_seq;
     if (since_seq > last) {
@@ -947,6 +950,7 @@ size_t cat_log_read(uint32_t since_seq, cat_log_entry_t *out, size_t max)
 size_t cat_log_recent_tx_meters(uint32_t through_ms, cat_log_entry_t *out, size_t max)
 {
     size_t n = 0;
+    if (!s_log) return 0;
     taskENTER_CRITICAL(&s_log_mux);
     const uint32_t last = s_log_seq;
     const uint32_t available = last < CAT_LOG_LEN ? last : CAT_LOG_LEN;
@@ -2639,6 +2643,7 @@ esp_err_t cat_init(void)
     s_ptt_lock = xSemaphoreCreateMutex();
     s_wire_lock = xSemaphoreCreateMutex();
     ESP_RETURN_ON_FALSE(s_lock && s_ptt_lock && s_wire_lock, ESP_ERR_NO_MEM, TAG, "no memory");
+    if (!s_log) s_log = psram_calloc(CAT_LOG_LEN, sizeof(*s_log));   // without it the CAT LOG panel stays empty
     // Values not read yet, the same as after a disconnect.
     s_state.width_code[0] = s_state.width_code[1] = -1;
     s_state.key_pitch = -1;

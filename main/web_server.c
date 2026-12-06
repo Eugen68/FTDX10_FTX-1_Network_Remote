@@ -24,6 +24,7 @@
 #include "adpcm.h"
 #include "opus_stream.h"
 #include "rx_ring.h"
+#include "psram_alloc.h"
 
 #ifdef CONFIG_RX_OPUS_ENABLE
 #define RX_OPUS_ENABLED 1
@@ -218,7 +219,7 @@ static struct {
     volatile bool opus_stop, opus_done;
     bool opus_running;
 } s_hub;
-static uint8_t s_usb_read_buf[USB_READ_BYTES];
+static uint8_t *s_usb_read_buf;   // [USB_READ_BYTES], allocated with the first USB reader (PSRAM)
 
 // Measure between the first and latest data reads. Time spent after playback ends
 // must not lower the reported rate for the completed stream.
@@ -337,14 +338,14 @@ static void usb_reader_task(void *arg)
     bool paused = false;
     while (!s_hub.reader_stop) {
         uint32_t n = 0;
-        const esp_err_t res = usb_audio_read(s_usb_read_buf, sizeof(s_usb_read_buf), &n, STREAM_READ_TIMEOUT);
+        const esp_err_t res = usb_audio_read(s_usb_read_buf, USB_READ_BYTES, &n, STREAM_READ_TIMEOUT);
         if (res == ESP_ERR_NOT_FINISHED) {
             // RX paused for USB TX: keep the listeners' time moving with silence at the radio's rate, without
             // counting it as USB input
             paused = true;
             const size_t silence_bytes = (s_hub.fmt.sample_rate / 100) * frame_bytes;
-            const size_t bytes = silence_bytes < sizeof(s_usb_read_buf) ? silence_bytes :
-                                 sizeof(s_usb_read_buf) / frame_bytes * frame_bytes;
+            const size_t bytes = silence_bytes < USB_READ_BYTES ? silence_bytes :
+                                 USB_READ_BYTES / frame_bytes * frame_bytes;
             memset(s_usb_read_buf, 0, bytes);
             rx_ring_write(r, s_usb_read_buf, bytes);
             vTaskDelay(pdMS_TO_TICKS(10));
@@ -360,8 +361,8 @@ static void usb_reader_task(void *arg)
             s_hub.device_gone = true;
             break;
         }
-        if (n > sizeof(s_usb_read_buf)) {
-            n = sizeof(s_usb_read_buf);
+        if (n > USB_READ_BYTES) {
+            n = USB_READ_BYTES;
         }
         if (n > 0) {
             const int64_t now_us = esp_timer_get_time();
@@ -913,7 +914,10 @@ static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
             // Core 1, away from the Wi-Fi driver and LwIP on core 0, at 19: above LwIP (18), the web server and
             // the senders, below the USB host tasks (20). At 6 on core 0 it fell behind while the network was
             // busy, the UAC driver's buffer filled, and about 1.3 % of the radio's audio was dropped there.
-            if (xTaskCreatePinnedToCore(usb_reader_task, "usb_rd", 3072, NULL, 19, NULL, 1) != pdPASS) {
+            if (!s_usb_read_buf) s_usb_read_buf = psram_calloc(1, USB_READ_BYTES);
+            if (!s_usb_read_buf) {
+                fail = "No memory for the USB reader";
+            } else if (xTaskCreatePinnedToCore(usb_reader_task, "usb_rd", 3072, NULL, 19, NULL, 1) != pdPASS) {
                 fail = "Could not start the USB reader";
             } else {
                 s_hub.reader_running = true;
