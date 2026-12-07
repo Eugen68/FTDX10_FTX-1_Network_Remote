@@ -26,6 +26,8 @@
 #include "https_identity.h"
 #include "console_menu.h"
 #include "user_store.h"
+#include "wifi_nets.h"
+#include "wifi_select.h"
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -286,6 +288,66 @@ static void menu_reset_admin(void)
     console_write_str(msg);
 }
 
+/** Serial menu v: the saved Wi-Fi networks. Network 1 is options 1 / 2; networks 2..5 and the priorities are saved at once. */
+static void menu_wifi_nets(const app_config_t *cfg)
+{
+    for (;;) {
+        console_write_str("\r\nSaved Wi-Fi networks. The board joins the saved network in range with the highest\r\n"
+                          "priority (1-9); with equal priorities the strongest signal.\r\n");
+        wifi_net_t net;
+        for (int n = 1; n <= WIFI_NETS_MAX; n++) {
+            char line[128];
+            if (wifi_nets_get(cfg, n, &net)) {
+                snprintf(line, sizeof(line), " %d) %-32s priority %u%s%s\r\n", n, net.ssid, net.prio,
+                         net.pass[0] ? "" : ", open", n == 1 ? " (options 1 / 2)" : "");
+            } else {
+                snprintf(line, sizeof(line), " %d) (empty)%s\r\n", n, n == 1 ? " (options 1 / 2)" : "");
+            }
+            console_write_str(line);
+        }
+        console_write_str("Network to change (1-5, Enter to go back): ");
+        char value[8];
+        read_line(value, sizeof(value), false);
+        const int n = value[0] >= '1' && value[0] <= '0' + WIFI_NETS_MAX && !value[1] ? value[0] - '0' : 0;
+        if (!n) break;
+        wifi_nets_get(cfg, n, &net);
+        if (n > 1) {
+            char prompt[96];
+            snprintf(prompt, sizeof(prompt), "SSID [%s] (Enter to keep, CLEAR to delete): ", net.ssid[0] ? net.ssid : "empty");
+            console_write_str(prompt);
+            char ssid[APP_CONFIG_SSID_MAX_LEN + 1];
+            read_line(ssid, sizeof(ssid), false);
+            if (!strcmp(ssid, "CLEAR")) {
+                memset(&net, 0, sizeof(net));
+            } else if (ssid[0]) {
+                strlcpy(net.ssid, ssid, sizeof(net.ssid));
+                net.pass[0] = '\0';
+                console_write_str("Password (Enter or none: open network): ");
+                read_line(net.pass, sizeof(net.pass), true);
+                if (!strcmp(net.pass, "none")) net.pass[0] = '\0';
+            } else if (net.ssid[0]) {
+                console_write_str("Password (Enter to keep, none: open network): ");
+                char pass[APP_CONFIG_PASS_MAX_LEN + 1];
+                read_line(pass, sizeof(pass), true);
+                if (!strcmp(pass, "none")) net.pass[0] = '\0';
+                else if (pass[0]) strlcpy(net.pass, pass, sizeof(net.pass));
+                memset(pass, 0, sizeof(pass));
+            }
+        }
+        if (net.ssid[0] || n == 1) {
+            char prompt[64];
+            snprintf(prompt, sizeof(prompt), "Priority 1-9 [%u] (Enter to keep): ", net.prio);
+            console_write_str(prompt);
+            read_line(value, sizeof(value), false);
+            if (value[0] >= '1' && value[0] <= '9' && !value[1]) net.prio = (uint8_t)(value[0] - '0');
+            else if (value[0]) console_write_str("-> Rejected: a number from 1 to 9\r\n");
+        }
+        const esp_err_t err = wifi_nets_set(n, &net);
+        memset(&net, 0, sizeof(net));
+        console_write_str(err == ESP_OK ? "-> Saved; used at the next start\r\n" : "-> [ERROR] Could not save\r\n");
+    }
+}
+
 static void print_config_summary(const app_config_t *cfg)
 {
     char masked_wifi_pass[64];
@@ -314,6 +376,7 @@ static void print_config_summary(const app_config_t *cfg)
         "==================================================\r\n"
         " 1) Wi-Fi SSID       : %s\r\n"
         " 2) Wi-Fi Password   : %s\r\n"
+        " v) Wi-Fi networks   : %d saved (up to %d)\r\n"
         " 3) OTA User ID      : %s\r\n"
         " 4) OTA Password     : %s\r\n"
         " 9) Users            : %s\r\n"
@@ -335,7 +398,7 @@ static void print_config_summary(const app_config_t *cfg)
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
-        masked_wifi_pass,
+        masked_wifi_pass, wifi_nets_count(cfg), WIFI_NETS_MAX,
         cfg->ota_user[0] ? cfg->ota_user : "ota",
         masked_ota_pass,
         users,
@@ -383,6 +446,7 @@ void console_menu_run(void)
             "Options:\r\n"
             "  1: Set Wi-Fi SSID\r\n"
             "  2: Set Wi-Fi Password\r\n"
+            "  v: Saved Wi-Fi networks (up to 5, each with a priority; saved at once)\r\n"
             "  3: Set OTA User ID\r\n"
             "  4: Set OTA Password (12+ chars)\r\n"
             "  5: Show passwords in plain text\r\n"
@@ -417,7 +481,7 @@ void console_menu_run(void)
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, e, d, y, u, j, w, g, f, x, k, l, a, b, o): "
+            "Enter selection (0-9, v, h, t, p, m, s, c, n, r, i, e, d, y, u, j, w, g, f, x, k, l, a, b, o): "
         );
 
         char opt[8] = {0};
@@ -808,6 +872,9 @@ void console_menu_run(void)
                 }
                 break;
             }
+            case 'v':
+                menu_wifi_nets(&cfg);
+                break;
             case '7': {
                 console_write_str("Exiting configuration menu without saving.\r\n");
                 running = false;
@@ -819,6 +886,7 @@ void console_menu_run(void)
                 read_line(confirm, sizeof(confirm), false);
                 if (strcmp(confirm, "yes") == 0 || strcmp(confirm, "YES") == 0) {
                     app_config_erase();
+                    wifi_nets_erase();
                     app_config_load(&cfg);
                     console_write_str("[OK] NVS configuration erased to defaults.\r\n");
                 } else {

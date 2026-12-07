@@ -394,6 +394,7 @@ After flashing, or at boot, connect a PC to the USB-UART port and open a serial 
 ==================================================
  1) Wi-Fi SSID       : (not set)
  2) Wi-Fi Password   : (empty / disabled)
+ v) Wi-Fi networks   : 0 saved (up to 5)
  3) OTA User ID      : ota
  4) OTA Password     : (empty / disabled)
  9) Users            : none: create the admin (9)
@@ -402,6 +403,7 @@ After flashing, or at boot, connect a PC to the USB-UART port and open a serial 
 Options:
   1: Set Wi-Fi SSID
   2: Set Wi-Fi Password
+  v: Saved Wi-Fi networks (up to 5, each with a priority; saved at once)
   3: Set OTA User ID
   4: Set OTA Password
   9: Users: list them; create the admin when there is none (saved at once)
@@ -430,6 +432,7 @@ Then set the following as needed.
 - `0`: reset an admin's password, if it is lost (recovery)
 - `3` / `4`: the OTA update user ID and password (the password must be at least 12 characters)
 - `h`: the host name (the default is `trx-remote`; see "Host name (mDNS)" below)
+- `v`: more Wi-Fi networks (see "Several Wi-Fi networks" below)
 
 Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effect until you save with `6`.**
 
@@ -437,6 +440,23 @@ Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effe
 > form that creates it: create it right after the first start, before anyone else on the LAN can.
 >
 > The SSID and passwords accept only half-width alphanumerics and symbols (ASCII). Other characters, such as letters with diacritics (ă, î, ș, ț), cannot be entered.
+
+#### Several Wi-Fi networks
+
+Up to five networks can be saved, for example the home network and a phone hotspot for portable use. Network 1 is
+the SSID and password of options `1` and `2`; option `v` lists all five and changes networks 2 to 5 (SSID, password,
+`CLEAR` deletes one) and the priority of each, 1 to 9 (default 5). Option `v` saves at once; the board uses the list
+at its next start.
+
+- With one network the board joins it directly, as before (a hidden SSID works too).
+- With several, the board scans every channel before each connection and joins the saved network in range with the
+  highest priority; among equal priorities the one with the strongest signal. Several access points with the same SSID:
+  the strongest one.
+- A network that fails three times in a row (for example a wrong password) is passed over while another saved one is
+  in range. If none is in range (or the SSID is hidden), the board tries them by name in turn.
+- The board does not roam while connected: it chooses again only after the link drops (a roam would interrupt TX).
+- Erase (`8`) clears the extra networks too. Settings → info and `/status` show the network, channel and access point
+  in use.
 
 > **Benefit when publishing on Git**: all passwords are stored in the microcontroller's NVS (non-volatile memory). No private settings remain in the Git repository or in build artifacts, so you can publish the source or share binaries safely.
 
@@ -658,7 +678,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `ssid`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
 | `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes (listener); the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
@@ -1857,7 +1877,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 | [`main/app_config.c`](main/app_config.c) | Wi-Fi / OTA / web credentials kept in NVS (non-volatile storage) |
 | [`main/console_menu.c`](main/console_menu.c) | Interactive configuration menu on the USB UART serial console (SSID, passwords, OTA settings) |
 | [`main/usb_audio.c`](main/usb_audio.c) | USB Host and [`espressif/usb_host_uac`](https://components.espressif.com/components/espressif/usb_host_uac): detects the input device, starts and reads the stream |
-| [`main/wifi_sta.c`](main/wifi_sta.c) | Wi-Fi station connection (DHCP host name `trx-remote` by default) |
+| [`main/wifi_sta.c`](main/wifi_sta.c) | Wi-Fi station connection (DHCP host name `trx-remote` by default); joins the best saved network in range |
+| [`main/wifi_nets.c`](main/wifi_nets.c), [`main/wifi_select.c`](main/wifi_select.c) | The saved Wi-Fi networks (serial menu `v`) and the choice among them (priority, then signal) |
 | [`main/web_server.c`](main/web_server.c) | HTTPS server (player page, status, PCM / WAV streams). The server and the stream task run on core 1, away from Wi-Fi and USB on core 0 |
 | [`main/ota.c`](main/ota.c) | OTA update (`POST /ota`, Basic authentication, rollback) |
 | [`main/cat.c`](main/cat.c) | CAT control (over the CP210x USB serial port: detects the radio from `ID;`, then reads and sets BUSY / S-meter / frequency / mode / volume / squelch with that radio's profile) |
