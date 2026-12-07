@@ -1221,6 +1221,12 @@ Remote PTT is off by default. At the serial menu, use `p` to set a TX password o
 characters, `t` to enable TX, and `m` to set the 10–600 second time limit (default 120). Save with
 option 6 to restart. Clearing the TX password also disables remote PTT. The page requires the web login
 and the TX password. Five failed TX password attempts from the same IP trigger the 60-second lockout.
+**Authorize TX** holds while the page stays open: when its TX connection closes (a phone suspends the browser with
+the screen off or another app in front, Wi-Fi drops), the page authorizes again by itself, at once when it is
+visible again, with the password typed once. The password stays only in the page's memory, never stored in the
+browser. The button then reads **Revoke TX**: it closes the connection and forgets the password. A refused password,
+TX disabled on the board or closing the page forget it too. The board still drops PTT, FT8 and CW when the
+connection closes; nothing is re-armed or keyed on reconnection.
 One browser can hold PTT at a time. Hold the button or Space while the page has focus. During confirmed TX, the PTT button and the
 frequency readout for the radio-selected TX VFO turn red.
 The TX panel offers PTT only, a 1,000 Hz test tone, and a 700 + 1,900 Hz two-tone test. Set MAIN to USB, LSB, DATA-USB or DATA-LSB.
