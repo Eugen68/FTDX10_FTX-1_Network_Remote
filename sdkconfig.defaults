@@ -125,3 +125,6 @@ CONFIG_OPUS_PSEUDOSTACK_PREFER_PSRAM=y
 # client and uses the CA bundle while the check is on (the default).
 CONFIG_ESP_TLS_INSECURE=y
 CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
+
+# mDNS also answers on the optional W5500 Ethernet (menuconfig), not only on Wi-Fi
+CONFIG_MDNS_PREDEF_NETIF_ETH=y

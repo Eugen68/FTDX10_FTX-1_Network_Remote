@@ -78,4 +78,50 @@ menu "FT8 transmit"
         int "FTDX10 USB playback compensation (milliseconds)"
         range 0 200
         default 20
+    menu "W5500 Ethernet (optional)"
+        config NET_ETH_W5500
+            bool "Wired network through a W5500 SPI Ethernet chip"
+            default n
+            help
+                For a board with a W5500 (for example an ESP32-S3 board with Ethernet and PoE). When the cable is in
+                and has an address, the board's traffic goes over Ethernet; Wi-Fi stays connected as the fallback.
+                The web page, mDNS and the servers answer on both addresses. Off: no driver, no extra RAM.
+                The default pins are free on the ESP32-S3 N16R8 (not GPIO19/20 (USB), 33-37 (octal PSRAM), the
+                strapping pins 0/3/45/46, UART0 43/44, nor the FTDX10 ACC scope pins 10/11/13/14/38/39).
+                A ready-made board has its own fixed pins: set them from its schematic.
+                Also add the driver to main/idf_component.yml: "espressif/w5500: ^1.0.0" (Apache-2.0). It is not
+                listed there by default because any change of that file lets the component manager update the
+                other components (the USB host ones) on the next build.
+
+        if NET_ETH_W5500
+            config NET_ETH_SPI_SCLK_GPIO
+                int "SPI SCLK GPIO"
+                range 0 48
+                default 4
+            config NET_ETH_SPI_MOSI_GPIO
+                int "SPI MOSI GPIO"
+                range 0 48
+                default 5
+            config NET_ETH_SPI_MISO_GPIO
+                int "SPI MISO GPIO"
+                range 0 48
+                default 6
+            config NET_ETH_SPI_CS_GPIO
+                int "SPI CS GPIO"
+                range 0 48
+                default 7
+            config NET_ETH_INT_GPIO
+                int "Interrupt GPIO (-1: polled)"
+                range -1 48
+                default 15
+            config NET_ETH_RST_GPIO
+                int "Reset GPIO (-1: not connected)"
+                range -1 48
+                default 16
+            config NET_ETH_SPI_MHZ
+                int "SPI clock (MHz)"
+                range 5 40
+                default 20
+        endif
+    endmenu
 endmenu

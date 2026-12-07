@@ -471,6 +471,24 @@ at its next start.
 
 If it does not work, see "Troubleshooting".
 
+## Wired network (W5500 Ethernet, optional)
+
+For a board with a W5500 SPI Ethernet chip (some ESP32-S3 boards have one, with PoE as an option). It is off in the
+default build: turn it on in menuconfig, **USB Audio Streamer → W5500 Ethernet (optional)**, set the six pins from the
+board's schematic, and add `espressif/w5500: ^1.0.0` to `main/idf_component.yml` (left out by default, so the build
+does not update the USB host components).
+
+- Ethernet gets its own address by DHCP, with the same host name. While the cable is in and it has an address it
+  carries the board's traffic; Wi-Fi stays connected as the fallback. A pulled cable moves the traffic back to Wi-Fi.
+- The page, the servers and mDNS (`trx-remote.local`) answer on both addresses. Settings → info shows the Ethernet
+  address, and `/status` has it as `eth_ip`.
+- At boot, when no Wi-Fi network answers within 30 s, the board still starts if Ethernet has an address. A Wi-Fi
+  network must still be saved (serial menu `1`).
+- Default pins (free on the N16R8): SCLK 4, MOSI 5, MISO 6, CS 7, INT 15, RST 16, SPI3. They avoid GPIO19/20 (USB),
+  33–37 (octal PSRAM), the strapping pins and the FTDX10 ACC scope pins (10, 11, 13, 14, 38, 39). A board whose W5500
+  uses the ACC scope pins cannot read the FTDX10 scope.
+- Not yet tested on a board with a W5500.
+
 ## Host name (mDNS)
 
 While no host name is stored in NVS (first boot, or after erasing the configuration with `8`), the host name is `trx-remote`.
@@ -678,7 +696,7 @@ below. A request without a login gets 401 (JSON), one whose role is too low 403.
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `ssid`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`; the optional Ethernet's in `eth_ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, `ssid`, `wifi_ch` (channel) and `bssid` (the access point the board joined; with several access points on one SSID it joins the strongest, scanning every channel), stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
 | `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes (listener); the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
@@ -1878,6 +1896,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 | [`main/console_menu.c`](main/console_menu.c) | Interactive configuration menu on the USB UART serial console (SSID, passwords, OTA settings) |
 | [`main/usb_audio.c`](main/usb_audio.c) | USB Host and [`espressif/usb_host_uac`](https://components.espressif.com/components/espressif/usb_host_uac): detects the input device, starts and reads the stream |
 | [`main/wifi_sta.c`](main/wifi_sta.c) | Wi-Fi station connection (DHCP host name `trx-remote` by default); joins the best saved network in range |
+| [`main/net_eth.c`](main/net_eth.c) | Optional W5500 Ethernet (menuconfig), preferred over Wi-Fi while its cable is in |
 | [`main/wifi_nets.c`](main/wifi_nets.c), [`main/wifi_select.c`](main/wifi_select.c) | The saved Wi-Fi networks (serial menu `v`) and the choice among them (priority, then signal) |
 | [`main/web_server.c`](main/web_server.c) | HTTPS server (player page, status, PCM / WAV streams). The server and the stream task run on core 1, away from Wi-Fi and USB on core 0 |
 | [`main/ota.c`](main/ota.c) | OTA update (`POST /ota`, Basic authentication, rollback) |

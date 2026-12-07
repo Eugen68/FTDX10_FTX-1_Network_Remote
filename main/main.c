@@ -30,6 +30,7 @@
 #include "wavelog.h"
 #include "tci.h"
 #include "wifi_sta.h"
+#include "net_eth.h"
 
 static const char *TAG = "main";
 
@@ -63,7 +64,13 @@ void app_main(void)
     ESP_ERROR_CHECK(cat_init());   // after usb_audio_init(): that installs the USB Host Library
     ESP_ERROR_CHECK(acc_scope_init());   // waits for CAT to identify an FTDX10 before touching any pin
 
-    if (wifi_sta_connect() != ESP_OK) {
+    const esp_err_t wifi_err = wifi_sta_connect();
+    // The optional W5500 Ethernet (menuconfig): preferred while its cable is in, Wi-Fi as the fallback.
+    const esp_err_t eth_err = net_eth_start();
+    if (eth_err != ESP_OK && eth_err != ESP_ERR_NOT_SUPPORTED) {
+        ESP_LOGW(TAG, "Ethernet not started: %s; continuing on Wi-Fi", esp_err_to_name(eth_err));
+    }
+    if (wifi_err != ESP_OK && !(eth_err == ESP_OK && net_eth_wait_up(15000))) {
         ESP_LOGE(TAG, "Wi-Fi connection failed. Please check Wi-Fi credentials in serial menu.");
         return;
     }
