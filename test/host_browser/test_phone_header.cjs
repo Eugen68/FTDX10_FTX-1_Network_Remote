@@ -32,6 +32,7 @@ const html = require('../page.cjs');
         gear: parseFloat(getComputedStyle(document.getElementById('btnSettings')).fontSize),
         titleRight: box('brandTitle').right, ledsLeft: document.querySelector('.led-group').getBoundingClientRect().left,
         settingsRight: box('btnSettings').right, width: window.innerWidth,
+        headerRight: document.querySelector('.rig-header').getBoundingClientRect().right,
         more: getComputedStyle(document.querySelector('.brand-more')).display !== 'none',
         settingsName: document.getElementById('btnSettings').getAttribute('aria-label'),
         scroll: document.documentElement.scrollWidth - window.innerWidth,
@@ -68,7 +69,10 @@ const html = require('../page.cjs');
   assert.deepEqual(m.texts, ['MOBILE MODE', '⚙']);
   assert.ok(m.settingsRight <= m.width && m.scroll === 0, 'narrow window: Settings on the screen, no sideways scroll');
   assert.ok(m.title.height <= m.titleLine + 1, 'narrow window: the title on one line');
+  assert.ok(m.headerRight - m.settingsRight < 4, 'narrow window: the buttons under the title stay on the right');
   const d = await look(1280, 900);
+  assert.ok(d.settings.top < d.title.bottom, 'wide screen: the buttons on the title line');
+  assert.ok(d.headerRight - d.settingsRight < 4, 'wide screen: the buttons on the right');
   assert.deepEqual(d.texts, ['MOBILE MODE', '⚙'], 'wide screen: MOBILE MODE and the gear alone');
   assert.ok(d.gear >= 22, 'wide screen: a large gear');
   assert.equal(d.dialog, true);

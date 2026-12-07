@@ -527,7 +527,8 @@ link) and are kept in that browser:
 The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
 header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
 lights on one line, the buttons on the next. In a narrow
-PC window the buttons go under the title. On a phone the
+PC window the buttons go under the title. On a PC the buttons sit on the right, on the title's line (the build line
+under the title), and stay on the right when a narrow window puts them under it. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
