@@ -62,6 +62,16 @@ bool tx_voice_start(void)
     return true;
 }
 
+void tx_voice_set_target_ms(unsigned ms)
+{
+    if (!s_lock) return;
+    unsigned samples = ms * (TX_VOICE_RATE / 1000);
+    samples = samples < MIN_PREFILL ? MIN_PREFILL : samples > MAX_PREFILL ? MAX_PREFILL : samples;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_target = samples;
+    xSemaphoreGive(s_lock);
+}
+
 void tx_voice_stop(void)
 {
     if (!s_lock) return;

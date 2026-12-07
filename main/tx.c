@@ -25,6 +25,7 @@ static bool s_stopping, s_inhibited, s_waiting_for_audio_cleanup;
 static tx_swr_guard_t s_swr_guard;
 static unsigned s_swr_max;
 static tx_tone_t s_tone;
+#define TX_TCI_PREFILL_MS 200   // TCI audio: its blocks come on request over Wi-Fi (see tx_voice_set_target_ms)
 static bool s_voice_data;   // keyed for TCI audio: DATA-USB / DATA-LSB are allowed besides USB / LSB
 // The audio task reads this without taking the TX lock while holding its USB lock.
 static int64_t s_ft8_feed_at, s_ft8_utc_offset; // published by the release/acquire USB request
@@ -139,6 +140,13 @@ static const char *voice_mode_error(bool starting, bool data_ok)
     return cat_voice_mode_error(starting);
 }
 
+static bool voice_start(bool tci)
+{
+    if (!tx_voice_start()) return false;
+    if (tci) tx_voice_set_target_ms(TX_TCI_PREFILL_MS);
+    return true;
+}
+
 static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at, int64_t utc_offset, bool data_ok)
 {
     if (tone < TX_TONE_OFF || tone > TX_TONE_FT8 || dbfs < TX_TONE_MIN_DBFS || dbfs > TX_TONE_MAX_DBFS) {
@@ -168,7 +176,7 @@ static bool key_audio(uint32_t owner, tx_tone_t tone, int dbfs, int64_t feed_at,
                                                       : "USB TX audio not ready";
         } else if (mode_error) {
             refusal = mode_error;
-        } else if (tone == TX_TONE_VOICE && !tx_voice_start()) {
+        } else if (tone == TX_TONE_VOICE && !voice_start(data_ok)) {
             refusal = "USB voice buffer unavailable";
         } else if (tone != TX_TONE_OFF && usb_audio_tx_prepare(radio.rig == CAT_RIG_FTX1) != ESP_OK) {
             refusal = "USB TX audio start failed";

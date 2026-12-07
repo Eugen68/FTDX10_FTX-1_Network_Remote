@@ -45,6 +45,8 @@ static unsigned on_writes, off_writes;
 static unsigned voice_frames;
 bool tx_voice_start(void) { return true; }
 void tx_voice_stop(void) {}
+static unsigned s_voice_target_ms;
+void tx_voice_set_target_ms(unsigned ms) { s_voice_target_ms = ms; }
 static int16_t voice_last[TX_VOICE_SAMPLES];
 void tx_voice_push(const uint8_t pcm[2 * TX_VOICE_SAMPLES])
 {
@@ -379,9 +381,12 @@ int main(void)
     const unsigned po_keep = po_raw, swr_keep = swr_raw;
     po_raw = swr_raw = 0;   // no SWR stop from the earlier tests' meters
     rx_us = g_now_us;
+    s_voice_target_ms = 0;
     assert(tx_acquire(1) && !tx_key_tone(1, TX_TONE_VOICE, -24));
     assert(tx_get_state().phase == TX_IDLE && tx_get_state().reason == voice_error);
+    assert(s_voice_target_ms == 0);   // the web microphone keeps its adaptive prefill
     assert(tx_acquire(1) && tx_key_tci_audio(1) && audio_request == TX_TONE_VOICE);
+    assert(s_voice_target_ms == 200);   // TCI audio: the deepest prefill from the start
     watchdog_tick();
     assert(tx_get_state().phase == TX_KEYED && !tx_get_state().stopping);
     uint8_t tci_frame[TX_VOICE_FRAME_BYTES] = {3, 2};

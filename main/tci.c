@@ -54,6 +54,7 @@ static const char *TAG = "tci";
 #define TCI_BIN_MAX       (TCI_HEADER_BYTES + 16384)        // one binary message (the spec's data[16384])
 #define TCI_TX_OWNER      0xFFFFFF00u                      // + the slot: tx.c owners (the web counts up from 1)
 #define TCI_PING_US       (500 * 1000)                     // a WebSocket ping to the keying client
+#define TCI_TX_LEAD_MS    200                              // TX_CHRONO asks this far ahead at least
 #define TCI_CHRONO_MIN_MS 20                               // TX_CHRONO asks for at least this much audio
 
 typedef struct {
@@ -69,6 +70,7 @@ typedef struct {
     uint32_t count;            // Stream.count
     int64_t sensors_next_us;
     int last_dbm;
+    bool closing;              // a send failed: closed soon, nothing more is sent to it
 } slot_t;
 
 typedef enum { TCI_TX_NONE, TCI_TX_PTT, TCI_TX_AUDIO, TCI_TX_TUNE } tci_tx_mode_t;
@@ -159,15 +161,21 @@ static void read_state(tci_state_t *t)
 
 // ---- Sending (on the server's task only) -----------------------------------------------------------------------
 
+static void tx_release_slot(slot_t *sl, const char *why);
+
 static void close_slot(slot_t *sl, const char *why)
 {
-    if (sl->fd < 0) return;
+    if (sl->fd < 0 || sl->closing) return;
+    // Once: a dead connection (reset by the program) otherwise fails every send of every tick until httpd notices
+    sl->closing = true;
     if (why) ESP_LOGW(TAG, "Client fd %d: %s", sl->fd, why);
+    tx_release_slot(sl, "TCI client connection lost");   // TX0 at once, not when the socket is closed
     httpd_sess_trigger_close(s_tci->srv, sl->fd);
 }
 
 static bool send_frame(slot_t *sl, httpd_ws_type_t type, const uint8_t *data, size_t len)
 {
+    if (sl->closing) return false;
     httpd_ws_frame_t f = {.final = true, .type = type, .payload = (uint8_t *)data, .len = len};
     if (httpd_ws_send_frame_async(s_tci->srv, sl->fd, &f) == ESP_OK) return true;
     close_slot(sl, "send failed");
@@ -382,6 +390,13 @@ static void tx_forget(const char *why)
 }
 
 /** This client ends its transmission (TRX / TUNE false, or it disconnects) */
+static void tx_release_slot(slot_t *sl, const char *why)
+{
+    if (s_tci->tx_slot != (int)(sl - s_tci->slot)) return;
+    tx_release(tx_owner(sl), why);
+    tx_forget(why);   // its answer is not sent (closing)
+}
+
 static void tx_stop(slot_t *sl, const char *why)
 {
     if (s_tci->tx_slot != (int)(sl - s_tci->slot)) return;
@@ -394,8 +409,10 @@ static void chrono_tick(slot_t *sl, int64_t now)
 {
     tci_ctx_t *t = s_tci;
     const tci_client_t *c = &sl->cl;
-    const uint64_t target = (uint64_t)(now - t->chrono_us) * c->rate / 1000000u +
-                            (uint64_t)c->rate * c->tx_buffer_ms / 1000u;
+    // At least TCI_TX_LEAD_MS ahead: the voice path waits for that much before it plays (tx_voice_set_target_ms),
+    // so a late block over Wi-Fi does not break the audio
+    const unsigned lead_ms = c->tx_buffer_ms > TCI_TX_LEAD_MS ? c->tx_buffer_ms : TCI_TX_LEAD_MS;
+    const uint64_t target = (uint64_t)(now - t->chrono_us) * c->rate / 1000000u + (uint64_t)c->rate * lead_ms / 1000u;
     if (target < t->chrono_due_q + c->rate * TCI_CHRONO_MIN_MS / 1000u) return;
     uint64_t left = target - t->chrono_due_q;
     const unsigned max_frames = TCI_SAMPLES_MAX / c->channels;

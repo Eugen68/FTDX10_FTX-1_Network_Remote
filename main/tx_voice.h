@@ -27,6 +27,9 @@ typedef struct {
 } tx_voice_stats_t;
 
 bool tx_voice_start(void);
+/** The prefill before playout starts (after tx_voice_start), 80..200 ms: a TCI client's audio comes in requested
+ *  blocks over Wi-Fi, its jitter needs the deepest one from the start, not after a gap per underrun */
+void tx_voice_set_target_ms(unsigned ms);
 void tx_voice_stop(void);
 void tx_voice_push(const uint8_t pcm[2 * TX_VOICE_SAMPLES]);
 void tx_voice_render(int16_t *pcm, unsigned rate, unsigned channels);

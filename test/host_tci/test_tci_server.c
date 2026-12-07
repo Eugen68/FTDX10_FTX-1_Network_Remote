@@ -52,9 +52,13 @@ esp_err_t httpd_get_client_list(httpd_handle_t h, size_t *n, int *fds)
     return ESP_OK;
 }
 httpd_ws_client_info_t httpd_ws_get_fd_info(httpd_handle_t h, int fd) { (void)h; (void)fd; return HTTPD_WS_CLIENT_WEBSOCKET; }
+static bool s_send_fail[32];
+static unsigned s_send_calls, s_close_triggers;
 esp_err_t httpd_ws_send_frame_async(httpd_handle_t h, int fd, httpd_ws_frame_t *f)
 {
     (void)h;
+    s_send_calls++;
+    if (s_send_fail[fd]) return ESP_FAIL;
     out_t *o = &s_out[fd];
     if (f->type == HTTPD_WS_TYPE_TEXT) {
         strncat(o->text, (const char *)f->payload, f->len);
@@ -88,7 +92,7 @@ esp_err_t httpd_ws_recv_frame(httpd_req_t *r, httpd_ws_frame_t *f, size_t max)
     return ESP_OK;
 }
 int httpd_req_to_sockfd(httpd_req_t *r) { return r->fd; }
-esp_err_t httpd_sess_trigger_close(httpd_handle_t h, int fd) { (void)h; (void)fd; return ESP_OK; }
+esp_err_t httpd_sess_trigger_close(httpd_handle_t h, int fd) { (void)h; (void)fd; s_close_triggers++; return ESP_OK; }
 
 int test_getpeername(int fd, struct sockaddr *addr, socklen_t *len)
 {
@@ -268,7 +272,7 @@ static void test_audio_tx(void)
     send_text(10, "trx:0,true,tci;");
     assert(s_acquires == 1 && s_keys_audio == 1 && s_tx.phase == TX_KEYED && s_tx.owner == TCI_TX_OWNER + 0);
     assert(!strcmp(s_out[10].text, "trx:0,true;"));
-    assert(s_out[10].chrono_frames == 2400 && s_out[10].chronos == 3);   // 1024 + 1024 + 352 stereo frames
+    assert(s_out[10].chrono_frames == 9600 && s_out[10].chronos == 10);   // 200 ms ahead: 9 x 1024 + 384 frames
     assert(s_out[10].chrono_rate == 48000 && s_out[10].chrono_type == TCI_FLOAT32);
     assert(tci_stats().tx_keyed && tci_stats().tx_starts == 1);
     // The same TRX again: still keyed, nothing new
@@ -403,6 +407,26 @@ static void test_ends(void)
     assert(s_power_calls == 2 && !strcmp(s_out[12].text, "drive:0,100;"));   // the radio's 10 W of 10
     s_remote_tx = true;
     client_close(12);
+
+    // The program resets the connection while keyed: the first failed send releases TX at once and closes the
+    // client once; nothing more is sent to it on the next ticks
+    client_open(13);
+    tick(30000);
+    reset_counts();
+    send_text(13, "trx:0,true,tci;");
+    assert(s_tx.phase == TX_KEYED);
+    s_send_fail[13] = true;
+    s_close_triggers = 0;
+    tick(30000);
+    tick(30000);
+    assert(s_releases == 1 && !strcmp(s_release_reason, "TCI client connection lost") && s_tx.phase == TX_IDLE);
+    assert(s_close_triggers == 1 && !tci_stats().tx_keyed);
+    const unsigned calls = s_send_calls;
+    for (int k = 0; k < 10; ++k) tick(30000);
+    assert(s_send_calls == calls);
+    s_send_fail[13] = false;
+    client_close(13);
+    assert(s_releases == 1);
 }
 
 int main(void)

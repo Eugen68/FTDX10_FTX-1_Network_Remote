@@ -871,7 +871,10 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
   form, and their TX audio blocks are read by the header's length, with an unset channel count taken as stereo.
   Mode names go out in lower case (`modulation:0,digu;`, as ExpertSDR 2) and a mode set is echoed in the client's
   case, since these programs compare it case-sensitively ("TCI failed set mode" otherwise). `trx:0,true;` without
-  `,tci` from a client that streams TCI audio (AUDIO_START) transmits that client's TCI audio.
+  `,tci` from a client that streams TCI audio (AUDIO_START) transmits that client's TCI audio. TX_CHRONO asks
+  at least 200 ms ahead and the radio's audio starts once 200 ms are buffered, so a late block over Wi-Fi does not
+  break the transmission (the audio goes out about 0.2 s late; WSJT-X shows that as DT). If the program's
+  connection drops while it transmits, TX0 is sent at the first failed send.
 - **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 
