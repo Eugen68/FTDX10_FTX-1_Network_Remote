@@ -55,6 +55,7 @@ static const char *TAG = "tci";
 #define TCI_TX_OWNER      0xFFFFFF00u                      // + the slot: tx.c owners (the web counts up from 1)
 #define TCI_PING_US       (500 * 1000)                     // a WebSocket ping to the keying client
 #define TCI_TX_LEAD_MS    200                              // TX_CHRONO asks this far ahead at least
+#define TCI_OWED_RESET_US 500000                           // no TX block for this long: forget what is owed
 #define TCI_CHRONO_MIN_MS 20                               // TX_CHRONO asks for at least this much audio
 
 typedef struct {
@@ -100,6 +101,7 @@ typedef struct {
     int tx_slot;               // -1 none
     tci_tx_mode_t tx_mode;
     int64_t tx_ping_us, chrono_us;
+    uint64_t owed;             // frames asked for and not received yet
     uint64_t chrono_due_q;     // frames asked for so far, scaled by 1e6 (exact at every rate)
     uint32_t chrono_count;
     tci_txconv_t txc;
@@ -437,7 +439,15 @@ static void chrono_tick(slot_t *sl, int64_t now)
     const unsigned lead_ms = c->tx_buffer_ms > TCI_TX_LEAD_MS ? c->tx_buffer_ms : TCI_TX_LEAD_MS;
     const uint64_t target = (uint64_t)(now - t->chrono_us) * c->rate / 1000000u + (uint64_t)c->rate * lead_ms / 1000u;
     if (target < t->chrono_due_q + c->rate * TCI_CHRONO_MIN_MS / 1000u) return;
+    // Asked for but not received yet: at most twice the lead. A program (or a link) slower than real time would
+    // otherwise pile up seconds of audio in the TCP stream, and its TRX:0,false; would wait behind them. Without a
+    // block for 500 ms the debt is dropped (a request it did not answer).
+    const int64_t last = t->diag.blocks ? t->diag.last_us : t->chrono_us;
+    if (now - last > TCI_OWED_RESET_US) t->owed = 0;
+    const uint64_t owed_max = (uint64_t)c->rate * lead_ms * 2 / 1000u;
+    if (t->owed >= owed_max) return;
     uint64_t left = target - t->chrono_due_q;
+    if (left > owed_max - t->owed) left = owed_max - t->owed;
     const unsigned max_frames = TCI_SAMPLES_MAX / c->channels;
     uint8_t h[TCI_HEADER_BYTES];
     while (left > 0 && sl->fd >= 0) {
@@ -447,6 +457,7 @@ static void chrono_tick(slot_t *sl, int64_t now)
         if (!send_frame(sl, HTTPD_WS_TYPE_BINARY, h, sizeof(h))) return;
         t->chrono_due_q += n;
         t->diag.asked += n;
+        t->owed += n;
         t->diag.chronos++;
         left -= n;
     }
@@ -496,6 +507,7 @@ static bool tx_start(slot_t *sl, tci_tx_mode_t mode)
     t->chrono_due_q = 0;
     t->chrono_count = 0;
     memset(&t->diag, 0, sizeof(t->diag));
+    t->owed = 0;
     t->diag.underruns0 = tx_voice_stats().underruns;
     tci_txconv_reset(&t->txc);
     ESP_LOGI(TAG, "TX on (fd %d): %s", sl->fd, tx_mode_name(mode));
@@ -653,6 +665,7 @@ static void tx_diag_block(const uint8_t *b, size_t len, int frames)
         t->diag.last_us = now;
         t->diag.blocks++;
         t->diag.got += (unsigned)frames;
+        t->owed = t->owed > (unsigned)frames ? t->owed - (unsigned)frames : 0;
     }
     t->diag.last_rate = get_le32(b + 4);
     t->diag.last_fmt = get_le32(b + 8);

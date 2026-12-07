@@ -26,6 +26,10 @@ CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 # this costs up to 64 KB of internal RAM while a stream is slow: lower it to 16384 for such a board.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
 CONFIG_LWIP_TCP_WND_DEFAULT=16384
+# Room for the whole receive window (16384 / 1440 = 12 segments; the default of 6 held half of it): a TCI program's
+# TX audio (48 kHz stereo float, about 770 kB/s from WSJT-X) came in at only about 120 kB/s. Pointers only: the
+# bytes are still bounded by the window.
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
 CONFIG_ESP_WIFI_TX_BA_WIN=16
 # The Wi-Fi driver copies every outgoing packet into a TX buffer in internal RAM (the LwIP buffers in PSRAM
 # do not change that, and its PSRAM TX cache needs SPIRAM_IGNORE_NOTFOUND off). With the default of 32 such

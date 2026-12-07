@@ -409,6 +409,23 @@ static void test_ends(void)
     s_remote_tx = true;
     client_close(12);
 
+    // A program slower than real time: at most twice the lead (400 ms) asked for and not answered, so its
+    // TRX:0,false; does not queue behind seconds of audio; what it sends back opens the way again
+    client_open(14);
+    tick(30000);
+    send_text(14, "trx:0,true,tci;");
+    assert(s_tx.phase == TX_KEYED);
+    const unsigned asked0 = s_out[14].chrono_frames;
+    for (int k = 0; k < 10; ++k) tick(30000);   // 300 ms, nothing back
+    assert(s_out[14].chrono_frames - asked0 == 19200 - 9600 && s_out[14].chrono_frames == 19200);
+    unsigned ph = 0;
+    const size_t blen = tx_block(b, 960, &ph);
+    for (int k = 0; k < 4; ++k) send_bin(14, HTTPD_WS_TYPE_BINARY, b, blen);
+    tick(30000);
+    assert(s_out[14].chrono_frames == 19200 + 4 * 960);
+    send_text(14, "trx:0,false;");
+    client_close(14);
+
     // The program resets the connection while keyed: the first failed send releases TX at once and closes the
     // client once; nothing more is sent to it on the next ticks
     client_open(13);

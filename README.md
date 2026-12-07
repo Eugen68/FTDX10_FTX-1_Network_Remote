@@ -874,7 +874,10 @@ board's Wi-Fi could send in time and lost 10–35 %. For FT8, ask for 12 kHz, mo
   `,tci` from a client that streams TCI audio (AUDIO_START) transmits that client's TCI audio. TX_CHRONO asks
   at least 200 ms ahead and the radio's audio starts once 200 ms are buffered, so a late block over Wi-Fi does not
   break the transmission (the audio goes out about 0.2 s late; WSJT-X shows that as DT). If the program's
-  connection drops while it transmits, TX0 is sent at the first failed send.
+  connection drops while it transmits, TX0 is sent at the first failed send. At most 400 ms of audio is asked for
+  and not yet received, so the program's `trx:0,false;` never waits behind a backlog. WSJT-X / JTDX send about
+  770 kB/s (48 kHz stereo float, in blocks twice the size of their audio): the board needs a good Wi-Fi link for
+  that. Each TCI transmission is logged (frames asked / received, the largest gap, voice underruns).
 - **Log4OM 2**: CAT → TCI, address and port of the board: frequency and mode for the log.
 - **SDC / other TCI programs**: connect to the same address; the spectrum (IQ) is not available.
 
