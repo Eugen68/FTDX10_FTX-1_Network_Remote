@@ -1540,6 +1540,7 @@ A macro button's tooltip shows its text with these filled in where they are know
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
 - **STOP** empties the board's queue and raises the keying line at once.
+- On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
 - The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
   left, elements that arrived late, and SWR. A refusal from the board (BK-IN off, not in CW, PC KEYING OFF, …)
