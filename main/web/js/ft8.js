@@ -464,18 +464,15 @@ function bindUiPref(name, element, valid, {event = 'change', read = () => elemen
 }
 
 for (const [side, idx] of [['Main', 0], ['Sub', 1]]) {
+  // The step is no longer saved (the mode's default after every mode change): an older page's value is accepted, unused
   for (const group of Object.keys(STEP_DEFAULT)) {
-    uiPrefsFields['step' + side + group] = {
-      valid: oneOf(PREF_STEP_VALUES),
-      apply: () => refreshStep(idx === 1)
-    };
+    uiPrefsFields['step' + side + group] = { valid: oneOf(PREF_STEP_VALUES), apply: () => {} };
   }
   uiPrefsFields['span' + side] = {
     valid: oneOf([1000, 3500, 6000]), apply: value => scopes[idx].setSpan(value)
   };
-  uiPrefsFields['wfBase' + side] = {
-    valid: intRange(0, 200), apply: value => scopes[idx].setBase(value)
-  };
+  // WF BASE starts at 0 on every load: a value an older page saved on the board is accepted and not applied
+  uiPrefsFields['wfBase' + side] = { valid: intRange(0, 200), apply: () => {} };
   uiPrefsFields['decoder' + side] = {
     valid: value => typeof value === 'boolean',
     apply: value => setFt8Decoder(ft8Chans[idx], value && (!idx ||
