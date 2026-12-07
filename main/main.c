@@ -16,6 +16,7 @@
 #include "board_log.h"
 #include "cat.h"
 #include "tx.h"
+#include "cw_key.h"
 #include "ft8_tx.h"
 #include "console_menu.h"
 #include "user_store.h"
@@ -60,6 +61,7 @@ void app_main(void)
 
     board_log_init();   // the log in the page's BOARD LOG panel, when enabled (not fatal)
     ESP_ERROR_CHECK(tx_init());
+    ESP_ERROR_CHECK(cw_key_init());
     ESP_ERROR_CHECK(usb_audio_init());
     ESP_ERROR_CHECK(cat_init());   // after usb_audio_init(): that installs the USB Host Library
     ESP_ERROR_CHECK(acc_scope_init());   // waits for CAT to identify an FTDX10 before touching any pin

@@ -5,7 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
-typedef enum { NUMBER, STEP, SPAN, TEXT, CALL, GRID, BOOL } field_type_t;
+typedef enum { NUMBER, STEP, SPAN, TEXT, CALL, GRID, QTH, BOOL } field_type_t;
 static const struct {
     const char *key;
     field_type_t type;
@@ -32,6 +32,7 @@ static const struct {
     {.key = "font", .type = TEXT, .choices = "|font-chakra|font-chakra-italic|font-jetbrains|font-rajdhani|font-sharetech|font-system|"},
     // Decoders offered in the selector: bit 0 FT8, 1 CW, 2 RTTY; bit 3 hides the FT8 LOG table
     {.key = "decoders", .type = NUMBER, .min = 0, .max = 15},
+    {.key = "qth", .type = QTH},   // Settings → Station: free text, for the CW keyer's {qth}
 };
 _Static_assert(sizeof(fields) / sizeof(*fields) == UI_PREFS_FIELD_COUNT && UI_PREFS_FIELD_COUNT < 32,
                "preference schema size");
@@ -91,10 +92,18 @@ static bool valid_call(const char *s)
     return true;
 }
 
+/** Empty, 4 characters (KN27) or 6 (KN27OK); FT8 messages use the first 4 */
 static bool valid_grid(const char *s)
 {
-    return !*s || (strlen(s) == 4 && s[0] >= 'A' && s[0] <= 'R' &&
-                   s[1] >= 'A' && s[1] <= 'R' && digit(s[2]) && digit(s[3]));
+    const size_t n = strlen(s);
+    return !n || ((n == 4 || n == 6) && s[0] >= 'A' && s[0] <= 'R' && s[1] >= 'A' && s[1] <= 'R' && digit(s[2]) &&
+                  digit(s[3]) && (n == 4 || (s[4] >= 'A' && s[4] <= 'X' && s[5] >= 'A' && s[5] <= 'X')));
+}
+
+/** Printable text without quotes or backslashes (read_string already refuses those), no leading space */
+static bool valid_qth(const char *s)
+{
+    return *s != ' ';
 }
 
 static bool parse_value(const char **p, unsigned i, char *out, size_t size)
@@ -109,10 +118,11 @@ static bool parse_value(const char **p, unsigned i, char *out, size_t size)
         memcpy(out, value, n + 1);
         return true;
     }
-    if (type == TEXT || type == CALL || type == GRID) {
+    if (type == TEXT || type == CALL || type == GRID || type == QTH) {
         if (!read_string(p, out, size)) return false;
         if (type == CALL) return valid_call(out);
         if (type == GRID) return valid_grid(out);
+        if (type == QTH) return valid_qth(out);
         char choice[24];
         snprintf(choice, sizeof(choice), "|%s|", out);
         return *out && !strchr(out, '|') && strstr(fields[i].choices, choice);
