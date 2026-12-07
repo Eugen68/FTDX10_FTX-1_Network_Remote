@@ -5,15 +5,15 @@
 
 *Built for hams by a lazy ham*
 
-![FTDX10 / FTX-1 Network Remote web interface with VFO controls, S-meter, ACC spectrum and waterfall, and FT8 decoder](docs/network-remote-screenshot.png)
+![FTDX10 / FTX-1 Network Remote in a PC browser with an FTDX10: VFO controls, the S-meter, VFO-A and VFO-B, and the radio's own spectrum and waterfall from the ACC socket](docs/network-remote-screenshot.jpg)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
 You'd like to know, but getting up and walking to the shack, let alone settling in front of the radio, feels like too much effort.
 
-This is built for exactly those moments. The rig stays where it is. From anywhere in the house, a PC or Mac with a browser is all you need to change frequency and mode, listen to the receive audio, read the S-meter, and even watch FT8 decodes scroll by.
+This is built for exactly those moments. The rig stays where it is. From anywhere in the house, a PC, Mac, tablet or phone with a browser is all you need to change frequency and mode, listen to the receive audio, read the S-meter, and even watch FT8 decodes scroll by.
 Do it from the sofa, or next to your after-dinner coffee. For the gloriously lazy ham, it is the right tool.
 
-The firmware starts in receive-only mode. Remote push-to-talk is available on the FTX-1 and FTDX10 after it is enabled in the serial menu. See [Transmit](#transmit).
+The firmware starts in receive-only mode. Remote transmit (voice, FT8, TUNE and the CW keyer) is available on the FTX-1 and FTDX10 after it is enabled in the serial menu. See [Transmit](#transmit).
 
 ## Contents
 
@@ -56,12 +56,13 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 
 - **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, or ADPCM at a quarter of the data for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
 - **Control and status**: through the radio's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
-- **FT8**: the received audio is decoded inside the browser.
+- **FT8**: the received audio is decoded inside the browser; with transmit enabled, FT8 QSOs from a click on a CQ or with Auto seq, logged on the board as ADIF and sent to Log4OM over UDP (see [Automatic FT8 QSO](#automatic-ft8-qso-auto-seq) and [FT8 QSO log](#ft8-qso-log-adif)).
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
 - **RTTY**: 45.45 baud / 170 Hz RTTY is decoded inside the browser by the DeepRTTY neural decoder (see "RTTY decoder").
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
-- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE, behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit)).
-- **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only.
+- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
+- **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only; Yaesu CAT **full access** (serial menu `f`, off by default) passes every command, TX included (see [OmniRig](#omnirig-sdruno-cw-skimmer--over-wi-fi-yaesu-cat-over-tcp)).
+- **Phone and tablet**: a one-column layout, the audio kept playing with the screen off, and **Mobile mode** for mobile data (about 15 KB/s instead of 35).
 
 All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). No dedicated software is required.
 
@@ -71,7 +72,7 @@ FTX-1 / FTDX10
  └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / WAV)
                                                ├─ FT8, CW (DeepCW), RTTY (DeepRTTY) decoders in the browser
                                                ├─ CAT control (frequency, mode, filters, tuner, ...)
-                                               ├─ Transmit: browser microphone, FT8, TUNE (when enabled)
+                                               ├─ Transmit: browser microphone, FT8, TUNE, CW keyer (when enabled)
                                                ├─ Hamlib rigctl / Yaesu CAT over TCP (when enabled)
                                                └─ OTA firmware update
 ```
@@ -794,6 +795,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   `/status` there is one line about the board (with its server's unused stack). Use it only on a trusted
   network. Off, it costs nothing; on but not opened, its server takes about 4 KB of internal RAM (a 3 KB task
   stack) and two sockets.
+
+  ![The ACC Scope page: the FTDX10's spectrum and waterfall over a 20 kHz span on 80 m, beside the audio scope (AF-FFT)](docs/acc-scope-page.jpg)
+
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
