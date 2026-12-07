@@ -35,6 +35,9 @@
 #include "app_config.h"
 #include "tx.h"
 #include "tx_voice.h"
+#include "cw_key.h"
+#include "cw_sched.h"
+#include "cw_cfg.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
 #include "lwip/sockets.h"
@@ -70,6 +73,9 @@
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
 #define STREAM_MAX_BACKLOG_MS 800
+// A link stuck that long ends the stream (as the 5 s send timeout did before audio was skipped): the page then
+// reconnects, also from a new mobile or VPN address
+#define STREAM_STUCK_END_US  (4 * 1000 * 1000)
 // The same rule for the board's own buffer: when a send has blocked (the board's Wi-Fi link stalled) and more than
 // this has gathered, only the last STREAM_FIFO_KEEP_MS is kept. Measured on 4G: the buffer reached 1.3 s, all of
 // which went out late afterwards.
@@ -146,6 +152,7 @@ static volatile uint32_t s_st_buf_max_ms;   // most audio held in it (how long t
 static volatile uint32_t s_st_overflows;    // times it filled up and the oldest audio was dropped
 static volatile uint32_t s_st_backlog_max_ms;   // most audio seen waiting in the TCP send buffer
 static volatile uint32_t s_st_net_drop_ms;      // audio skipped because the network was not taking it
+static volatile uint32_t s_st_stuck_ends;       // streams ended because the link stayed stuck (since boot)
 
 // Single reader (USB, core 0) / single sender (network, core 1) byte FIFO, protected by a mutex.
 // The stream is a byte stream of whole frames; dropping is done in whole frames, so the alignment the
@@ -601,6 +608,7 @@ static void stream_task(void *arg)
     uint64_t sent_bytes = 0, sent_audio_ms = 0;    // on the wire so far, for the backlog in ms
     const int fd = httpd_req_to_sockfd(req);
     uint32_t idle_waits = 0;
+    int64_t stuck_since_us = 0;
     while (err == ESP_OK) {
         // Wait until a paced chunk has gathered (or its time has come), then send what is there
         if (last_send_us && !f->reader_done && fifo_fill(f) < pace_bytes) {
@@ -644,8 +652,15 @@ static void stream_task(void *arg)
         }
         if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
             s_st_net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
+            if (stream_stuck_too_long(&stuck_since_us, true, t0, STREAM_STUCK_END_US)) {
+                s_st_stuck_ends++;
+                ESP_LOGW(TAG, "Stream link stuck for %d s: ending it", STREAM_STUCK_END_US / 1000000);
+                err = ESP_ERR_TIMEOUT;
+                break;
+            }
             continue;
         }
+        stream_stuck_too_long(&stuck_since_us, false, t0, STREAM_STUCK_END_US);
         size_t wire = 0;
         err = send_audio(req, ctx, s_chunk, n, &wire);
         sent_bytes += wire + TLS_RECORD_BYTES;
@@ -932,7 +947,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     usb_audio_format_t fmt;
     char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip
+              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends
     int n;
     if (usb_audio_get_format(&fmt)) {
         n = snprintf(json, sizeof(json),
@@ -980,7 +995,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
-                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
+                      "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
@@ -1004,6 +1019,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)s_st_max_send_ms,
                       (unsigned long)s_st_buf_ms, (unsigned long)s_st_buf_max_ms, (unsigned long)s_st_overflows,
                       (unsigned long)s_st_backlog_max_ms, (unsigned long)s_st_net_drop_ms,
+                      (unsigned long)s_st_stuck_ends,
                       (unsigned long)s_st_rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
                       acc.enabled ? "true" : "false", (unsigned long)acc.fps, (unsigned long)acc.frames,
@@ -1172,10 +1188,10 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tune_start(-1);
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
-    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
-    if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
-    if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
+    const char *why = cat_tune_why();   // fixed ASCII strings, no JSON escaping needed
+    char body[96];
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", why[0] ? why : "TUNE failed");
+    return httpd_resp_sendstr(req, body);
 }
 
 static esp_err_t antenna_post_handler(httpd_req_t *req)
@@ -1231,6 +1247,21 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
                                   (st.tx_power_head == 1 && st.tuner_select == 3)))
         return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS\"}");
     return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"radio unavailable\"}");
+}
+
+/** GET /sm: only the S meters and TX, about 60 bytes instead of the 1.3 KB of /cat. The page's Mobile mode reads
+ *  it 4 times a second between the /cat reads, once a second, so the meter keeps moving on mobile data. */
+static esp_err_t sm_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+        return ESP_OK;
+    }
+    cat_state_t st;
+    cat_get_state(&st);
+    char json[80];
+    const int n = snprintf(json, sizeof(json), "{\"connected\":%s,\"tx\":%s,\"s_main\":%u,\"s_sub\":%u}",
+                           st.connected ? "true" : "false", st.tx ? "true" : "false", st.s_main, st.s_sub);
+    return send_json(req, json, n, sizeof(json));
 }
 
 static esp_err_t cat_handler(httpd_req_t *req)
@@ -1622,6 +1653,44 @@ static esp_err_t tx_ws_pre_handshake(httpd_req_t *req)
     return web_auth_ws_check(req) ? ESP_OK : ESP_FAIL;
 }
 
+/** The TX JSON status sent after each control message (and the first frame of each CW burst) */
+static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session, const char *error)
+{
+    const tx_state_t state = tx_get_state();
+    cat_state_t cat;
+    cat_get_state(&cat);
+    const char *tx_vfo = cat.tx_vfo == CAT_TX_VFO_MAIN ? "main" :
+                         cat.tx_vfo == CAT_TX_VFO_SUB ? "sub" : "";
+    const char *phase = state.phase == TX_KEYED ? "KEYED" : state.phase == TX_ARMED ? "ARMED" : "IDLE";
+    const ft8_tx_status_t ft8 = ft8_tx_status(session ? session->owner : 0);
+    const cw_key_status_t cw = cw_key_status(session ? session->owner : 0);
+    static const char *const cw_menu[] = {"OFF", "RTS", "DTR"};
+    char json[1024], reason[32];
+    const int n = snprintf(json, sizeof(json),
+                           "{\"t\":\"tx\",\"state\":\"%s\",\"left_s\":%u,\"reason\":\"%s\","
+                           "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
+                           "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
+                           "\"alc_raw\":%u,\"alc_valid\":%s, "
+                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\","
+                           "\"cw\":%s,\"cw_line\":\"%s\",\"cw_delay_ms\":%u,\"cw_late\":%u,\"cw_queued\":%u,"
+                           "\"cw_port\":%s,\"cw_port_why\":\"%s\",\"cw_menu\":\"%s\",\"bk_in\":%d}",
+                           phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
+                           state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
+                           usb_audio_rx_paused() ? "true" : "false", tx_vfo,
+                           session ? "true" : "false", session && state.owner == session->owner ? "true" : "false",
+                           error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
+                           state.alc_raw, state.alc_valid ? "true" : "false",
+                           ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
+                           ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock,
+                           cw.open ? "true" : "false", cw.line, cw.delay_ms, cw.late, cw.queued,
+                           cat.cw_port ? "true" : "false", cat.cw_port_why, cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in);
+    if (n < 0 || (size_t)n >= sizeof(json)) {
+        return ESP_FAIL;
+    }
+    httpd_ws_frame_t frame = {.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)json, .len = n};
+    return httpd_ws_send_frame(req, &frame);
+}
+
 static esp_err_t tx_ws_handler(httpd_req_t *req)
 {
     static uint32_t next_owner;
@@ -1629,11 +1698,19 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     httpd_ws_frame_t frame = {0};
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
+    _Static_assert(sizeof(input) >= CW_FRAME_MAX_BYTES, "a CW keyer frame fits the input buffer");
     if (frame.type == HTTPD_WS_TYPE_BINARY) {
-        if (!session || !frame.final || !tx_voice_packet_size_valid(frame.len)) return ESP_FAIL;
+        if (!session || !frame.final || frame.len == 0 ||
+            (!tx_voice_packet_size_valid(frame.len) && frame.len > CW_FRAME_MAX_BYTES)) return ESP_FAIL;
         frame.payload = input;
         if (httpd_ws_recv_frame(req, &frame, frame.len) != ESP_OK) return ESP_FAIL;
-        if (!tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;
+        if (input[0] == CW_FRAME_TYPE) {
+            // CW keyer elements: refusals go back in the TX status, the connection stays
+            const char *refusal = cw_key_submit(session->owner, input, frame.len);
+            if (!refusal && !(input[1] & CW_FLAG_FIRST)) return ESP_OK;   // one status per burst start
+            return send_tx_status(req, session, refusal ? refusal : "");
+        }
+        if (!tx_voice_packet_size_valid(frame.len) || !tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;
         // A burst of pending TLS records can keep httpd continuously runnable.
         // Block for one tick so lower priority tasks, including IDLE0, can run.
         vTaskDelay(1);
@@ -1712,33 +1789,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         error = refused.reason[0] ? refused.reason : "PTT unavailable";
     }
 
-    const tx_state_t state = tx_get_state();
-    cat_state_t cat;
-    cat_get_state(&cat);
-    const char *tx_vfo = cat.tx_vfo == CAT_TX_VFO_MAIN ? "main" :
-                         cat.tx_vfo == CAT_TX_VFO_SUB ? "sub" : "";
-    const char *phase = state.phase == TX_KEYED ? "KEYED" : state.phase == TX_ARMED ? "ARMED" : "IDLE";
-    const ft8_tx_status_t ft8 = ft8_tx_status(session ? session->owner : 0);
-    char json[768], reason[32];
-    const int n = snprintf(json, sizeof(json),
-                           "{\"t\":\"tx\",\"state\":\"%s\",\"left_s\":%u,\"reason\":\"%s\","
-                           "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
-                           "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
-                           "\"alc_raw\":%u,\"alc_valid\":%s, "
-                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
-                           phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
-                           state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
-                           usb_audio_rx_paused() ? "true" : "false", tx_vfo,
-                           session ? "true" : "false", session && state.owner == session->owner ? "true" : "false",
-                           error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
-                           state.alc_raw, state.alc_valid ? "true" : "false",
-                           ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
-                           ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock);
-    if (n < 0 || (size_t)n >= sizeof(json)) {
-        return ESP_FAIL;
-    }
-    frame = (httpd_ws_frame_t){.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)json, .len = n};
-    return httpd_ws_send_frame(req, &frame);
+    return send_tx_status(req, session, error);
 }
 
 static bool token_to_uint(const char *t, uint32_t max, uint32_t *out)
@@ -2057,6 +2108,69 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
         nvs_close(handle);
     }
     return send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+}
+
+#define CW_CFG_NAMESPACE "cw_cfg"
+#define CW_CFG_KEY "cfg"
+
+/* GET /cwcfg: the CW keyer's settings and macros (main/cw_cfg.h), defaults when none are stored */
+static esp_err_t cwcfg_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    int n = -1;
+    if (json && cfg) {
+        size_t capacity = CW_CFG_JSON_BYTES;
+        nvs_handle_t handle;
+        bool stored = false;
+        if (nvs_open(CW_CFG_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+            stored = nvs_get_str(handle, CW_CFG_KEY, json, &capacity) == ESP_OK;
+            nvs_close(handle);
+        }
+        if (!stored || !cw_cfg_parse(json, cfg)) cw_cfg_defaults(cfg);
+        n = cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES);
+    }
+    const esp_err_t err = json ? send_json(req, json, n, CW_CFG_JSON_BYTES) : httpd_resp_send_500(req);
+    free(cfg);
+    free(json);
+    return err;
+}
+
+/* POST /cwcfg: the whole settings object, checked, stored normalized in its own NVS entry */
+static esp_err_t cwcfg_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= CW_CFG_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    esp_err_t result;
+    if (!json || !cfg) {
+        result = httpd_resp_send_500(req);
+    } else if (!content_type_is_json(req) || !read_body(req, json, CW_CFG_JSON_BYTES)) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    } else if (!cw_cfg_parse(json, cfg) || cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES) < 0) {
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid CW keyer setting");
+    } else if (flash_write_would_disturb_tx()) {
+        result = send_tx_busy(req);
+    } else {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(CW_CFG_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_str(handle, CW_CFG_KEY, json);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        result = send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+    }
+    free(cfg);
+    free(json);
+    return result;
 }
 
 static esp_err_t send_log_stats(httpd_req_t *req)
@@ -2833,7 +2947,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 28;
+    config.httpd.max_uri_handlers = 31;   // the list below, OTA and one spare
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2858,10 +2972,13 @@ esp_err_t web_server_start(void)
         {.uri = "/ant",        .method = HTTP_POST, .handler = antenna_post_handler},
         {.uri = "/tuner",      .method = HTTP_POST, .handler = tuner_post_handler},
         {.uri = "/cat",        .method = HTTP_GET,  .handler = cat_handler},
+        {.uri = "/sm",         .method = HTTP_GET,  .handler = sm_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
+        {.uri = "/cwcfg",      .method = HTTP_GET,  .handler = cwcfg_get_handler},
+        {.uri = "/cwcfg",      .method = HTTP_POST, .handler = cwcfg_post_handler},
         {.uri = "/syslog",     .method = HTTP_GET,  .handler = syslog_handler},
         {.uri = "/syscmd",     .method = HTTP_POST, .handler = syscmd_handler},
         {.uri = "/catlog",     .method = HTTP_GET,  .handler = catlog_handler},

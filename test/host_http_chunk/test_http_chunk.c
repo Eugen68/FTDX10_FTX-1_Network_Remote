@@ -58,6 +58,20 @@ int main(void)
     if (stream_backlog_ms(6400, 87000, 10000) != 735) return fail("ADPCM 8.7 bytes/ms: 6400 bytes", 0);
     if (stream_backlog_ms(65535, 87000, 10000) != 7532) return fail("ADPCM: a full 65 KB buffer is 7.5 s", 0);
     if (stream_backlog_ms(65535, 6400000, 100000) != 1023) return fail("PCM 64 bytes/ms: a full buffer is 1 s", 0);
+    // A link stuck for the limit ends the stream; any chunk that goes out starts the count again
+    {
+        int64_t since = 0;
+        const int64_t lim = 4000000;
+        if (stream_stuck_too_long(&since, false, 1000, lim)) return fail("not stuck", 0);
+        if (stream_stuck_too_long(&since, true, 1000000, lim)) return fail("just stuck", 0);
+        if (stream_stuck_too_long(&since, true, 4999999, lim)) return fail("stuck 3.99 s", 0);
+        if (!stream_stuck_too_long(&since, true, 5000000, lim)) return fail("stuck 4 s", 0);
+        if (stream_stuck_too_long(&since, false, 5000001, lim) || since != 0) return fail("moving again", 0);
+        if (stream_stuck_too_long(&since, true, 6000000, lim)) return fail("stuck again, from the start", 0);
+        if (!stream_stuck_too_long(&since, true, 10000000, lim)) return fail("stuck again 4 s", 0);
+        since = 0;
+        if (stream_stuck_too_long(&since, true, 0, lim) || since == 0) return fail("stuck at time 0", 0);
+    }
     printf("HTTP chunk framing test passed (%zu chunks)\n", count);
     return 0;
 }

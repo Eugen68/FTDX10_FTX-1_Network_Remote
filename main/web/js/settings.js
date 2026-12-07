@@ -11,7 +11,8 @@ const SETTINGS_ITEMS = {
   page: [() => document.querySelector('.vfo-font-select-wrap'), () => document.getElementById('resetUiPrefs')],
   audio: [() => document.getElementById('streamRateSel')?.closest('label'), () => document.getElementById('audioOutPanel'),
           () => document.getElementById('latencySel')?.closest('label')],
-  ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label')],
+  ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label'),
+        () => document.getElementById('stationQth')?.closest('label')],
   tx: [() => document.getElementById('micInSel')?.closest('label'), () => document.getElementById('txPttKey')?.closest('label'),
        () => document.getElementById('txMicAdpcm')?.closest('label'), () => document.getElementById('txMicOptions')],
 };
@@ -98,12 +99,29 @@ function audioDiagRows(d, b) {
   if (!d) {
     rows.push(['Audio', 'not started']);
   } else {
-    const min = Math.floor((performance.now() - d.since) / 60000);
-    rows.push(['Stream', `${d.stream || '?'}, for ${min} min`]);
-    rows.push(['Gaps (underruns)', String(d.underruns)]);
-    rows.push(['Late reads (> 150 ms)', `${d.slowReads}, longest wait ${Math.round(d.maxReadMs)} ms`]);
+    // Totals over the automatic reconnects since Play (rx.js rxDiagCarry); the board's rows cover its current stream
+    const sum = (k) => d[k] + (d.prev ? d.prev[k] : 0);
+    const now = performance.now();
+    const min = Math.floor((now - (d.first || d.since)) / 60000);
+    rows.push(['Stream', `${d.stream || '?'}, for ${min} min` +
+      (d.prev ? `, this connection ${Math.floor((now - d.since) / 60000)} min` : '')]);
+    rows.push(['Gaps (underruns)', String(sum('underruns'))]);
+    rows.push(['Late reads (> 150 ms)', `${sum('slowReads')}, longest wait ` +
+      `${Math.round(Math.max(d.maxReadMs, d.prev ? d.prev.maxReadMs : 0))} ms`]);
     rows.push(['Cushion now', `${Math.round(d.target * 1000)} ms` + (typeof playLead === 'number' ? `, ${Math.round(playLead * 1000)} ms queued` : '')]);
-    rows.push(['Blocks skipped / catch-ups', `${d.dropped} / ${d.catchups}`]);
+    if (d.engine === 'worklet') {
+      rows.push(['Playout', 'engine: splices, no pitch change']);
+      rows.push(['Cuts / catch-ups / slow-downs', `${sum('dropped')} / ${sum('catchups')} / ${sum('stretches')}`]);
+    } else {
+      if (d.engine) rows.push(['Playout', 'buffers (this browser has no AudioWorklet)']);
+      rows.push(['Blocks skipped / catch-ups', `${sum('dropped')} / ${sum('catchups')}`]);
+    }
+    if (typeof rxReconnects === 'object' && rxReconnects.count) {
+      rows.push(['Reconnects', `${rxReconnects.count}, ${rxReconnects.stalls} after ${STREAM_STALL_MS / 1000} s without audio`]);
+    }
+    if (typeof rxDiagSession === 'object' && rxDiagSession.reloads) {
+      rows.push(['Page reloads', `${rxDiagSession.reloads} (the browser closed the page, e.g. with the screen off)`]);
+    }
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
@@ -112,13 +130,15 @@ function audioDiagRows(d, b) {
       rows.push(['Output latency', out ? `${Math.round(out * 1000)} ms` : 'not reported']);
     }
   }
+  if (typeof dataUseRow === 'function') rows.push(['Data received', dataUseRow()]);
   const net = navigator.connection;
   if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
   if (b) {
     rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
     rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
     if (b.backlog_max_ms !== undefined) {
-      rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck`]);
+      rows.push(['Board: waiting in TCP', `max ${b.backlog_max_ms} ms, ${(b.net_drop_ms / 1000).toFixed(1)} s skipped while the network was stuck` +
+        (b.stuck_ends ? `, ${b.stuck_ends} streams ended (link stuck 4 s)` : '')]);
     }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
   }
@@ -143,7 +163,7 @@ async function audioDiagLoad() {
 function audioDiagText() {
   const lines = audioDiagRows(window.audioDiag, audioDiagBoard).map(([k, v]) => `${k}: ${v}`);
   return [`Audio statistics ${new Date().toLocaleString()}, firmware ${audioDiagBoard?.version || '?'}`,
-    ...lines, `Settings: rate ${streamRateSel.value}, codec ${streamCodecSel.value}, latency ${latencySel.value}`,
+    ...lines, `Settings: rate ${streamRateSel.value}, codec ${streamCodecSel.value}, latency ${latencySel.value}${mobileMode ? ', Mobile mode' : ''}`,
     navigator.userAgent].join('\n');
 }
 

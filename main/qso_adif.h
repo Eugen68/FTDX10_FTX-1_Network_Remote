@@ -16,7 +16,7 @@
 
 typedef struct {
     char call[12], grid[5];
-    char my_call[12], my_grid[5];
+    char my_call[12], my_grid[7];
     char rst_sent[4], rst_rcvd[4];   // "-10", "+05"
     char time_on[15], time_off[15];  // UTC "YYYYMMDDHHMMSS"
     uint32_t freq_hz;                // dial + audio offset of our transmission

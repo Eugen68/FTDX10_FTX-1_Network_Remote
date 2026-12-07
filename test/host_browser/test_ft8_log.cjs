@@ -44,7 +44,7 @@ async function main() {
   const state = await page.evaluate(() => {
     txAuthenticated = true; updateTxControls();
     ft8Tx.Auto.checked = false;   // the manual flow: Log QSO by hand (Auto seq logs by itself)
-    ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35';
+    ft8Tx.Call.value = 'YO9VA'; ft8Tx.Grid.value = 'KN35AB';   // a 6-character grid: FT8 sends KN35
     catTxVfo = 'main'; curFreqMain = 14074000;
     ft8Qso = null; ft8QsoWith('YO3ABC').grid = 'KN34'; showFt8Qso();
     ft8LogTransmitted('YO3ABC YO9VA KN35', 1200);
@@ -63,8 +63,11 @@ async function main() {
   assert.equal(posts.length, 1);
   const b = posts[0].body;
   assert.equal(posts[0].headers['x-requested-with'], 'ftx1');
-  assert.deepEqual([b.call, b.grid, b.sent, b.rcvd, b.freq, b.mycall, b.mygrid], ['YO3ABC', 'KN34', '-12', '-07', 14075200, 'YO9VA', 'KN35']);
+  assert.deepEqual([b.call, b.grid, b.sent, b.rcvd, b.freq, b.mycall, b.mygrid], ['YO3ABC', 'KN34', '-12', '-07', 14075200, 'YO9VA', 'KN35AB'],
+    'the log keeps My grid with 6 characters');
   assert.match(b.on, /^20\d{12}$/);
+  assert.equal(await page.evaluate(() => { ft8Tx.Clear.click(); return ft8Tx.Message.value; }), 'CQ YO9VA KN35',
+    'the CQ sends the first 4 characters of a 6-character grid');
   assert.ok(b.off >= b.on);
   assert.deepEqual(await page.evaluate(() => [ft8Log.Download.textContent, ft8Log.Call.value]), ['ADIF log (4)', '']);
 

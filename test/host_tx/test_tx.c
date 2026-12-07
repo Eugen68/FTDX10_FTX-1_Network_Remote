@@ -55,6 +55,14 @@ static const char *fault;
 static const char *mode_error;
 
 const char *cat_ptt_mode_error(int64_t keyed_at) { return mode_error; }
+static const char *cw_error, *cw_fault;
+static bool cw_session;
+static unsigned cw_opens, cw_aborts;
+const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line) { return cw_error; }
+const char *cat_cw_fault(int64_t started) { return cat_available ? cw_fault : "CAT lost"; }
+void cat_cw_session(bool on) { cw_session = on; }
+void cw_key_open(uint32_t owner, cat_cw_line_t line, int64_t deadline_us) { ++cw_opens; }
+void cw_key_abort(void) { ++cw_aborts; }
 const char *cat_voice_mode_error(bool starting) { return NULL; }
 const char *cat_data_mode_error(void) { return NULL; }
 
@@ -390,5 +398,62 @@ int main(void)
     assert(on_writes == last_on + 1 && audio_request == TX_TONE_FT8);
     tx_release(1, "Released");
     confirm_rx();
+
+    // CW keyer session: no TX1, keyed by the line; every stop raises it, then TX0 and the RX confirmation
+    tx_limit = 10;
+    po_raw = 10;
+    swr_raw = 0;
+    rx_us = g_now_us;
+    const unsigned cw_on = on_writes;
+    cw_error = "Turn BK-IN on";
+    assert(tx_acquire(1) && !tx_key_cw(1, CAT_CW_LINE_AUTO));
+    assert(tx_get_state().phase == TX_IDLE && tx_get_state().reason == cw_error && !cw_session && !cw_opens);
+    cw_error = NULL;
+    assert(!tx_key_cw(1, CAT_CW_LINE_AUTO));   // not armed
+    assert(tx_acquire(1) && tx_key_cw(1, CAT_CW_LINE_DTR));
+    assert(tx_get_state().phase == TX_KEYED && cw_session && cw_opens == 1 && on_writes == cw_on);
+    usb_available = false;   // USB audio is not needed to key CW
+    watchdog_tick();
+    assert(!tx_get_state().stopping);
+    usb_available = true;
+    const unsigned cw_off = off_writes;
+    cw_error = "Set MAIN mode to CW";
+    watchdog_tick();
+    assert(tx_get_state().stopping && tx_get_state().reason == cw_error && cw_aborts == 1);
+    assert(off_writes == cw_off + 1);
+    watchdog_tick();
+    assert(cw_aborts == 1);   // the line is raised once per stop
+    cw_error = NULL;
+    confirm_rx();
+    assert(!cw_session);
+    // heartbeat and time limit, as for PTT
+    assert(tx_acquire(1) && tx_key_cw(1, CAT_CW_LINE_AUTO));
+    g_now_us += HEARTBEAT_US;
+    watchdog_tick();
+    assert(strcmp(tx_get_state().reason, "Heartbeat lost") == 0 && cw_aborts == 2);
+    confirm_rx();
+    assert(tx_acquire(1) && tx_key_cw(1, CAT_CW_LINE_AUTO));
+    for (unsigned i = 0; i < tx_limit; ++i) {
+        g_now_us += 1000000;
+        tx_heartbeat(1);
+    }
+    watchdog_tick();
+    assert(strcmp(tx_get_state().reason, "TX time limit") == 0 && cw_aborts == 3);
+    confirm_rx();
+    // a CAT fault and high SWR stop it too
+    assert(tx_acquire(1) && tx_key_cw(1, CAT_CW_LINE_AUTO));
+    cw_fault = "High SWR";
+    watchdog_tick();
+    assert(tx_get_state().reason == cw_fault && cw_aborts == 4);
+    cw_fault = NULL;
+    confirm_rx();
+    assert(tx_acquire(1) && tx_key_cw(1, CAT_CW_LINE_AUTO));
+    swr_raw = 126;
+    g_now_us += 100000;
+    watchdog_tick();
+    assert(tx_get_state().stopping && tx_get_state().stop_swr == 300 && cw_aborts == 5);
+    swr_raw = 0;
+    confirm_rx();
+    assert(!cw_session && on_writes == cw_on);
     puts("all TX state tests passed");
 }

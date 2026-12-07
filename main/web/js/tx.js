@@ -291,6 +291,7 @@ const ft8Log = Object.fromEntries(['Entry', 'Call', 'Grid', 'Sent', 'Rcvd', 'Sav
   .map(k => [k, document.getElementById('ft8Log' + k)]));
 const FT8_CALL_RE = /^(?=[A-Z0-9/]*[0-9])(?=[A-Z0-9/]*[A-Z])[A-Z0-9][A-Z0-9/]{1,9}[A-Z0-9]$/;
 const FT8_GRID_RE = /^[A-R]{2}[0-9]{2}$/;
+const MY_GRID_RE = /^[A-R]{2}[0-9]{2}(?:[A-X]{2})?$/;   // Settings → Station: 4 or 6 characters (the log keeps 6)
 const FT8_REPORT_RE = /^R?([+-][0-9]{1,2})$/;
 let ft8Qso = null;
 // The QSO in the log row keeps another caller out only while it is alive: an unfinished one until it has
@@ -333,7 +334,7 @@ function showFt8Qso() {
 function ft8AutoLog(q) {
   const myCall = ft8MyCall(), myGrid = ft8Tx.Grid.value.trim().toUpperCase();
   if (!/^[+-][0-9]{1,2}$/.test(q.sent) || !/^[+-][0-9]{1,2}$/.test(q.rcvd) || !(q.freq > 0) ||
-      !FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) return;
+      !FT8_CALL_RE.test(myCall) || (myGrid && !MY_GRID_RE.test(myGrid))) return;
   q.logged = true;
   ft8PostLog({call: q.call, grid: q.grid, sent: q.sent, rcvd: q.rcvd, freq: Math.round(q.freq),
               on: ft8UtcStamp(q.on), off: ft8UtcStamp(q.off || Date.now()), mycall: myCall, mygrid: myGrid})
@@ -502,7 +503,7 @@ ft8Tx.Clear.addEventListener('click', () => {
   ft8Qso = null;
   showFt8Qso();
   ft8Log.Info.textContent = '';
-  const call = ft8MyCall(), grid = ft8Tx.Grid.value.trim().toUpperCase();
+  const call = ft8MyCall(), grid = ft8Tx.Grid.value.trim().toUpperCase().slice(0, 4);   // FT8 sends 4 characters
   ft8Tx.Message.value = FT8_CALL_RE.test(call) ? `CQ ${call}${FT8_GRID_RE.test(grid) ? ' ' + grid : ''}` : '';
 });
 ft8Log.Clear.addEventListener('click', () => {
@@ -525,7 +526,7 @@ ft8Log.Save.addEventListener('click', async () => {
     ft8Log.Info.textContent = 'Check the call, grid and reports (e.g. -10, +05)';
     return;
   }
-  if (!FT8_CALL_RE.test(myCall) || (myGrid && !FT8_GRID_RE.test(myGrid))) {
+  if (!FT8_CALL_RE.test(myCall) || (myGrid && !MY_GRID_RE.test(myGrid))) {
     ft8Log.Info.textContent = 'Enter your callsign and grid in the TX panel';
     return;
   }
@@ -993,7 +994,7 @@ txConnect.addEventListener('click', () => {
     } else if (!txHeartbeat) {
       // pageInterval (audio.js): the heartbeat keeps its pace with the page in the background
       txHeartbeat = pageInterval(() => {
-        sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending ? 'hb' : 'status'});
+        sendTx({t: (txHeld && txKeyRequested && activeTxPage()) || ft8Armed || ft8Pending || cwkBusy() ? 'hb' : 'status'});
         const level = ft8Tx.Level.valueAsNumber;
         if (ft8Armed && !txStopping && level !== ft8SentLevel) {
           sendTx({t: 'ft8_level', dbfs: level});
@@ -1007,7 +1008,8 @@ txConnect.addEventListener('click', () => {
     // Quiet only while the radio is (being) keyed. Not for all the time FT8 stays armed: the automatic QSO
     // keeps it armed for minutes, and the ACC scope stream (reopened only when not quiet) and the CAT polls
     // then stopped until Halt. Between our frames the radio receives and the page works as usual.
-    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending;
+    txNetworkQuiet = txHeld || txKeyRequested || txKeyed || txStopping || ft8Pending || cwkBusy();
+    cwkTxState(state);
   });
   socket.addEventListener('close', () => {
     clearPageInterval(txHeartbeat);
@@ -1022,6 +1024,7 @@ txConnect.addEventListener('click', () => {
     updateTxControls();
     releasePtt();
     txKeyRequested = txNetworkQuiet = false;
+    cwkTxState(null);
     stopMic();
     muteReceptionForTx(false);
     showTransmitState(false);
@@ -1379,6 +1382,7 @@ function applyRigProfile(d) {
     : 'Set SSB MOD SOURCE to USB or AUTO';
   updateTxControls();
   txPanel.hidden = !d.tx_enabled;
+  cwkApplyCfg();   // the CW keyer panel shows only with TX enabled
   if (txPanel.hidden && txSocket) {
     releasePtt();
     txSocket.close();
@@ -1423,17 +1427,19 @@ function applyRigProfile(d) {
 }
 
 const SM_POLL_MS = 400;
+const SM_POLL_MOBILE_MS = 1000;   // Mobile mode: /cat (about 2 KB with its headers) once a second
+const smPollMs = () => (mobileMode ? SM_POLL_MOBILE_MS : SM_POLL_MS);
 let lastCatWriteError = 0;
 
 async function smPoll() {
   if (rebooting || txNetworkQuiet) {
-    setTimeout(smPoll, SM_POLL_MS);
+    setTimeout(smPoll, smPollMs());
     return;
   }
   try {
     const d = await pollDeviceJson('/cat');
     if (!d) {
-      setTimeout(smPoll, SM_POLL_MS);
+      setTimeout(smPoll, smPollMs());
       return;
     }
     const now = Date.now();
@@ -1549,7 +1555,27 @@ async function smPoll() {
     ledBusy.classList.remove('on-amber');
     smMeters.forEach((m) => m.set(null));
   }
-  setTimeout(smPoll, SM_POLL_MS);
+  setTimeout(smPoll, smPollMs());
 }
 smPoll();
+
+// Mobile mode: /cat comes once a second and the S meter stood still between. GET /sm (about 60 bytes, the S meters
+// and TX) 4 times a second keeps it moving for about 1 KB/s. A firmware without /sm answers 404: not asked again.
+const SM_LITE_MS = 250;
+let smLiteMissing = false;
+async function smLitePoll() {
+  if (mobileMode && !smLiteMissing && !rebooting && !txNetworkQuiet && document.visibilityState === 'visible') {
+    try {
+      const d = await pollDeviceJson('/sm');
+      if (d && d.connected) {
+        smMeters[0].set(d.s_main);
+        smMeters[1].set(d.s_sub);
+      }
+    } catch (e) {
+      if (/HTTP 404/.test(e.message)) smLiteMissing = true;
+    }
+  }
+  setTimeout(smLitePoll, SM_LITE_MS);
+}
+smLitePoll();
 
