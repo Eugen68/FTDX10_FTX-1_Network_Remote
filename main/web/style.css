@@ -57,10 +57,12 @@
     border-bottom: 1px solid #232a36;
     padding-bottom: .35rem;
   }
-  .brand-logo {
+  .brand-logo {   /* the build line under the title: the buttons fit beside it on a narrower window */
     display: flex;
-    align-items: baseline;
-    gap: .4rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    min-width: 0;
   }
   .brand-title {
     white-space: nowrap;
@@ -83,7 +85,10 @@
     justify-content: flex-end;
     align-items: center;
     gap: .8rem;
+    margin-left: auto;   /* on the right, also when a narrow window puts them under the title */
   }
+  /* One height for the header buttons (STATUS is a link, Settings a large gear) */
+  .header-controls > button, .header-controls > a.pwr-btn { min-height: 2.1rem; box-sizing: border-box; }
   .pwr-btn {
     font-size: .75rem;
     font-weight: bold;
