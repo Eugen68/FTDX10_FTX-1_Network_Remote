@@ -499,7 +499,9 @@ function makeVfoDial(svgId, sub) {
     e.preventDefault();
     const dir = e.deltaY > 0 ? -1 : 1;
     setAngle(angle + dir * DEG_PER_STEP);
-    stepFreq(sub, dir * getStep(sub));
+    // The MAIN dial's sub is a function (the active VFO, FTDX10 A/B): passing it on as it was moved the knob only
+    const target = typeof sub === 'function' ? sub() : sub;
+    stepFreq(target, dir * getStep(target));
   }, { passive: false });
 }
 
