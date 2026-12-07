@@ -33,6 +33,7 @@ static const struct {
     // Decoders offered in the selector: bit 0 FT8, 1 CW, 2 RTTY; bit 3 hides the FT8 LOG table
     {.key = "decoders", .type = NUMBER, .min = 0, .max = 15},
     {.key = "qth", .type = QTH},   // Settings → Station: free text, for the CW keyer's {qth}
+    {.key = "name", .type = QTH},  // Settings → Station: the operator's name, for {name}; same rules as the QTH
 };
 _Static_assert(sizeof(fields) / sizeof(*fields) == UI_PREFS_FIELD_COUNT && UI_PREFS_FIELD_COUNT < 32,
                "preference schema size");

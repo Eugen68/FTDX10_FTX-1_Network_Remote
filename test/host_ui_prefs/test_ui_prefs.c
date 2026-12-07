@@ -50,6 +50,7 @@ int main(void)
         {"ft8Grid", "\"\"", "\"KN23A\""}, {"ft8Grid", "\"KN23AX\"", "\"KN23AY\""},
         {"ft8Grid", "\"KN27OK\"", "\"KN2OKK\""}, {"ft8Slot", "\"odd\"", "\"any\""},
         {"qth", "\"Bacau, RO\"", "\" Bacau\""}, {"qth", "\"\"", "\"ABCDEFGHIJKLMNOPQRST\""},
+        {"name", "\"EUGEN\"", "\" EUGEN\""}, {"name", "\"\"", "\"ABCDEFGHIJKLMNOPQRST\""},
         {"decoderMain", "true", "1"}, {"decoderSub", "false", "\"false\""},
         {"wfSource", "\"acc\"", "\"auto|audio\""}, {"font", "\"font-chakra-italic\"", "\"font-foo\""},
         {"spanMain", "1000", "100"}, {"spanSub", "6000", "6001"},
@@ -82,6 +83,16 @@ int main(void)
     for (unsigned i = 0; i < UI_PREFS_FIELD_COUNT; ++i) {
         if (settings.present & (1u << i)) assert(strcmp(again.values[i], settings.values[i]) == 0);
     }
+    // Every field at its longest still fits the board's JSON buffer (NVS and GET /prefs)
+    const char *full = "{\"stepMainCW\":1000000,\"stepMainSSB\":1000000,\"stepMainDATA\":1000000,\"stepMainAM\":1000000,"
+        "\"stepMainFM\":1000000,\"stepSubCW\":1000000,\"stepSubSSB\":1000000,\"stepSubDATA\":1000000,"
+        "\"stepSubAM\":1000000,\"stepSubFM\":1000000,\"txTone\":\"single\",\"txLevel\":-60,\"micGain\":-60,"
+        "\"ft8Call\":\"ABCDEFGHIJK\",\"ft8Grid\":\"KN27OK\",\"ft8Hz\":3000,\"ft8Slot\":\"even\",\"ft8Level\":-60,"
+        "\"dtCorrTenths\":-10,\"decoderMain\":false,\"decoderSub\":false,\"wfSource\":\"audio\",\"spanMain\":3500,"
+        "\"spanSub\":3500,\"wfBaseMain\":200,\"wfBaseSub\":200,\"font\":\"font-chakra-italic\",\"decoders\":15,"
+        "\"qth\":\"ABCDEFGHIJKLMNOPQRS\",\"name\":\"ABCDEFGHIJKLMNOPQRS\"}";
+    assert(ui_prefs_parse(full, &settings, &reset) && !reset && settings.present == (1u << UI_PREFS_FIELD_COUNT) - 1);
+    assert(ui_prefs_format(&settings, result, sizeof(result)) > 0 && strcmp(result, full) == 0);
     const char *invalid[] = {
         "{", "[]", "{\"wfSource\":\"\"}", "{\"wfSource\":null}", "{\"wfSource\":\"acc\",}",
         "{\"micGain\":-06}", "{\"micGain\":-6.0}", "{\"micGain\":-6e0}",

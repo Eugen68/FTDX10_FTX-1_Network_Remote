@@ -505,10 +505,25 @@ bindUiPref('ft8Call', ft8Tx.Call, value => typeof value === 'string' && /^[A-Z0-
 bindUiPref('ft8Grid', ft8Tx.Grid, value => typeof value === 'string' && /^(?:[A-R]{2}[0-9]{2}(?:[A-X]{2})?)?$/.test(value), {
   event: 'input', read: () => ft8Tx.Grid.value.trim().toUpperCase()
 });
-// Settings → Station: QTH, free text (the board refuses quotes, backslashes and a leading space)
+// Settings → Station: QTH and Name, free text (the board refuses quotes, backslashes and a leading space)
 const stationQth = document.getElementById('stationQth');
-bindUiPref('qth', stationQth, value => typeof value === 'string' && value.length <= 19 && /^(?! )[ -~]*$/.test(value) &&
-  !/["\\]/.test(value), { event: 'input', read: () => stationQth.value.trim() });
+const stationName = document.getElementById('stationName');
+const stationText = value => typeof value === 'string' && value.length <= 19 && /^(?! )[ -~]*$/.test(value) &&
+  !/["\\]/.test(value);
+for (const [name, input] of [['qth', stationQth], ['name', stationName]]) {
+  bindUiPref(name, input, stationText, { event: 'input', read: () => input.value.trim().toUpperCase(),
+    apply: value => { input.value = value.toUpperCase(); } });
+}
+// Every Station field in capital letters as it is typed (the caret stays where it was)
+for (const input of [ft8Tx.Call, ft8Tx.Grid, stationQth, stationName]) {
+  input.addEventListener('input', () => {
+    const up = input.value.toUpperCase();
+    if (up === input.value) return;
+    const { selectionStart: start, selectionEnd: end } = input;
+    input.value = up;
+    try { input.setSelectionRange(start, end); } catch (e) {}
+  });
+}
 bindUiPref('dtCorrTenths', ft8DtCorrInput, intRange(-10, 20), {
   event: 'input', read: () => ft8DtCorrInput.validity.valid ? Math.round(ft8DtCorrInput.valueAsNumber * 10) : NaN,
   apply: value => { ft8DtCorrInput.value = (value / 10).toFixed(1); }
