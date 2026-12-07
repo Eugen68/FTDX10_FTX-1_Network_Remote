@@ -1383,7 +1383,7 @@ static unsigned lwip_sockets_used(void)
 }
 
 // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
-#define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
+#define STATUS_JSON_BYTES (1280 + 48 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
                            2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
                            MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40 + 704)   // ... + stuck_ends, dram_*, tci
 
@@ -1430,7 +1430,14 @@ static esp_err_t status_handler(httpd_req_t *req)
         json_escape(acc.reason, acc_reason, sizeof(acc_reason));
         const uint64_t usb_in_dhz = usb_input_rate_dhz();
         wifi_ap_record_t ap;
-        const int rssi = (esp_wifi_sta_get_ap_info(&ap) == ESP_OK) ? ap.rssi : 0;
+        const bool have_ap = esp_wifi_sta_get_ap_info(&ap) == ESP_OK;
+        const int rssi = have_ap ? ap.rssi : 0;
+        // Which access point (several may share the SSID) and its channel
+        char bssid[18] = "";
+        if (have_ap) {
+            snprintf(bssid, sizeof(bssid), "%02x:%02x:%02x:%02x:%02x:%02x", ap.bssid[0], ap.bssid[1],
+                     ap.bssid[2], ap.bssid[3], ap.bssid[4], ap.bssid[5]);
+        }
         // The board's IPv4 address (two boards on one LAN: which one this page talks to)
         char ip[16] = "";
         esp_netif_ip_info_t ip_info;
@@ -1458,7 +1465,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
-                      "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"dram_free\":%lu,\"dram_min\":%lu,\"rssi\":%d,\"ip\":\"%s\","
+                      "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"dram_free\":%lu,\"dram_min\":%lu,\"rssi\":%d,\"wifi_ch\":%u,\"bssid\":\"%s\",\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
                       "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
@@ -1480,7 +1487,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                       (unsigned long)heap_caps_get_free_size(DRAM_MAIN_CAPS),
                       (unsigned long)heap_caps_get_minimum_free_size(DRAM_MAIN_CAPS),
-                      rssi, ip,
+                      rssi, have_ap ? (unsigned)ap.primary : 0u, bssid, ip,
                       atomic_load(&s_tls_opened), atomic_load(&s_tls_closed), atomic_load(&s_tls_handshake_errors),
                       ls.active ? "true" : "false",
                       (unsigned long)s_st_starts, (unsigned long)ls.chunks,

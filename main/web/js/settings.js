@@ -263,7 +263,7 @@ function settingsAboutRows(d) {
   return [
     ['Firmware', `${d.version || '?'} (${d.build || '?'})`],
     ['Up', d.uptime_s !== undefined ? up(d.uptime_s) : '?'],
-    ['Wi-Fi', d.rssi !== undefined ? `${d.rssi} dBm` : '?'],
+    ['Wi-Fi', d.rssi !== undefined ? `${d.rssi} dBm` + (d.wifi_ch ? `, channel ${d.wifi_ch}, AP ${d.bssid}` : '') : '?'],
     ['Internal RAM', d.int_free !== undefined ? `${kb(d.int_free)} free, lowest ${kb(d.int_min)}, largest block ${kb(d.int_block)}` : '?'],
     ['PSRAM heap', d.heap_free !== undefined ? `${(d.heap_free / 1048576).toFixed(1)} MB free` : '?'],
     ['Audio stream', d.stream ? `${d.stream.active ? 'on' : 'off'}, ${d.stream.rate / 1000} kHz` : '?'],
