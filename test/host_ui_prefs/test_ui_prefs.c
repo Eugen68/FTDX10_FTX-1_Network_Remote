@@ -47,7 +47,9 @@ int main(void)
     static const struct { const char *key, *valid, *invalid; } values[] = {
         {"txTone", "\"voice\"", "\"ft8\""}, {"ft8Call", "\"YO9VA/P\"", "\"ABCDEFGHIJKL\""},
         {"ft8Call", "\"\"", "\"<script>\""}, {"ft8Grid", "\"KN23\"", "\"SN23\""},
-        {"ft8Grid", "\"\"", "\"KN23AA\""}, {"ft8Slot", "\"odd\"", "\"any\""},
+        {"ft8Grid", "\"\"", "\"KN23A\""}, {"ft8Grid", "\"KN23AX\"", "\"KN23AY\""},
+        {"ft8Grid", "\"KN27OK\"", "\"KN2OKK\""}, {"ft8Slot", "\"odd\"", "\"any\""},
+        {"qth", "\"Bacau, RO\"", "\" Bacau\""}, {"qth", "\"\"", "\"ABCDEFGHIJKLMNOPQRST\""},
         {"decoderMain", "true", "1"}, {"decoderSub", "false", "\"false\""},
         {"wfSource", "\"acc\"", "\"auto|audio\""}, {"font", "\"font-chakra-italic\"", "\"font-foo\""},
         {"spanMain", "1000", "100"}, {"spanSub", "6000", "6001"},
