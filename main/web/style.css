@@ -50,17 +50,22 @@
   /* Header */
   .rig-header {
     display: flex;
+    flex-wrap: wrap;   /* a narrow window: the buttons go under the title instead of squeezing it */
+    gap: .4rem .8rem;
     justify-content: space-between;
     align-items: center;
     border-bottom: 1px solid #232a36;
     padding-bottom: .35rem;
   }
-  .brand-logo {
+  .brand-logo {   /* the build line under the title: the buttons fit beside it on a narrower window */
     display: flex;
-    align-items: baseline;
-    gap: .4rem;
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 0;
+    min-width: 0;
   }
   .brand-title {
+    white-space: nowrap;
     font-size: 1.25rem;
     font-weight: 900;
     letter-spacing: 2px;
@@ -68,6 +73,7 @@
     text-shadow: 0 0 10px rgba(56, 189, 248, 0.4);
   }
   .brand-build {
+    white-space: nowrap;
     font-size: .6rem;
     color: #64748b;
     letter-spacing: .5px;
@@ -75,9 +81,14 @@
   }
   .header-controls {
     display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
     align-items: center;
     gap: .8rem;
+    margin-left: auto;   /* on the right, also when a narrow window puts them under the title */
   }
+  /* One height for the header buttons (STATUS is a link, Settings a large gear) */
+  .header-controls > button, .header-controls > a.pwr-btn { min-height: 2.1rem; box-sizing: border-box; }
   .pwr-btn {
     font-size: .75rem;
     font-weight: bold;
@@ -153,6 +164,9 @@
     border-color: #ef4444;
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
   }
+  .hdr-break { display: none; }
+  /* Settings: the gear alone, large */
+  .header-controls #btnSettings { font-size: 1.45rem; line-height: 1; padding-top: .1rem; padding-bottom: .1rem; min-width: 2.8rem; }
   .led-group {
     display: flex;
     gap: .6rem;
@@ -1266,11 +1280,6 @@
     .freq-hist-list { flex-direction: row; flex-wrap: wrap; }
     /* Phone layout: everything fits the screen width, nothing scrolls sideways */
     .rig-chassis { padding: .4rem; }
-    .rig-header { flex-wrap: wrap; gap: .4rem; }
-    .brand-logo { flex: 1 1 100%; }
-    .header-controls { flex: 1 1 100%; flex-wrap: wrap; justify-content: space-between; gap: .4rem; }
-    .led-group { flex: 1 1 100%; justify-content: flex-start; }
-    .header-controls button, .header-controls a.pwr-btn { flex: 1 1 0; min-height: 2.4rem; padding: .3rem .4rem; }
     .tft-screen, .control-card { min-width: 0; }
     .vfo-ops-bar { display: grid; grid-template-columns: repeat(3, 1fr); gap: .3rem; }
     .vfo-op-btn { white-space: nowrap; font-size: .68rem; padding: .45rem .2rem; min-height: 2.4rem; }
@@ -1293,6 +1302,24 @@
     .catlog-legend { display: none; }
     .direct-input-row .rig-btn { flex: 0 0 auto; padding-left: .8rem; padding-right: .8rem; }
     .sq-summary { flex-wrap: wrap; gap: .2rem; }
+  }
+  /* Phone header, upright or on its side (a phone on its side is wider than 680 px but low): the title and the
+     LEDs on one line, the buttons on the next, Settings and Mobile as icons */
+  @media (max-width: 680px), (max-height: 520px) and (pointer: coarse) {
+    .rig-header { flex-wrap: wrap; align-items: center; gap: .35rem; }
+    .rig-header > [role="status"] { flex: 1 1 100%; order: 1; }
+    .header-controls { display: contents; }
+    .brand-logo { flex: 1 1 0; min-width: 0; flex-direction: column; align-items: flex-start; gap: 0; }
+    .brand-title { font-size: .9rem; letter-spacing: .5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+    .brand-build { max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: .55rem; }
+    .led-group { flex: 0 0 auto; gap: .5rem; font-size: .7rem; }
+    .header-controls button, .header-controls a.pwr-btn { flex: 1 1 0; min-width: 0; min-height: 2.4rem; padding: .25rem .2rem;
+      font-size: .62rem; letter-spacing: 0; justify-content: center; text-align: center; }
+    .header-controls #btnSettings { flex: 0 0 3rem; font-size: 1.6rem; }
+    .hdr-break { display: block; flex: 0 0 100%; height: 0; }
+  }
+  @media (max-width: 680px) {
+    .brand-more { display: none; }   /* upright: "FTDX10 / FTX-1" beside the LEDs */
   }
   /* Hold to talk: green = keying (wait), red = on the air (speak), orange = the release tail (the last words go out) */
   #txPanel #txPtt.is-keying:not(.is-transmitting) { background: #15803d; border-color: #22c55e; color: #fff; }
