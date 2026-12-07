@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 // Browser regression test: the compact header on a phone. The title and the CAT / BUSY / RX LEDs on one line,
-// the buttons on the next, Mobile and Settings as icons; on a wide screen the header keeps its words.
+// the buttons on the next; MOBILE MODE in words and Settings as a large gear on every screen.
 // Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -24,17 +24,16 @@ const html = require('../page.cjs');
     await page.evaluate(() => { document.getElementById('buildInfo').textContent = 'BUILD Dec  6 2026 14:02:11 · v1.9.189-yo9va'; });
     const r = await page.evaluate(() => {
       const box = id => document.getElementById(id).getBoundingClientRect();
-      const words = [...document.querySelectorAll('.header-controls .hdr-word')];
       return {
         header: document.querySelector('.rig-header').getBoundingClientRect().height,
         title: box('brandTitle'), leds: document.querySelector('.led-group').getBoundingClientRect(),
         reboot: box('btnReboot'), settings: box('btnSettings'), mobile: box('btnMobile'),
-        wordsShown: words.map(w => getComputedStyle(w).display !== 'none'),
+        texts: [document.getElementById('btnMobile').textContent.trim(), document.getElementById('btnSettings').textContent.trim()],
+        gear: parseFloat(getComputedStyle(document.getElementById('btnSettings')).fontSize),
         titleRight: box('brandTitle').right, ledsLeft: document.querySelector('.led-group').getBoundingClientRect().left,
         settingsRight: box('btnSettings').right, width: window.innerWidth,
         more: getComputedStyle(document.querySelector('.brand-more')).display !== 'none',
         settingsName: document.getElementById('btnSettings').getAttribute('aria-label'),
-        mobileName: document.getElementById('btnMobile').getAttribute('aria-label'),
         scroll: document.documentElement.scrollWidth - window.innerWidth,
         titleLine: parseFloat(getComputedStyle(document.getElementById('brandTitle')).lineHeight) ||
           parseFloat(getComputedStyle(document.getElementById('brandTitle')).fontSize) * 1.4
@@ -58,21 +57,22 @@ const html = require('../page.cjs');
     assert.ok(p.reboot.top >= p.title.bottom, `${w} px: the buttons below the title`);
     assert.equal(Math.round(p.reboot.top), Math.round(p.settings.top), `${w} px: all the buttons on one row`);
     assert.equal(Math.round(p.reboot.top), Math.round(p.mobile.top));
-    assert.deepEqual(p.wordsShown, [false, false], `${w} px: Mobile and Settings as icons`);
+    assert.deepEqual(p.texts, ['MOBILE MODE', '⚙'], `${w} px: MOBILE MODE in words, Settings the gear alone`);
+    assert.ok(p.gear >= 22, `${w} px: a large gear (${p.gear} px)`);
     assert.equal(p.settingsName, 'Settings');
-    assert.equal(p.mobileName, 'Mobile mode');
     assert.equal(p.scroll, 0, `${w} px: no sideways scroll`);
     assert.equal(p.dialog, true, 'the ⚙ button opens Settings');
   }
   // A narrow PC window: the buttons wrap under the title, nothing off the screen
   const m = await look(900, 700);
-  assert.deepEqual(m.wordsShown, [true, true]);
+  assert.deepEqual(m.texts, ['MOBILE MODE', '⚙']);
   assert.ok(m.settingsRight <= m.width && m.scroll === 0, 'narrow window: Settings on the screen, no sideways scroll');
   assert.ok(m.title.height <= m.titleLine + 1, 'narrow window: the title on one line');
   const d = await look(1280, 900);
-  assert.deepEqual(d.wordsShown, [true, true], 'wide screen: the words MOBILE and SETTINGS');
+  assert.deepEqual(d.texts, ['MOBILE MODE', '⚙'], 'wide screen: MOBILE MODE and the gear alone');
+  assert.ok(d.gear >= 22, 'wide screen: a large gear');
   assert.equal(d.dialog, true);
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('Phone header (one-line title with LEDs, one row of buttons, icon Settings / Mobile) browser test passed');
+  console.log('Phone header (one-line title with LEDs, one row of buttons, MOBILE MODE, Settings gear) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });
