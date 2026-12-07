@@ -43,16 +43,23 @@ context.setMode(false, 'CW-L');
 check(false, 'CW', 10);
 selects[0].choose(500);
 check(false, 'CW', 500);
-assert.equal(prefs.stepMainCW, 500);
+assert.equal(prefs.stepMainCW, undefined, 'the step is not saved');
+context.reportCat({mode_main: 'CW-L'});   // the same mode again keeps the chosen step
+check(false, 'CW', 500);
 context.reportCat({mode_main: 'DATA-FM-N', mode_sub: 'CW-U'});
 check(false, 'FM', 12500);
 check(true, 'CW', 10);
 context.reportCat({mode_main: 'CW-U', mode_sub: 'RTTY-LSB'});
-check(false, 'CW', 500);
+check(false, 'CW', 10, 'back in CW: the default again, not the 500 chosen before');
+// CW-L -> CW-U is a mode change too: the default
+selects[0].choose(100);
+check(false, 'CW', 100);
+context.reportCat({mode_main: 'CW-L'});
+check(false, 'CW', 10);
 check(true, 'DATA', 100);
 context.reportCat({mode_main: 'C4FM-VW', mode_sub: 'AM-N'});
 check(false, 'FM', 12500);
 check(true, 'AM', 1000);
 assert.equal(commands.length, 1);
 assert.equal(commands[0].mode, 'CW-L');
-console.log('STEP follows mode groups on page edits and CAT reports');
+console.log('STEP: the mode default after every mode change, a chosen step holds in its mode, not saved');

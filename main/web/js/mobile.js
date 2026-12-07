@@ -57,3 +57,35 @@ btnMobile.addEventListener('click', () => mobileSet(!mobileMode));
 try { mobileMode = localStorage.getItem(MOBILE_KEY) === '1'; } catch (e) {}
 LAT = latencyProfile();
 mobileShow();
+
+// Full screen (Settings -> Page, remembered in this browser): the page takes the whole screen and the phone hides its
+// status bar and its navigation bar; a swipe from the edge shows them for a moment. A browser enters full screen only
+// on a tap or click, so after a reload or a return from another app the page goes back to it on the next tap.
+// iPhone Safari has no full screen for a page: the option is hidden there.
+const FULLSCREEN_KEY = 'ftx1.fullscreen';
+const fullScreenBox = document.getElementById('fullScreen');
+const fullScreenRow = document.getElementById('fullScreenRow');
+const fullScreenOk = typeof document.documentElement.requestFullscreen === 'function' && document.fullscreenEnabled !== false;
+let fullScreenWanted = false;
+
+function fullScreenEnter() {
+  if (!fullScreenWanted || document.fullscreenElement) return;
+  document.documentElement.requestFullscreen({ navigationUI: 'hide' }).catch(() => {});
+}
+
+function fullScreenSet(on) {
+  fullScreenWanted = on;
+  fullScreenBox.checked = on;
+  try { localStorage.setItem(FULLSCREEN_KEY, on ? '1' : '0'); } catch (e) {}
+  if (on) fullScreenEnter();
+  else if (document.fullscreenElement) document.exitFullscreen().catch(() => {});
+}
+
+fullScreenRow.hidden = !fullScreenOk;
+if (fullScreenOk) {
+  try { fullScreenWanted = localStorage.getItem(FULLSCREEN_KEY) === '1'; } catch (e) {}
+  fullScreenBox.checked = fullScreenWanted;
+  fullScreenBox.addEventListener('change', () => fullScreenSet(fullScreenBox.checked));
+  // The next tap anywhere (but on the option itself) brings full screen back
+  document.addEventListener('click', (e) => { if (!fullScreenRow.contains(e.target)) fullScreenEnter(); }, true);
+}
