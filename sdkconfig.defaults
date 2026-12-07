@@ -25,11 +25,13 @@ CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 # buffer then stayed full and overflowed). With PSRAM the LwIP buffers live there. On a board without PSRAM
 # this costs up to 64 KB of internal RAM while a stream is slow: lower it to 16384 for such a board.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
-CONFIG_LWIP_TCP_WND_DEFAULT=16384
-# Room for the whole receive window (16384 / 1440 = 12 segments; the default of 6 held half of it): a TCI program's
-# TX audio (48 kHz stereo float, about 770 kB/s from WSJT-X) came in at only about 120 kB/s. Pointers only: the
-# bytes are still bounded by the window.
-CONFIG_LWIP_TCP_RECVMBOX_SIZE=16
+# Receive window 32 KB: one stream into the board is limited to about window / round trip, and a TCI program's TX
+# audio (48 kHz stereo float, about 770 kB/s from WSJT-X) over Wi-Fi with a 20-30 ms round trip got about 600 kB/s
+# with 16 KB. The received packets are the Wi-Fi driver's dynamic RX buffers (32 of them, PSRAM first).
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+# Room for the whole window (32768 / 1440 = 23 segments; the default of 6 held a fraction of it and the board took
+# only about 120 kB/s). Pointers only: the bytes are bounded by the window.
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_ESP_WIFI_TX_BA_WIN=16
 # The Wi-Fi driver copies every outgoing packet into a TX buffer in internal RAM (the LwIP buffers in PSRAM
 # do not change that, and its PSRAM TX cache needs SPIRAM_IGNORE_NOTFOUND off). With the default of 32 such
