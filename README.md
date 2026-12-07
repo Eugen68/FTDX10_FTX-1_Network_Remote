@@ -780,6 +780,7 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
   **Auto** (the ACC scope when its data arrives, otherwise the audio scope), **Audio**, **ACC**. Click or tap on the
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
+  **WF BASE**, under each scope, draws the weakest levels black; it starts at 0 on every page load and is not saved.
   On a computer the stream stays open while the page is hidden or covered by another window, so the waterfall
   goes on at once when you come back (on a phone it closes in the background).
 - **ACC Scope page on its own port** (serial menu `a`, off by default): `http://<board>:8081/` (the port can be
@@ -797,7 +798,7 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - While the ACC scope is shown, a **SPAN** selector (1 kHz – 1 MHz) in the MAIN scope header sets the radio's scope
   span over CAT (`SS05…`); it shows the span the radio reports in its scope data, so it also follows the radio's own knob.
   Beside it, a **LEVEL** slider (−30 to +30 dB in 0.5 dB steps) sets the radio's scope LEVEL (`SS04…`) and shows
-  the radio's value; about +20 suits the page. Placement (Center / Cursor / Fix) is set on the radio.
+  the radio's value; about +20 suits the page. A double click on it sets 0 dB. Placement (Center / Cursor / Fix) is set on the radio.
 
 ## Pseudo squelch (in the browser)
 
@@ -1037,6 +1038,7 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
     all of the page's audio processing runs on one audio thread of the browser, and two `VOICE` models can need more
     than all of it on a slower PC, which stops the audio (it sounds like a mute).
   - **Strength**: how much of the cleaned audio is heard, the rest being the original (100 % = fully cleaned).
+    It starts at 70 %; the value you choose is kept in this browser.
 - The button is green while it works, amber while the model loads, red on an error (the original audio is
   played then; the reason is in the DSP panel).
 - It adds about 0.1 s of delay to what you hear.

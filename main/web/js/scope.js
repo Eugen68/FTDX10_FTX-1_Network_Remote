@@ -102,6 +102,11 @@ accLevel.addEventListener('input', () => {
 accLevel.addEventListener('pointerdown', () => { accLevelHeld = true; });
 window.addEventListener('pointerup', () => { accLevelHeld = false; });
 window.addEventListener('pointercancel', () => { accLevelHeld = false; });
+// A double click on the slider puts LEVEL at 0 dB, as IF SHIFT does
+accLevel.addEventListener('dblclick', () => {
+  accLevel.value = 0;
+  accLevel.dispatchEvent(new Event('input'));
+});
 function accLevelApply(d) {
   if (!Number.isInteger(d.scope_level_x10) || accLevelHeld || Date.now() - accLevelChanged < 3000) return;
   accLevel.value = d.scope_level_x10 / 10;
@@ -201,11 +206,8 @@ function makeScope(name, idx) {
     baseSlider.value = value;
     baseVal.textContent = value;
   };
-  baseSlider.addEventListener('input', () => {
-    const value = baseSlider.valueAsNumber;
-    sc.setBase(value);
-    queueUiPref('wfBase' + name, value);
-  });
+  // Starts at 0 on every page load (the owner's choice), so it is no longer saved
+  baseSlider.addEventListener('input', () => sc.setBase(baseSlider.valueAsNumber));
 
   const btns = document.querySelectorAll('.scope-spans[data-scope="' + name + '"] .scope-span-btn[data-span]');
   sc.setSpan = function (hz) {
