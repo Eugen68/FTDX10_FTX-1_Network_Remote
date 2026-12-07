@@ -25,7 +25,7 @@
   <!-- Header -->
   <div class="rig-header">
     <div class="brand-logo">
-      <div class="brand-title" id="brandTitle">FTDX10 / FTX-1 Network Remote</div>
+      <div class="brand-title" id="brandTitle">FTDX10 / FTX-1<span class="brand-more"> Network Remote</span></div>
       <div class="brand-build" id="buildInfo" title="Firmware build time and version"></div>
     </div>
     <span id="catCommandError" role="status" hidden></span>
@@ -37,12 +37,13 @@
         <div class="led-item"><div class="led" id="ledBusy"></div>BUSY</div>
         <div class="led-item"><div class="led" id="ledRx"></div>RX</div>
       </div>
+      <span class="hdr-break" aria-hidden="true"></span>
       <button class="reboot-btn" id="btnReboot" title="Reboot the ESP32-S3 companion device">REBOOT</button>
       <button class="rig-off-btn" id="btnRigOff" title="Turn the radio power OFF (CAT: PS0;)">RIG OFF</button>
       <button class="pwr-btn" id="btnPlay">POWER / PLAY</button>
       <a class="pwr-btn" href="/status" target="_blank" rel="noopener">STATUS</a>
-      <button type="button" class="pwr-btn" id="btnMobile" aria-pressed="false" title="Mobile mode: less data for mobile networks. Receive audio at 16 kHz Compressed with LATENCY Auto, the ACC scope at 5 frames a second instead of 25, the radio's state read once a second instead of every 0.4 s: about 15 KB/s in place of 35. Off restores your audio settings">📱 MOBILE</button>
-      <button type="button" class="pwr-btn" id="btnSettings" aria-haspopup="dialog">⚙ SETTINGS</button>
+      <button type="button" class="pwr-btn" id="btnMobile" aria-pressed="false" title="Mobile mode: less data for mobile networks. Receive audio at 16 kHz Compressed with LATENCY Auto, the ACC scope at 5 frames a second instead of 25, the radio's state read once a second instead of every 0.4 s: about 15 KB/s in place of 35. Off restores your audio settings">MOBILE MODE</button>
+      <button type="button" class="pwr-btn" id="btnSettings" aria-haspopup="dialog" aria-label="Settings" title="Settings">⚙</button>
       <button type="button" class="pwr-btn" id="resetUiPrefs">Reset UI settings</button>
     </div>
   </div>
@@ -63,7 +64,9 @@
       <button type="button" role="tab" data-tab="network">Network</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
-    <div class="settings-pane" data-pane="page" role="tabpanel"></div>
+    <div class="settings-pane" data-pane="page" role="tabpanel">
+      <label class="settings-item" id="fullScreenRow" title="Hides the phone's status bar and its navigation bar (the three buttons); a swipe from the edge of the screen shows them for a moment. Remembered in this browser"><input type="checkbox" id="fullScreen"> Full screen (this browser)</label>
+    </div>
     <div class="settings-pane" data-pane="audio" role="tabpanel" hidden></div>
     <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden>
       <label class="settings-item" title="Your location in words, for the CW keyer macros ({qth}). Kept on the board">QTH <input id="stationQth" maxlength="19" size="16" autocomplete="off" spellcheck="false"></label>
@@ -389,13 +392,13 @@
 
       <!-- VFO Operations Bar (Swap / Copy / Font Selector) -->
       <div class="vfo-ops-bar">
-        <button type="button" class="vfo-op-btn" id="btnSwapVfo" title="Swap frequency and mode between MAIN and SUB (SV;)">
+        <button type="button" class="vfo-op-btn" id="btnSwapVfo" title="Swap frequency and mode between MAIN and SUB (SV;) (double-click or double-tap)">
           <span class="vfo-op-icon">&#8596;</span> SWAP (A &#8596; B)
         </button>
-        <button type="button" class="vfo-op-btn" id="btnCopyAtoB" title="Copy MAIN to SUB (AB;)">
+        <button type="button" class="vfo-op-btn" id="btnCopyAtoB" title="Copy MAIN to SUB (AB;) (double-click or double-tap)">
           <span class="vfo-op-icon">&#8594;</span> A &#8594; B (A=B)
         </button>
-        <button type="button" class="vfo-op-btn" id="btnCopyBtoA" title="Copy SUB to MAIN (BA;)">
+        <button type="button" class="vfo-op-btn" id="btnCopyBtoA" title="Copy SUB to MAIN (BA;) (double-click or double-tap)">
           <span class="vfo-op-icon">&#8592;</span> A &#8592; B (B=A)
         </button>
         <button type="button" class="vfo-op-btn split-btn" id="btnSplit" aria-pressed="false" disabled
@@ -452,7 +455,7 @@
                   <option value="9">1M</option>
                 </select></label>
               <label class="acc-span" title="The radio's scope LEVEL (CAT SS04), -30 to +30 dB in 0.5 dB steps. About +20 suits the page">LEVEL
-                <input type="range" id="accLevel" class="acc-level" min="-30" max="30" step="0.5" value="20" aria-label="FTDX10 scope level">
+                <input type="range" id="accLevel" class="acc-level" title="Double-click: 0 dB" min="-30" max="30" step="0.5" value="20" aria-label="FTDX10 scope level">
                 <output id="accLevelVal" class="acc-level-val">--</output></label>
             </div>
           </div>
@@ -523,7 +526,7 @@
           </select>
         </label>
         <span id="latencyText" class="latency-text" title="Audio delay now: what is scheduled ahead in the browser plus the sound card's own delay"></span>
-        <span id="scopeRateText">48.0 kHz AUDIO</span>
+        <span id="scopeRateText" title="Receive audio: the rate and format selected, or, while it plays, what the board sends"></span>
       </div>
 
       <!-- Decoder panels (MAIN / SUB): one decoder per receiver, chosen in the DECODER list. Choosing one
@@ -685,7 +688,7 @@
           <label title="Keyer, macros and sidetone without transmitting"><input type="checkbox" id="cwkTraining"> Training</label>
           <button type="button" class="ft8-btn cwk-stop" id="cwkStopBtn">STOP</button>
           <button type="button" class="ft8-btn" id="cwkSlower" aria-label="Slower">−</button><output id="cwkWpm">20 WPM</output><button type="button" class="ft8-btn" id="cwkFaster" aria-label="Faster">+</button>
-          <label>To <input id="cwkCall" size="9" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+          <label class="cwk-to" title="The other station's call, for {call} in the macros">To <input id="cwkCall" size="9" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
         </div>
         <output id="cwkInfo" class="cwk-info" role="status"></output>
       </details>
@@ -950,8 +953,8 @@
         </div>
         <div class="sq-row">
           <span>Strength:</span>
-          <input type="range" id="hnStrengthMain" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
-          <span id="hnStrengthValMain" style="font-family:monospace; min-width:40px;">100 %</span>
+          <input type="range" id="hnStrengthMain" min="0" max="100" step="5" value="70" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValMain" style="font-family:monospace; min-width:40px;">70 %</span>
         </div>
         <div class="sq-status" id="hnStatusMain">Off. Turn it on with AI NR next to MUTE.</div>
       </div>
@@ -965,8 +968,8 @@
         </div>
         <div class="sq-row">
           <span>Strength:</span>
-          <input type="range" id="hnStrengthSub" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
-          <span id="hnStrengthValSub" style="font-family:monospace; min-width:40px;">100 %</span>
+          <input type="range" id="hnStrengthSub" min="0" max="100" step="5" value="70" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValSub" style="font-family:monospace; min-width:40px;">70 %</span>
         </div>
         <div class="sq-status" id="hnStatusSub">Off. Turn it on with AI NR next to MUTE.</div>
       </div>
