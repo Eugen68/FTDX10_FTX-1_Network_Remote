@@ -455,7 +455,7 @@
                   <option value="9">1M</option>
                 </select></label>
               <label class="acc-span" title="The radio's scope LEVEL (CAT SS04), -30 to +30 dB in 0.5 dB steps. About +20 suits the page">LEVEL
-                <input type="range" id="accLevel" class="acc-level" min="-30" max="30" step="0.5" value="20" aria-label="FTDX10 scope level">
+                <input type="range" id="accLevel" class="acc-level" title="Double-click: 0 dB" min="-30" max="30" step="0.5" value="20" aria-label="FTDX10 scope level">
                 <output id="accLevelVal" class="acc-level-val">--</output></label>
             </div>
           </div>
@@ -953,8 +953,8 @@
         </div>
         <div class="sq-row">
           <span>Strength:</span>
-          <input type="range" id="hnStrengthMain" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
-          <span id="hnStrengthValMain" style="font-family:monospace; min-width:40px;">100 %</span>
+          <input type="range" id="hnStrengthMain" min="0" max="100" step="5" value="70" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValMain" style="font-family:monospace; min-width:40px;">70 %</span>
         </div>
         <div class="sq-status" id="hnStatusMain">Off. Turn it on with AI NR next to MUTE.</div>
       </div>
@@ -968,8 +968,8 @@
         </div>
         <div class="sq-row">
           <span>Strength:</span>
-          <input type="range" id="hnStrengthSub" min="0" max="100" step="5" value="100" title="How much of the cleaned audio is heard (the rest is the original)">
-          <span id="hnStrengthValSub" style="font-family:monospace; min-width:40px;">100 %</span>
+          <input type="range" id="hnStrengthSub" min="0" max="100" step="5" value="70" title="How much of the cleaned audio is heard (the rest is the original)">
+          <span id="hnStrengthValSub" style="font-family:monospace; min-width:40px;">70 %</span>
         </div>
         <div class="sq-status" id="hnStatusSub">Off. Turn it on with AI NR next to MUTE.</div>
       </div>

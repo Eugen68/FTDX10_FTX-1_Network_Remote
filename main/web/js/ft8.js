@@ -473,9 +473,8 @@ for (const [side, idx] of [['Main', 0], ['Sub', 1]]) {
   uiPrefsFields['span' + side] = {
     valid: oneOf([1000, 3500, 6000]), apply: value => scopes[idx].setSpan(value)
   };
-  uiPrefsFields['wfBase' + side] = {
-    valid: intRange(0, 200), apply: value => scopes[idx].setBase(value)
-  };
+  // WF BASE starts at 0 on every load: a value an older page saved on the board is accepted and not applied
+  uiPrefsFields['wfBase' + side] = { valid: intRange(0, 200), apply: () => {} };
   uiPrefsFields['decoder' + side] = {
     valid: value => typeof value === 'boolean',
     apply: value => setFt8Decoder(ft8Chans[idx], value && (!idx ||

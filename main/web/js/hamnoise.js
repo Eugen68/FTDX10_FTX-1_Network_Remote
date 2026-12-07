@@ -25,9 +25,11 @@ const HN_PREFS_KEY = 'ftx1.hn';
 const HN_OUTPUT_LATENCY_MS = 45;   // the worklet's output cushion (HamNoise default 90 ms)
 let HN_CDN = 'https://cdn.jsdelivr.net';
 // Per receiver: [MAIN, SUB]
-const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [100, 100] };
-const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite'].includes(m);
+// The strength starts at HN_STRENGTH_START until one is chosen; the chosen one is kept in this browser
+const HN_STRENGTH_START = 70;
 const hnStrengthOk = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
+const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [HN_STRENGTH_START, HN_STRENGTH_START] };
+const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite'].includes(m);
 try {
   const saved = JSON.parse(localStorage.getItem(HN_PREFS_KEY) || '{}');
   if (Array.isArray(saved.on)) hnSettings.on = [saved.on[0] === true, saved.on[1] === true];
