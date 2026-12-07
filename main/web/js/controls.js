@@ -735,3 +735,25 @@ freqSubInput.addEventListener('blur', () => { isUserEditingSub = false; });
   setInterval(poll, 1000);
 })();
 
+
+// ---- Mouse wheel on every slider (a PC with a mouse): one notch moves it one step, up = more. It works as a drag
+// does (the input and change events), so each slider sends or saves what it would after a drag. A touch screen
+// keeps its own behaviour. A trackpad's small deltas are added up to one notch.
+const SLIDER_WHEEL_NOTCH = 50;   // pixels of deltaY in one wheel notch (pixel mode; a line or page mode is one notch)
+const sliderWheelOk = window.matchMedia ? window.matchMedia('(hover: hover) and (pointer: fine)') : { matches: true };
+const sliderWheelSum = new WeakMap();
+document.addEventListener('wheel', (e) => {
+  const el = e.target;
+  if (!(el instanceof HTMLInputElement) || el.type !== 'range' || el.disabled || !sliderWheelOk.matches) return;
+  e.preventDefault();   // the page does not scroll under a slider
+  let sum = (sliderWheelSum.get(el) || 0) + (e.deltaMode === 0 ? e.deltaY : Math.sign(e.deltaY) * SLIDER_WHEEL_NOTCH);
+  const notches = Math.trunc(sum / SLIDER_WHEEL_NOTCH);
+  sum -= notches * SLIDER_WHEEL_NOTCH;
+  sliderWheelSum.set(el, sum);
+  if (!notches) return;
+  const before = el.value;
+  if (notches < 0) el.stepUp(-notches); else el.stepDown(notches);
+  if (el.value === before) return;
+  el.dispatchEvent(new Event('input', { bubbles: true }));
+  el.dispatchEvent(new Event('change', { bubbles: true }));
+}, { passive: false, capture: true });
