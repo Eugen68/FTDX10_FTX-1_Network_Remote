@@ -109,7 +109,7 @@
   .step-row { display: flex; align-items: center; gap: .3rem; }
   .step-select { margin-left: .4rem; background: #0f172a; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px;
                  font: inherit; font-size: .68rem; padding: .1rem .2rem; min-width: 5.5rem; }
-  .zin-btn { margin-left: .4rem; padding: .1rem .5rem; font-size: .68rem; min-height: 0; }
+  .zin-btn { margin-left: .4rem; padding: .1rem .5rem; font-size: .68rem; min-height: 0; min-width: 3.8rem; }   /* twice its text width: easier to hit */
   .zin-btn:disabled { opacity: .4; cursor: not-allowed; }
   #uiPrefsFeedback { font-size: .75rem; }
   #catRecoveryStatus { color: var(--text-muted); font-size: .75rem; }
