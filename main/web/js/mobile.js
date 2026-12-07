@@ -25,6 +25,7 @@ function mobileSetAudio(a) {
     localStorage.setItem('ftx1.latency', latencySel.value);
   } catch (e) {}
   if (changed && abort) { stop(); start(); }
+  else if (!abort) scopeRateIdle();
 }
 
 function mobileShow() {

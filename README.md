@@ -1610,6 +1610,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 
 ### Audio and connection
 
+- Beside LATENCY the page shows the receive audio format: while it plays, what the board sends (for example
+  `16.0 kHz 1ch ADPCM`); stopped, the rate and format selected.
 - **LATENCY → Auto** (the default): the page measures how irregularly the audio arrived over the last 20 s and
   sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
   once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
