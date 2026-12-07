@@ -1,29 +1,3 @@
-# ESP32-YaesuRemoteBridge
-
-A fork of [FTDX10 / FTX-1 Network Remote](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote) that turns an
-ESP32-S3 into a USB host bridge for the Yaesu FTX-1: CAT and two-way audio in the browser, REST/WebSocket API,
-rigctld, TCI (no IQ), a built-in Wavelog client and FT8. Licence: GPL-3.0, like upstream (see `NOTICE`).
-
-## Building with PlatformIO
-
-1. Install Visual Studio Code with the PlatformIO extension.
-2. Open this folder. PlatformIO reads `platformio.ini` and installs the pioarduino platform with ESP-IDF 6.1.1
-   on the first build (this takes a while and needs `openssl` on the PATH for the HTTPS certificate).
-3. Build: PlatformIO > esp32s3-n16r8 > Build (or `pio run`).
-4. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
-
-The original `idf.py build` workflow (ESP-IDF v6.1) still works unchanged.
-
-## Planned changes in this fork
-
-Opus audio for up to 4 clients, user accounts with roles, TCI 2.1, a Wavelog client (radio status, QSY,
-QSO upload with offline queue), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
-and an on-device FT8 decoder. See the project plan for details.
-
----
-
-The upstream README follows.
-
 | Supported Targets | ESP32-S3 |
 | ----------------- | -------- |
 
@@ -324,6 +298,17 @@ idf.py -p PORT flash monitor
 - Unplug and replug the cable: the name that disappears and reappears is the ESP32-S3's port.
 - If no port appears, you may need the driver for the board's USB-UART chip (CP210x).
 - To leave `idf.py monitor`, press `Ctrl` + `]`.
+
+#### Building with PlatformIO (optional)
+
+The same project also builds with PlatformIO (`platformio.ini`), for example from Visual Studio Code with the
+PlatformIO extension. It uses the same `CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv` and
+`main/idf_component.yml` as `idf.py`.
+
+1. Open this folder in Visual Studio Code with the PlatformIO extension. The first build installs the pioarduino
+   platform with ESP-IDF 6.1.1 (it takes a while and needs `openssl` on the PATH for the HTTPS certificate).
+2. Build: PlatformIO → esp32s3-n16r8 → Build (or `pio run`).
+3. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
 
 #### Flashing on Windows with a double click
 

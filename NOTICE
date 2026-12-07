@@ -1,14 +1,3 @@
-ESP32-YaesuRemoteBridge
-=======================
-
-This project is a fork of "FTDX10 / FTX-1 Network Remote" by Eugen68
-(https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote), itself based on
-"FTX-1 Network Companion" by pizzamax. It is distributed under the same licence,
-the GNU General Public License, version 3 (see LICENSE). The copyright lines of the
-upstream authors in LICENSE and below are kept unchanged.
-
-Upstream notice follows.
-
 FTX-1 Network Companion
 =======================
 
