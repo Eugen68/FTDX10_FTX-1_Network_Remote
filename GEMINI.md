@@ -15,6 +15,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    passes every command to the radio, TX included. The board then still sends TX0 after the TX time limit and when
    the client that keyed the radio disconnects. Keep it opt-in and off by default. It covers the COM port too when that
    port answers Yaesu CAT (serial menu `o`, owner 2026-12-04).
+   Exception (owner, 2026-12-06): CW keying from the web page's CW keyer panel (paddles and macros) through the
+   DTR / RTS line of the radio's Standard COM Port (`main/cw_key.c`), only behind the TX password, the heartbeat,
+   the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
@@ -51,7 +54,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_stream_fifo`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_ft8_js`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_stream_fifo`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.

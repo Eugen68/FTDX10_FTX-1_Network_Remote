@@ -32,7 +32,7 @@ jobs:
           set -u
           failed=""
           for t in host_cat host_ft8 host_tx host_tx_ws host_rigctl host_yaesu_cat host_ui_prefs host_acc \
-                   host_cw host_hn host_rtty host_audio host_calls host_adpcm host_opus host_rx_ring host_http_chunk host_stream_fifo host_qso_log host_log_udp host_net_cfg host_ft8_js host_browser; do
+                   host_cw host_hn host_rtty host_audio host_calls host_adpcm host_opus host_rx_ring host_http_chunk host_stream_fifo host_qso_log host_log_udp host_net_cfg host_ft8_js host_cw_keyer host_browser; do
             echo "::group::$t"
             if bash "test/$t/run.sh"; then echo "$t passed"; else echo "::error::$t failed"; failed="$failed $t"; fi
             echo "::endgroup::"

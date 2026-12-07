@@ -73,6 +73,13 @@ static bool valid_grid(const char *s)
                    s[1] >= 'A' && s[1] <= 'R' && digit(s[2]) && digit(s[3]));
 }
 
+/** My grid: also 6 characters (KN27OK), from Settings → Station */
+static bool valid_my_grid(const char *s)
+{
+    return strlen(s) != 6 ? valid_grid(s)
+        : valid_grid((char[]){s[0], s[1], s[2], s[3], '\0'}) && s[4] >= 'A' && s[4] <= 'X' && s[5] >= 'A' && s[5] <= 'X';
+}
+
 /* An FT8 report, -50 .. +49 dB, written back as WSJT-X logs it ("-07", "+12"). */
 static bool parse_report(const char *s, char out[4])
 {
@@ -122,7 +129,7 @@ static bool parse_value(const char **p, unsigned field, qso_adif_t *qso)
     case CALL:   out = qso->call;     size = sizeof(qso->call);     ok = valid_call(value); break;
     case MYCALL: out = qso->my_call;  size = sizeof(qso->my_call);  ok = valid_call(value); break;
     case GRID:   out = qso->grid;     size = sizeof(qso->grid);     ok = valid_grid(value); break;
-    case MYGRID: out = qso->my_grid;  size = sizeof(qso->my_grid);  ok = valid_grid(value); break;
+    case MYGRID: out = qso->my_grid;  size = sizeof(qso->my_grid);  ok = valid_my_grid(value); break;
     case ON:     out = qso->time_on;  size = sizeof(qso->time_on);  ok = valid_time(value); break;
     case OFF:    out = qso->time_off; size = sizeof(qso->time_off); ok = valid_time(value); break;
     case SENT:   return parse_report(value, qso->rst_sent);

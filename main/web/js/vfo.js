@@ -110,27 +110,33 @@ function stepGroup(mode) {
   return 'SSB';
 }
 
+// The STEP chosen by hand holds for the mode it was chosen in: every mode change (on the page or the radio) puts the
+// mode's default step back (the owner's choice), so it is not saved
+const stepChosen = [null, null];   // per receiver: { mode, value }
+
 function getStep(sub, mode = (sub ? modeBadgeSub : modeBadgeMain).textContent) {
-  const group = stepGroup(mode);
-  return uiPrefValues['step' + (sub ? 'Sub' : 'Main') + group] ?? STEP_DEFAULT[group];
+  const chosen = stepChosen[sub ? 1 : 0];
+  return chosen && chosen.mode === mode ? chosen.value : STEP_DEFAULT[stepGroup(mode)];
 }
 
 function refreshStep(sub, mode = (sub ? modeBadgeSub : modeBadgeMain).textContent) {
   const side = sub ? 'Sub' : 'Main';
   const group = stepGroup(mode);
+  const chosen = stepChosen[sub ? 1 : 0];
+  if (chosen && chosen.mode !== mode) stepChosen[sub ? 1 : 0] = null;   // the mode changed: back to its default
   document.getElementById('stepGroup' + side).textContent = group;
   const value = getStep(sub, mode);
   document.getElementById('stepSel' + side).value = String(value);
 }
 
-// One step per mode group (CW / SSB / DATA / AM / FM) and receiver, saved on the board.
+// The step per receiver, the mode group's default (CW / SSB / DATA / AM / FM) after every mode change.
 function initStepSelect(sub) {
   const side = sub ? 'Sub' : 'Main';
   document.getElementById('stepSel' + side).addEventListener('change', (e) => {
     // FTDX10 with VFO-B active: the MAIN panel works on VFO-B (panelVfo is not defined in the host test)
     const vfo = typeof panelVfo === 'function' ? panelVfo(sub) : sub;
     const mode = (vfo ? modeBadgeSub : modeBadgeMain).textContent;
-    queueUiPref('step' + (vfo ? 'Sub' : 'Main') + stepGroup(mode), Number(e.target.value));
+    stepChosen[vfo ? 1 : 0] = { mode, value: Number(e.target.value) };
     refreshStep(vfo);
     if (typeof renderPanel === 'function') renderPanel();
   });
@@ -499,7 +505,9 @@ function makeVfoDial(svgId, sub) {
     e.preventDefault();
     const dir = e.deltaY > 0 ? -1 : 1;
     setAngle(angle + dir * DEG_PER_STEP);
-    stepFreq(sub, dir * getStep(sub));
+    // The MAIN dial's sub is a function (the active VFO, FTDX10 A/B): passing it on as it was moved the knob only
+    const target = typeof sub === 'function' ? sub() : sub;
+    stepFreq(target, dir * getStep(target));
   }, { passive: false });
 }
 

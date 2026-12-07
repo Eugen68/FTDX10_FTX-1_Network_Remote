@@ -49,6 +49,14 @@ static inline esp_err_t usb_host_get_device_descriptor(usb_device_handle_t dev, 
     *desc = &g_usb_desc[(uintptr_t)dev];
     return ESP_OK;
 }
+typedef struct { uint8_t bNumInterfaces; } usb_config_desc_t;
+static inline esp_err_t usb_host_get_active_config_descriptor(usb_device_handle_t dev, const usb_config_desc_t **desc)
+{
+    static const usb_config_desc_t cp2105 = {.bNumInterfaces = 2};   // the radios' dual-port CP2105
+    (void)dev;
+    *desc = &cp2105;
+    return ESP_OK;
+}
 static inline esp_err_t usb_host_device_close(usb_host_client_handle_t client, usb_device_handle_t dev)
 {
     (void)client; (void)dev;
