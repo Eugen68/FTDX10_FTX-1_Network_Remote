@@ -1550,7 +1550,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 [ M1 ] [ M2 ] [ M3 ] [ M4 ]
 [    DIT     ] [    DAH    ]
 [ M5 ] [ M6 ] [ M7 ] [ M8 ]
-[ free text ........ ][SEND]
+[ free text ...... × ][SEND]
 [ ] Training  [STOP]  [-] 20 WPM [+]  To [     ]
 ```
 
@@ -1562,6 +1562,7 @@ A macro button's tooltip shows its text with these filled in where they are know
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
 - **STOP** empties the board's queue and raises the keying line at once.
+- The **×** at the right of the free text field (shown while it holds text) clears it, ready for the next text.
 - On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
 - The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
