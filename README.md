@@ -1023,7 +1023,7 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
     all of the page's audio processing runs on one audio thread of the browser, and two `VOICE` models can need more
     than all of it on a slower PC, which stops the audio (it sounds like a mute).
   - **Strength**: how much of the cleaned audio is heard, the rest being the original (100 % = fully cleaned).
-    It starts at 70 % on every page load.
+    It starts at 70 %; the value you choose is kept in this browser.
 - The button is green while it works, amber while the model loads, red on an error (the original audio is
   played then; the reason is in the DSP panel).
 - It adds about 0.1 s of delay to what you hear.

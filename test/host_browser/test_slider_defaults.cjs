@@ -1,6 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: WF BASE starts at 0 and the AI noise reduction strength at 70 % on every page load,
-// whatever was saved before; a double click on the FTDX10's scope LEVEL slider sends 0 dB.
+// Browser regression test: WF BASE starts at 0 on every page load, whatever was saved before; the AI noise reduction
+// strength starts at 70 % until one is chosen (then kept in this browser); a double click on the FTDX10's scope LEVEL slider sends 0 dB.
 // Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -31,10 +31,9 @@ const html = require('../page.cjs');
   assert.equal(await v('wfBaseMain'), '0', 'WF BASE MAIN 0 although 50 was saved on the board');
   assert.equal(await v('wfBaseSub'), '0');
   assert.equal(await t('wfBaseValMain'), '0');
-  assert.equal(await v('hnStrengthMain'), '70', 'AI NR 70 % although 30 was saved');
-  assert.equal(await v('hnStrengthSub'), '70');
-  assert.equal(await t('hnStrengthValMain'), '70 %');
-  assert.equal(await page.evaluate(() => hnSettings.strength.join()), '70,70');
+  assert.equal(await v('hnStrengthMain'), '30', 'AI NR: the strength saved in this browser is kept');
+  assert.equal(await v('hnStrengthSub'), '40');
+  assert.equal(await t('hnStrengthValMain'), '30 %');
 
   // Moving WF BASE is not saved on the board any more
   await page.evaluate(() => { const s = document.getElementById('wfBaseMain'); s.value = '40'; s.dispatchEvent(new Event('input')); });
@@ -49,7 +48,19 @@ const html = require('../page.cjs');
   await page.waitForTimeout(700);
   assert.ok(catPosts.some(b => /"scope_level":0\b/.test(b)), 'scope_level 0 sent: ' + catPosts.join(' | '));
 
+  // Nothing saved: AI NR starts at 70 %
+  const fresh = await browser.newPage();
+  fresh.on('pageerror', e => errors.push(e.message));
+  await fresh.route('**/*', route => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
+    return route.fulfill({ status: 404, body: '' });
+  });
+  await fresh.goto('http://localhost/');
+  assert.deepEqual(await fresh.evaluate(() => [hnStrengthMain.value, hnStrengthSub.value, hnStrengthValMain.textContent, hnSettings.strength.join()]),
+    ['70', '70', '70 %', '70,70'], 'AI NR starts at 70 % when nothing is saved');
+
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('Slider defaults (WF BASE 0, AI NR 70 % at load; LEVEL double click 0 dB) browser test passed');
+  console.log('Slider defaults (WF BASE 0 at load, AI NR 70 % until chosen; LEVEL double click 0 dB) browser test passed');
 })().catch(e => { console.error(e); process.exit(1); });
