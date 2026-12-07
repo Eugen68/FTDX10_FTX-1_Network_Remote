@@ -305,9 +305,31 @@ static void menu_wifi_nets(const app_config_t *cfg)
             }
             console_write_str(line);
         }
-        console_write_str("Network to change (1-5, Enter to go back): ");
+        char ap_pass[APP_CONFIG_PASS_MAX_LEN + 1];
+        wifi_nets_ap_pass(ap_pass, sizeof(ap_pass));
+        console_write_str(wifi_select_ap_pass_ok(ap_pass)
+            ? " A) Own access point : on when no saved network is reachable (WPA2, password set)\r\n"
+            : " A) Own access point : off (no password set)\r\n");
+        memset(ap_pass, 0, sizeof(ap_pass));
+        console_write_str("Network to change (1-5, A: access point password, Enter to go back): ");
         char value[8];
         read_line(value, sizeof(value), false);
+        if ((value[0] == 'A' || value[0] == 'a') && !value[1]) {
+            console_write_str("The board opens its own access point YaesuBridge-XXXX (WPA2) when no saved network is\r\n"
+                              "reachable at boot or for 60 s, and closes it when one connects (not while transmitting).\r\n"
+                              "Access point password, 8-63 characters (CLEAR: access point off, Enter to keep): ");
+            read_line(ap_pass, sizeof(ap_pass), true);
+            if (!strcmp(ap_pass, "CLEAR")) {
+                console_write_str(wifi_nets_set_ap_pass("") == ESP_OK ? "-> Access point off\r\n" : "-> [ERROR] Could not save\r\n");
+            } else if (ap_pass[0] && !wifi_select_ap_pass_ok(ap_pass)) {
+                console_write_str("-> Rejected: 8 to 63 printable characters\r\n");
+            } else if (ap_pass[0]) {
+                console_write_str(wifi_nets_set_ap_pass(ap_pass) == ESP_OK ? "-> Saved; used at the next start\r\n"
+                                                                           : "-> [ERROR] Could not save\r\n");
+            }
+            memset(ap_pass, 0, sizeof(ap_pass));
+            continue;
+        }
         const int n = value[0] >= '1' && value[0] <= '0' + WIFI_NETS_MAX && !value[1] ? value[0] - '0' : 0;
         if (!n) break;
         wifi_nets_get(cfg, n, &net);
@@ -446,7 +468,7 @@ void console_menu_run(void)
             "Options:\r\n"
             "  1: Set Wi-Fi SSID\r\n"
             "  2: Set Wi-Fi Password\r\n"
-            "  v: Saved Wi-Fi networks (up to 5, each with a priority; saved at once)\r\n"
+            "  v: Saved Wi-Fi networks (up to 5, each with a priority) and the own access point password (saved at once)\r\n"
             "  3: Set OTA User ID\r\n"
             "  4: Set OTA Password (12+ chars)\r\n"
             "  5: Show passwords in plain text\r\n"

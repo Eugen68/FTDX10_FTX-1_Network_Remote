@@ -43,6 +43,13 @@ typedef struct {
  */
 int wifi_select_pick(wifi_select_net_t *nets, int n_nets, const wifi_select_seen_t *seen, int n_seen, int *rssi);
 
+/** The board's own access point (no saved network in range): "YaesuBridge-" and the last 2 MAC bytes in hex */
+#define WIFI_SELECT_AP_SSID_LEN 17
+void wifi_select_ap_ssid(const uint8_t mac[6], char out[WIFI_SELECT_AP_SSID_LEN]);
+
+/** A WPA2 passphrase the access point accepts: 8 to 63 printable ASCII characters (never an open AP) */
+bool wifi_select_ap_pass_ok(const char *pass);
+
 /** Next saved network to try by name when none is in range (a hidden SSID), round-robin from *cursor; -1 if none */
 int wifi_select_next_hidden(const wifi_select_net_t *nets, int n_nets, int *cursor);
 

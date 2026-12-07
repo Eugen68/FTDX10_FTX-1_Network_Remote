@@ -458,6 +458,18 @@ at its next start.
 - Erase (`8`) clears the extra networks too. Settings → info and `/status` show the network, channel and access point
   in use.
 
+#### Own access point (field use)
+
+When no saved network is reachable at boot (30 s) or the link has been down for 60 s, the board opens its own Wi-Fi
+access point **`YaesuBridge-XXXX`** (the last four hex digits of its MAC), WPA2, and serves the normal page at
+**https://192.168.4.1/** (login and roles unchanged; `trx-remote.local` answers there too).
+
+- It needs its password, set in serial menu `v` → `A` (8 to 63 characters; `CLEAR` turns it off). Without one the
+  access point stays off and the log says so: it is never open.
+- While it is on, the board retries the saved networks every 30 s and closes the access point once one connects, but
+  not while transmitting (it waits until TX is idle).
+- Wi-Fi settings stay in the serial menu; the access point has no setup page.
+
 > **Benefit when publishing on Git**: all passwords are stored in the microcontroller's NVS (non-volatile memory). No private settings remain in the Git repository or in build artifacts, so you can publish the source or share binaries safely.
 
 ### 3. Check it in the browser

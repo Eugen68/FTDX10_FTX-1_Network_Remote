@@ -6,6 +6,7 @@
  * Choice among the saved Wi-Fi networks: priority first, then signal; networks that keep failing are passed over.
  */
 
+#include <stdio.h>
 #include <string.h>
 #include "wifi_select.h"
 
@@ -62,4 +63,19 @@ int wifi_select_next_hidden(const wifi_select_net_t *nets, int n_nets, int *curs
         }
     }
     return -1;
+}
+
+void wifi_select_ap_ssid(const uint8_t mac[6], char out[WIFI_SELECT_AP_SSID_LEN])
+{
+    snprintf(out, WIFI_SELECT_AP_SSID_LEN, "YaesuBridge-%02X%02X", mac[4], mac[5]);
+}
+
+bool wifi_select_ap_pass_ok(const char *pass)
+{
+    const size_t len = pass ? strlen(pass) : 0;
+    if (len < 8 || len > 63) return false;
+    for (size_t i = 0; i < len; i++) {
+        if (pass[i] < 0x20 || pass[i] > 0x7e) return false;
+    }
+    return true;
 }

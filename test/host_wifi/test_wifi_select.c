@@ -55,6 +55,20 @@ int main(void)
     cursor = 0;
     assert(wifi_select_next_hidden(empty, 5, &cursor) == -1);
     assert(wifi_select_pick(empty, 5, seen, 4, &rssi) == -1);
+    // The own access point: name from the MAC, never open, WPA2 passphrase length.
+    const uint8_t mac[6] = {0x24, 0x0a, 0xc4, 0x12, 0xab, 0x0c};
+    char ap[WIFI_SELECT_AP_SSID_LEN];
+    wifi_select_ap_ssid(mac, ap);
+    assert(!strcmp(ap, "YaesuBridge-AB0C"));
+    assert(!wifi_select_ap_pass_ok(NULL) && !wifi_select_ap_pass_ok("") && !wifi_select_ap_pass_ok("1234567"));
+    assert(wifi_select_ap_pass_ok("12345678"));
+    assert(!wifi_select_ap_pass_ok("1234567\t8"));
+    char longest[65];
+    memset(longest, 'x', 64);
+    longest[64] = 0;
+    assert(!wifi_select_ap_pass_ok(longest));
+    longest[63] = 0;
+    assert(wifi_select_ap_pass_ok(longest));
     puts("Wi-Fi network choice tests passed");
     return 0;
 }

@@ -34,6 +34,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
    with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
    the host name and Yaesu CAT full access stay serial-menu only.
+   Exception (owner's decision, 2026-12-07): when no saved Wi-Fi network is reachable, the board may open its own
+   WPA2 access point (`YaesuBridge-XXXX`, password from the serial menu, never open) serving the normal page; it closes
+   when a saved network connects, not while transmitting. Wi-Fi setup stays serial-menu only (no captive portal / DNS).
 5. Never commit passwords, keys, certificates or personal data.
 6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
    `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see

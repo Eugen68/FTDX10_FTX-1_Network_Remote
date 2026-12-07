@@ -83,6 +83,26 @@ int wifi_nets_count(const app_config_t *cfg)
     return count;
 }
 
+void wifi_nets_ap_pass(char *out, size_t size)
+{
+    out[0] = '\0';
+    nvs_handle_t h;
+    if (nvs_open(NVS_NAMESPACE, NVS_READONLY, &h) != ESP_OK) return;
+    if (nvs_get_str(h, "ap_pass", out, &size) != ESP_OK) out[0] = '\0';
+    nvs_close(h);
+}
+
+esp_err_t wifi_nets_set_ap_pass(const char *pass)
+{
+    nvs_handle_t h;
+    esp_err_t err = nvs_open(NVS_NAMESPACE, NVS_READWRITE, &h);
+    if (err != ESP_OK) return err;
+    err = nvs_set_str(h, "ap_pass", pass);
+    if (err == ESP_OK) err = nvs_commit(h);
+    nvs_close(h);
+    return err;
+}
+
 esp_err_t wifi_nets_erase(void)
 {
     nvs_handle_t h;

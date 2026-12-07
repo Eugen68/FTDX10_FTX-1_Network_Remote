@@ -10,6 +10,7 @@
 #pragma once
 
 #include <stdbool.h>
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 #include "app_config.h"
@@ -35,7 +36,13 @@ esp_err_t wifi_nets_set(int n, const wifi_net_t *net);
 /** Number of networks in use, network 1 included */
 int wifi_nets_count(const app_config_t *cfg);
 
-/** Erase networks 2..5 and the priorities (serial menu 8) */
+/** The password of the board's own access point ("" = none: the access point stays off) */
+void wifi_nets_ap_pass(char *out, size_t size);
+
+/** Save the access point password at once ("" turns the access point off) */
+esp_err_t wifi_nets_set_ap_pass(const char *pass);
+
+/** Erase networks 2..5, the priorities and the access point password (serial menu 8) */
 esp_err_t wifi_nets_erase(void);
 
 #ifdef __cplusplus
