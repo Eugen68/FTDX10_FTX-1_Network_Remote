@@ -1,59 +1,3 @@
-# ESP32-YaesuRemoteBridge
-
-A fork of [FTDX10 / FTX-1 Network Remote](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote) that turns an
-ESP32-S3 into a USB host bridge for the Yaesu FTX-1: CAT and two-way audio in the browser, REST/WebSocket API,
-rigctld, TCI (no IQ), a built-in Wavelog client and FT8. Licence: GPL-3.0, like upstream (see `NOTICE`).
-
-## Building with PlatformIO
-
-1. Install Visual Studio Code with the PlatformIO extension.
-2. Open this folder. PlatformIO reads `platformio.ini` and installs the pioarduino platform with ESP-IDF 6.1.1
-   on the first build (this takes a while and needs `openssl` on the PATH for the HTTPS certificate).
-3. Build: PlatformIO > esp32s3-n16r8 > Build (or `pio run`).
-4. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
-
-The original `idf.py build` workflow (ESP-IDF v6.1) still works unchanged.
-
-**Hardware note (N16R8 boards):** on ESP32-S3-DevKitC-1-style N16R8 boards the **USB-OTG 5 V solder jumper**
-(often marked `USB-OTG` or `IN-OUT`) must be closed, otherwise the native USB port gives the FTX-1 no VBUS and the
-radio is never detected (the serial log shows no USB device). Plug the FTX-1 into the native USB port and use the
-USB-UART port (CH343 / CP210x) for flashing and the serial menu.
-
-## Several listeners
-
-Several browsers (or external players) can receive the audio at once, each in its own format: PCM, Compressed
-(ADPCM) or Opus, at any rate, mixed freely. One USB reader fills a shared ring in PSRAM (1.5 s); every listener
-has its own place in it and its own sender task, so a slow or stalled client loses only its own audio. Opus is
-encoded once per channel mode (mono, stereo) and the packets are shared by all Opus listeners.
-
-The most listeners at once is a build setting, `CONFIG_RX_STREAM_MAX_LISTENERS` (menuconfig → the project's menu;
-default 6, range 1–8). It is only a resource guard: one more gets **503** with `X-Reason: listeners-full` and the
-page shows "The board is full" and tries again every 5 s. Settings → Audio shows "Board: listeners" (how many and
-their codecs, and how many were refused); `/status` has `listeners`, `max_listeners`, `listeners_refused`,
-`listeners_low_ram` and `listener_list`, and `/status?stream=<id>` (the `X-Stream-Id` the stream answered with)
-gives that listener's statistics under `stream`. TX stays single-user.
-
-A new stream is also refused while the board's main DRAM heap (`dram_free` in `/status`) has less than 12 KB free (**503** with
-`X-Reason: low-memory`, counted in `listeners_low_ram`): the audio buffers are in PSRAM, but each connection's
-socket, TLS and Wi-Fi buffers need internal RAM, and below about 8 KB the listeners already playing would start to
-fail. The page waits and asks again, as when the board is full.
-
-One browser plays in at most **4 tabs** at once; a fifth tab says so and waits. A browser keeps only 6
-connections to one host, shared by all its tabs, and each playing tab holds one for its audio: with 6 playing
-tabs, every other request (CAT, `/status`) and the next stream wait forever. For more listeners use other
-browsers or devices. A tab the board refuses (all places taken) asks again after 5 s, then 10, 20, 40 and 60 s.
-
-## Planned changes in this fork
-
-Opus audio for several clients at once (see "Several listeners"), user accounts with roles, TCI 2.1 (transmit opt-in; done, see
-"TCI over Wi-Fi"), a Wavelog client (radio status, QSY,
-QSO upload with a RAM queue; done, see "Wavelog (instead of WaveLogGate)"), Ethernet (W5500) and a Wi-Fi access-point fallback for portable use,
-and an on-device FT8 decoder. See the project plan for details.
-
----
-
-The upstream README follows.
-
 | Supported Targets | ESP32-S3 |
 | ----------------- | -------- |
 
@@ -332,6 +276,30 @@ If your module is different, change the following.
 
 > The partition table is [`partitions.csv`](partitions.csv): two 4 MB app slots and an 8 MB data partition for a 16 MB flash. For an 8 MB flash, make both app slots 0x300000 (3 MB) and shrink or drop `storage`; for 4 MB, go back to two 0x1A9000 slots and drop `storage` (the app must stay below that size).
 
+## Several listeners
+
+Several browsers (or external players) can receive the audio at once, each in its own format: PCM, Compressed
+(ADPCM) or Opus, at any rate, mixed freely. One USB reader fills a shared ring in PSRAM (1.5 s); every listener
+has its own place in it and its own sender task, so a slow or stalled client loses only its own audio. Opus is
+encoded once per channel mode (mono, stereo) and the packets are shared by all Opus listeners.
+
+The most listeners at once is a build setting, `CONFIG_RX_STREAM_MAX_LISTENERS` (menuconfig → the project's menu;
+default 6, range 1–8). It is only a resource guard: one more gets **503** with `X-Reason: listeners-full` and the
+page shows "The board is full" and tries again every 5 s. Settings → Audio shows "Board: listeners" (how many and
+their codecs, and how many were refused); `/status` has `listeners`, `max_listeners`, `listeners_refused`,
+`listeners_low_ram` and `listener_list`, and `/status?stream=<id>` (the `X-Stream-Id` the stream answered with)
+gives that listener's statistics under `stream`. TX stays single-user.
+
+A new stream is also refused while the board's main DRAM heap (`dram_free` in `/status`) has less than 12 KB free (**503** with
+`X-Reason: low-memory`, counted in `listeners_low_ram`): the audio buffers are in PSRAM, but each connection's
+socket, TLS and Wi-Fi buffers need internal RAM, and below about 8 KB the listeners already playing would start to
+fail. The page waits and asks again, as when the board is full.
+
+One browser plays in at most **4 tabs** at once; a fifth tab says so and waits. A browser keeps only 6
+connections to one host, shared by all its tabs, and each playing tab holds one for its audio: with 6 playing
+tabs, every other request (CAT, `/status`) and the next stream wait forever. For more listeners use other
+browsers or devices. A tab the board refuses (all places taken) asks again after 5 s, then 10, 20, 40 and 60 s.
+
 ## First-time setup and flashing
 
 ### 1. Build and flash
@@ -354,6 +322,22 @@ idf.py -p PORT flash monitor
 - Unplug and replug the cable: the name that disappears and reappears is the ESP32-S3's port.
 - If no port appears, you may need the driver for the board's USB-UART chip (CP210x).
 - To leave `idf.py monitor`, press `Ctrl` + `]`.
+
+#### Building with PlatformIO (optional)
+
+The same project also builds with PlatformIO (`platformio.ini`), for example from Visual Studio Code with the
+PlatformIO extension. It uses the same `CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv` and
+`main/idf_component.yml` as `idf.py`.
+
+1. Open this folder in Visual Studio Code with the PlatformIO extension. The first build installs the pioarduino
+   platform with ESP-IDF 6.1.1 (it takes a while and needs `openssl` on the PATH for the HTTPS certificate).
+2. Build: PlatformIO → esp32s3-n16r8 → Build (or `pio run`).
+3. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
+
+**Hardware note (N16R8 boards):** on ESP32-S3-DevKitC-1-style N16R8 boards the **USB-OTG 5 V solder jumper**
+(often marked `USB-OTG` or `IN-OUT`) must be closed, otherwise the native USB port gives the FTX-1 no VBUS and the
+radio is never detected (the serial log shows no USB device). Plug the FTX-1 into the native USB port and use the
+USB-UART port (CH343 / CP210x) for flashing and the serial menu.
 
 #### Flashing on Windows with a double click
 
