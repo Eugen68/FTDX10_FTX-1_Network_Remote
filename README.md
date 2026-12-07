@@ -437,6 +437,12 @@ S9+60 dB on the rest. A faint red **peak needle**
 follows the needle up, holds the highest point for 1.5 s, then falls back to it; the reading then adds the peak
 (`S5 · pk S9+35dB`). Double-click a meter to hide or show the peak needle (remembered in this browser).
 
+### SWAP, A→B and A←B
+
+**SWAP (A↔B)** (**A / B** on the FTDX10), **A→B (A=B)** and **A←B (B=A)** overwrite a VFO, so they act only on a
+**double click** (a double tap on a phone): a single click or tap does nothing but outline the button in amber
+for half a second, waiting for the second one.
+
 ### Split
 
 **SPLIT** (beside SWAP and A→B) turns split on or off: receive on MAIN, transmit on SUB. It
@@ -492,14 +498,17 @@ mode (on the FTDX10, the VFO the MAIN panel shows; a list kept by an earlier ver
 the small **✕** beside it removes it from the list. The list is kept in this browser. On a phone it sits under
 the meter.
 
-### Settings (⚙ SETTINGS)
+### Settings (⚙)
 
-The controls you set once and rarely change are in the **⚙ SETTINGS** dialog (header), out of the way of the
+The controls you set once and rarely change are in the **Settings** dialog (the ⚙ gear in the header), out of the way of the
 radio's controls. They keep saving as before. Those marked *board* are kept on the board (`/prefs`) and follow
 you to any browser or phone; the others belong to the computer or phone you use (its sound devices, its
 link) and are kept in that browser:
 
-- **Page:** the VFO display font (*board*), **Reset UI settings**.
+- **Page:** **Full screen (this browser)**, the VFO display font (*board*), **Reset UI settings**. Full screen hides
+  the phone's status bar and its navigation bar (the three buttons); a swipe from the edge of the screen shows them
+  for a moment. A browser enters full screen only on a tap, so after a reload or a return from another app the page
+  goes back to it on the next tap. iPhone Safari has no full screen for a web page, so the option is not shown there.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
   Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
   wait for data, the cushion, the playout engine with its cuts, catch-ups and slow-downs, the received rate, this device's audio clock and output
@@ -525,6 +534,10 @@ link) and are kept in that browser:
   the full JSON.
 
 The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
+header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
+lights on one line, the buttons on the next. In a narrow
+PC window the buttons go under the title. On a PC the buttons sit on the right, on the title's line (the build line
+under the title), and stay on the right when a narrow window puts them under it. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
@@ -1539,6 +1552,7 @@ A macro button's tooltip shows its text with these filled in where they are know
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
 - **STOP** empties the board's queue and raises the keying line at once.
+- On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
 - The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
   left, elements that arrived late, and SWR. A refusal from the board (BK-IN off, not in CW, PC KEYING OFF, …)
@@ -1609,7 +1623,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
-- **📱 MOBILE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
+- **MOBILE MODE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
   It sets the receive audio to 16 kHz, Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
   (on 4G single chunks came up to 0.25 s late; 8 KB/s on one receiver), asks the ACC scope for
   5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
@@ -1656,7 +1670,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 - `trx-remote.local` does not open: check that it is on the same LAN / subnet, and try opening the IP address from the log directly.
 - The browser refuses the connection: check that you opened `https://`, not `http://`.
 - The device is not recognized: it may not be UAC 1.0, or a hub may not supply enough power.
-- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and press the **A→B (A=B)** button to set the frequencies again.
+- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and double-click the **A→B (A=B)** button to set the frequencies again.
 
 ## Source layout
 
