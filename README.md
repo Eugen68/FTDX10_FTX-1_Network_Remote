@@ -574,6 +574,8 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
 - The page's **A / B** button (where the FTX-1 has SWAP) swaps VFO-A and VFO-B (CAT `SV`), so you hear the
   other frequency at once and VFO-A, which remote PTT uses, takes it. (CAT `VS` would move the display to
   VFO-B but leave the receiver on VFO-A's frequency.) The page also follows the radio's own **A/B** key.
+- On a PC every slider also moves with the **mouse wheel**: one notch is one step (up = more), the same as a drag;
+  the page does not scroll while the pointer is on a slider.
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
   with the active one framed in green. There is no separate VFO-B card on the FTDX10: **TX & RX SETTINGS** sits in
