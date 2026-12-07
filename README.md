@@ -5,7 +5,7 @@
 
 *Built for hams by a lazy ham*
 
-![FTDX10 / FTX-1 Network Remote web interface with VFO controls, S-meter, ACC spectrum and waterfall, and FT8 decoder](docs/network-remote-screenshot.png)
+![FTDX10 / FTX-1 Network Remote in a PC browser with an FTDX10: VFO controls, the S-meter, VFO-A and VFO-B, and the radio's own spectrum and waterfall from the ACC socket](docs/network-remote-screenshot.jpg)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
 You'd like to know, but getting up and walking to the shack, let alone settling in front of the radio, feels like too much effort.
@@ -795,6 +795,9 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   `/status` there is one line about the board (with its server's unused stack). Use it only on a trusted
   network. Off, it costs nothing; on but not opened, its server takes about 4 KB of internal RAM (a 3 KB task
   stack) and two sockets.
+
+  ![The ACC Scope page: the FTDX10's spectrum and waterfall over a 20 kHz span on 80 m, beside the audio scope (AF-FFT)](docs/acc-scope-page.jpg)
+
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
