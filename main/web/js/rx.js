@@ -329,6 +329,12 @@ function listenersFullDelay() {
 }
 const streamCodecSel = document.getElementById('streamCodecSel');
 try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
+// The stream format beside LATENCY: while no stream plays it shows the rate and codec selected (the page used to
+// say 48.0 kHz there until the first Play, whatever was selected); a playing stream shows what the board sends
+function scopeRateIdle() {
+  document.getElementById('scopeRateText').textContent = (Number(streamRateSel.value) / 1000).toFixed(1) + ' kHz ' +
+    ({ adpcm: 'ADPCM', opus: 'Opus', opus2: 'Opus stereo' }[streamCodecSel.value] || 'PCM');
+}
 // Opus needs the browser's own decoder (WebCodecs): the choice is offered only where it exists. If decoding fails
 // during a stream, this page goes on with the ADPCM stream until it is reloaded.
 let opusFailed = false;
@@ -359,11 +365,14 @@ Promise.all([opusSupported(), boardOpus]).then(([browserOk, boardOk]) => {
 streamCodecSel.addEventListener('change', () => {
   try { localStorage.setItem(STREAM_CODEC_KEY, streamCodecSel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // the format is chosen when the stream starts
+  else scopeRateIdle();
 });
 streamRateSel.addEventListener('change', () => {
   try { localStorage.setItem(STREAM_RATE_KEY, streamRateSel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // a new rate needs a new stream and a new AudioContext
+  else scopeRateIdle();
 });
+scopeRateIdle();
 
 // Receive playout engine (workers/rx_player_worklet.js): one per stream, the previous one is stopped.
 // Null when this browser cannot run it (no AudioWorklet, or the module fails): start() then schedules buffers.
@@ -757,6 +766,7 @@ function stop() {
   btnPlay.textContent = 'POWER / PLAY';
   btnPlay.classList.remove('running');
   ledRx.classList.remove('on-green');
+  scopeRateIdle();
 }
 
 btnPlay.addEventListener('click', () => { if (abort) stop(); else start(); });

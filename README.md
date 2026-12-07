@@ -60,15 +60,15 @@ The upstream README follows.
 
 *Built for hams by a lazy ham*
 
-![FTDX10 / FTX-1 Network Remote web interface with VFO controls, S-meter, ACC spectrum and waterfall, and FT8 decoder](docs/network-remote-screenshot.png)
+![FTDX10 / FTX-1 Network Remote in a PC browser with an FTDX10: VFO controls, the S-meter, VFO-A and VFO-B, and the radio's own spectrum and waterfall from the ACC socket](docs/network-remote-screenshot.jpg)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
 You'd like to know, but getting up and walking to the shack, let alone settling in front of the radio, feels like too much effort.
 
-This is built for exactly those moments. The rig stays where it is. From anywhere in the house, a PC or Mac with a browser is all you need to change frequency and mode, listen to the receive audio, read the S-meter, and even watch FT8 decodes scroll by.
+This is built for exactly those moments. The rig stays where it is. From anywhere in the house, a PC, Mac, tablet or phone with a browser is all you need to change frequency and mode, listen to the receive audio, read the S-meter, and even watch FT8 decodes scroll by.
 Do it from the sofa, or next to your after-dinner coffee. For the gloriously lazy ham, it is the right tool.
 
-The firmware starts in receive-only mode. Remote push-to-talk is available on the FTX-1 and FTDX10 after it is enabled in the serial menu. See [Transmit](#transmit).
+The firmware starts in receive-only mode. Remote transmit (voice, FT8, TUNE and the CW keyer) is available on the FTX-1 and FTDX10 after it is enabled in the serial menu. See [Transmit](#transmit).
 
 ## Contents
 
@@ -111,12 +111,13 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 
 - **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, ADPCM at a quarter of the data, or Opus at about a twentieth, for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
 - **Control and status**: through the radio's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
-- **FT8**: the received audio is decoded inside the browser.
+- **FT8**: the received audio is decoded inside the browser; with transmit enabled, FT8 QSOs from a click on a CQ or with Auto seq, logged on the board as ADIF and sent to Log4OM over UDP (see [Automatic FT8 QSO](#automatic-ft8-qso-auto-seq) and [FT8 QSO log](#ft8-qso-log-adif)).
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
 - **RTTY**: 45.45 baud / 170 Hz RTTY is decoded inside the browser by the DeepRTTY neural decoder (see "RTTY decoder").
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
-- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE, behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit)).
-- **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only.
+- **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
+- **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only; Yaesu CAT **full access** (serial menu `f`, off by default) passes every command, TX included (see [OmniRig](#omnirig-sdruno-cw-skimmer--over-wi-fi-yaesu-cat-over-tcp)).
+- **Phone and tablet**: a one-column layout, the audio kept playing with the screen off, and **Mobile mode** for mobile data (about 15 KB/s instead of 35).
 
 All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). No dedicated software is required.
 
@@ -126,7 +127,7 @@ FTX-1 / FTDX10
  └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / Opus / WAV)
                                                ├─ FT8, CW (DeepCW), RTTY (DeepRTTY) decoders in the browser
                                                ├─ CAT control (frequency, mode, filters, tuner, ...)
-                                               ├─ Transmit: browser microphone, FT8, TUNE (when enabled)
+                                               ├─ Transmit: browser microphone, FT8, TUNE, CW keyer (when enabled)
                                                ├─ Hamlib rigctl / Yaesu CAT over TCP (when enabled)
                                                └─ OTA firmware update
 ```
@@ -496,6 +497,12 @@ S9+60 dB on the rest. A faint red **peak needle**
 follows the needle up, holds the highest point for 1.5 s, then falls back to it; the reading then adds the peak
 (`S5 · pk S9+35dB`). Double-click a meter to hide or show the peak needle (remembered in this browser).
 
+### SWAP, A→B and A←B
+
+**SWAP (A↔B)** (**A / B** on the FTDX10), **A→B (A=B)** and **A←B (B=A)** overwrite a VFO, so they act only on a
+**double click** (a double tap on a phone): a single click or tap does nothing but outline the button in amber
+for half a second, waiting for the second one.
+
 ### Split
 
 **SPLIT** (beside SWAP and A→B) turns split on or off: receive on MAIN, transmit on SUB. It
@@ -551,22 +558,27 @@ mode (on the FTDX10, the VFO the MAIN panel shows; a list kept by an earlier ver
 the small **✕** beside it removes it from the list. The list is kept in this browser. On a phone it sits under
 the meter.
 
-### Settings (⚙ SETTINGS)
+### Settings (⚙)
 
-The controls you set once and rarely change are in the **⚙ SETTINGS** dialog (header), out of the way of the
+The controls you set once and rarely change are in the **Settings** dialog (the ⚙ gear in the header), out of the way of the
 radio's controls. They keep saving as before. Those marked *board* are kept on the board (`/prefs`) and follow
 you to any browser or phone; the others belong to the computer or phone you use (its sound devices, its
 link) and are kept in that browser:
 
-- **Page:** the VFO display font (*board*), **Reset UI settings**.
+- **Page:** **Full screen (this browser)**, the VFO display font (*board*), **Reset UI settings**. Full screen hides
+  the phone's status bar and its navigation bar (the three buttons); a swipe from the edge of the screen shows them
+  for a moment. A browser enters full screen only on a tap, so after a reload or a return from another app the page
+  goes back to it on the next tap. iPhone Safari has no full screen for a web page, so the option is not shown there.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
   Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
   wait for data, the cushion, the playout engine with its cuts, catch-ups and slow-downs, the received rate, this device's audio clock and output
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
-- **FT8:** My call and My grid (*board*). My call is also the one the CW and RTTY decoders leave out of their
-  call scores (they had a field of their own before).
+- **Station** (named FT8 before): My call, My grid and QTH (*board*). My call is used by FT8, by the CW keyer macros
+  (`{mycall}`) and by the CW and RTTY decoders, which leave My call out of their call scores (they had a field of
+  their own before). My grid takes 4 or 6 characters (KN27 or KN27OK): FT8 messages send the first 4, the ADIF log
+  keeps all 6 (MY_GRIDSQUARE). QTH is free text (up to 19 characters) for the CW keyer macros (`{qth}`).
 - **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
@@ -584,6 +596,10 @@ link) and are kept in that browser:
   the full JSON.
 
 The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
+header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
+lights on one line, the buttons on the next. In a narrow
+PC window the buttons go under the title. On a PC the buttons sit on the right, on the title's line (the build line
+under the title), and stay on the right when a narrow window puts them under it. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
@@ -615,6 +631,8 @@ Under FRONT END, each receiver has two more boxes, read the same way:
 
 - **ROOF** (FTDX10 only, at the top; the FTX-1 has no roofing filter command): the roofing filter, 12 kHz,
   3 kHz, 500 Hz or 300 Hz (CAT `RF`). 300 Hz needs the optional filter; the list always shows what the radio reports.
+  After you move **WIDTH**, ROOF shows no filter (it no longer matches the width) until you pick one or the radio's
+  filter changes; picking any filter, the one already shown too, sends it again.
 - **WIDTH**: the receiver filter width (CAT `SH`), in the steps of the radio's bandwidth chart for the mode,
   shown in Hz. SSB has 23 steps from 300 Hz to 4 kHz; CW, RTTY, DATA and PSK 21 steps from 50 Hz to 4 kHz.
   AM and FM have fixed widths: the slider is greyed out and shows `fixed`. `default` means the radio uses
@@ -633,6 +651,8 @@ The FTDX10 has one receiver and two VFOs, and its **A/B** key selects the VFO it
 - The page's **A / B** button (where the FTX-1 has SWAP) swaps VFO-A and VFO-B (CAT `SV`), so you hear the
   other frequency at once and VFO-A, which remote PTT uses, takes it. (CAT `VS` would move the display to
   VFO-B but leave the receiver on VFO-A's frequency.) The page also follows the radio's own **A/B** key.
+- On a PC every slider also moves with the **mouse wheel**: one notch is one step (up = more), the same as a drag;
+  the page does not scroll while the pointer is on a slider.
 - The left panel always shows and changes the **active** VFO: band, mode, dial, arrows, step, ZIN and direct entry.
   It turns green and reads **VFO-B (A/B)** while VFO-B is active. The screen keeps VFO-A above and VFO-B below,
   with the active one framed in green. There is no separate VFO-B card on the FTDX10: **TX & RX SETTINGS** sits in
@@ -888,6 +908,7 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
 - `GET /scope.bin` streams the rows (`?fps=1-25`). In the page, the MAIN scope has a **waterfall source** selector:
   **Auto** (the ACC scope when its data arrives, otherwise the audio scope), **Audio**, **ACC**. Click or tap on the
   ACC waterfall to tune MAIN there. The display scale follows the noise floor and the strongest signals.
+  **WF BASE**, under each scope, draws the weakest levels black; it starts at 0 on every page load and is not saved.
   On a computer the stream stays open while the page is hidden or covered by another window, so the waterfall
   goes on at once when you come back (on a phone it closes in the background).
 - **ACC Scope page on its own port** (serial menu `a`, off by default): `http://<board>:8081/` (the port can be
@@ -899,13 +920,16 @@ Plug and unplug only with the radio's power supply off. Read that project's `doc
   `/status` there is one line about the board (with its server's unused stack). Use it only on a trusted
   network. Off, it costs nothing; on but not opened, its server takes about 4 KB of internal RAM (a 3 KB task
   stack) and two sockets.
+
+  ![The ACC Scope page: the FTDX10's spectrum and waterfall over a 20 kHz span on 80 m, beside the audio scope (AF-FFT)](docs/acc-scope-page.jpg)
+
 - Two small see-through arrows **◀ ▶** sit on the left and right edges of every scope (audio MAIN / SUB and
   ACC). Each press moves that receiver by its **STEP** (10 Hz, 100 Hz, …, as the ◀ ▶ buttons by the
   frequency); held, they repeat. They cover only a narrow strip at each edge, so a click elsewhere still tunes.
 - While the ACC scope is shown, a **SPAN** selector (1 kHz – 1 MHz) in the MAIN scope header sets the radio's scope
   span over CAT (`SS05…`); it shows the span the radio reports in its scope data, so it also follows the radio's own knob.
   Beside it, a **LEVEL** slider (−30 to +30 dB in 0.5 dB steps) sets the radio's scope LEVEL (`SS04…`) and shows
-  the radio's value; about +20 suits the page. Placement (Center / Cursor / Fix) is set on the radio.
+  the radio's value; about +20 suits the page. A double click on it sets 0 dB. Placement (Center / Cursor / Fix) is set on the radio.
 
 ## Pseudo squelch (in the browser)
 
@@ -1145,6 +1169,7 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
     all of the page's audio processing runs on one audio thread of the browser, and two `VOICE` models can need more
     than all of it on a slower PC, which stops the audio (it sounds like a mute).
   - **Strength**: how much of the cleaned audio is heard, the rest being the original (100 % = fully cleaned).
+    It starts at 70 %; the value you choose is kept in this browser.
 - The button is green while it works, amber while the model loads, red on an error (the original audio is
   played then; the reason is in the DSP panel).
 - It adds about 0.1 s of delay to what you hear.
@@ -1284,6 +1309,8 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
 - The browser does not build CAT commands. `POST /cat` accepts only the JSON keys `target` / `freq` / `mode` / `vol` / `sq` / `notch` / `notch_hz` / `power` / `preamp` / `pa_band` / `att` / `rfg` / `agc` / `nb` / `nb_level` / `dnr` / `dnr_level` / `dnf` / `ifs` / `width` / `roofing` / `scope_span` / `scope_level` / `action`, or `raw` alone (the CAT console, below).
   Unknown keys, duplicate keys, and `cmd` (a raw command) are rejected with 400. `action` is only one of `swap` / `copy_main_to_sub` / `copy_sub_to_main` / `split_on` / `split_off`.
 - Commands sent from the ESP32 to the radio use an allow list (`ID` `SV` `AB` `BA` `AI` `RI` `RM` `BY` `TX` `PS` `FA` `FB` `MD` `AG` `SQ` `BP` `PA` `RA` `RG` `GT` `NB` `NL` `NR` `RL` `BC` `IS` `SH` `RF` `SS` `PC` `EX` `ZI`), checked against the profile of the connected radio.
+- **STEP** (each receiver) goes back to the mode's default on every mode change, on the page or on the radio:
+  CW 10 Hz, SSB and DATA 100 Hz, AM 1 kHz, FM 12.5 kHz. A step chosen by hand holds until the mode changes.
 - **ZIN**, next to STEP on each receiver, sends CW AUTO ZERO IN (`ZI0;` MAIN, `ZI1;` SUB): the radio tunes that receiver onto the CW signal, as its own ZIN key does. It is enabled only while that receiver is in CW (CW-U / CW-L). The FTDX10 has one receiver, so only `ZI0;` is allowed there, whichever VFO is active. ZI is set only and cannot key the radio.
   For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
   Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio, the TX setting and a configured TX password. The allow-list always permits `TX0;` to release PTT.
@@ -1632,6 +1659,72 @@ the new log, never a broken one. If the log changed meanwhile (another browser),
 the list reloads.
 
 
+### CW keyer (board side)
+
+The page's CW keyer (paddles and macros, below) keys the radio through the **DTR or
+RTS line of the radio's Standard COM Port**, the second port of the radio's USB serial chip. The page's keyer times each
+element (dot or dash) and sends whole elements over the authenticated TX WebSocket; the board plays them 200 ms
+(100–450 ms) after the first one arrives, so Wi-Fi or mobile network jitter below that delay does not change the
+sent CW. It needs, on the radio:
+
+| Radio | Menu | Setting |
+| --- | --- | --- |
+| FTDX10 | **PC KEYING** (CW SETTING, `EX020116`) | **DTR** or **RTS** |
+| FTX-1 | **PC KEYING** (CW SETTING, `EX020114`) | **DTR** or **RTS** |
+| both | **BK-IN** | **ON** (semi break-in: the line keys the radio, no `TX1;`) |
+| both | MAIN mode (SUB when it transmits) | **CW-U** or **CW-L** |
+
+The board only reads these (`EX` read and `BI;`); it never changes them. With TX enabled in the serial menu it
+opens the Standard COM Port (interface 1 of the radio's CP2105 USB serial chip, the same USB device as the CAT
+port on interface 0) and keeps DTR and RTS low. It drives that port with USB control requests only (enable, DTR,
+RTS), through the device already open for CAT, without reading it: the ESP32-S3 has no USB host channels left to
+open the port's data endpoints next to the radio's audio and CAT. On the FTDX10, keep
+in mind the warning above: with PC KEYING on DTR / RTS, unplugging or plugging the radio's USB cable can key the
+radio briefly. Set PC KEYING back to OFF when the keyer is not used.
+
+Every over is a TX session, opened by its first element (TX password, TX enabled) and closed 1 s after its last
+element, with TX0 and the RX confirmation as for PTT. Every TX stop applies and **first raises the line and empties
+the queue**: heartbeat lost, the TX time limit (per over), the WebSocket closed, SWR above the limit or rising,
+SWR / power readings missing, CAT or USB lost, mode no longer CW. PC KEYING and BK-IN are read every 5 s
+between overs and checked when an over starts. A key-down
+longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
+TX time left or than 512 elements.
+
+### CW keyer panel (paddles and macros)
+
+Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
+board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
+Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
+middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
+(200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
+M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH (both Settings → Station)
+and `{rig}` the radio. A prosign in angle brackets, in a macro or the free text (`<AR>`, `<SK>`, `<BT>`, `<KN>`, or
+any letters such as `<SOS>`), is sent as one character: its letters run together, without the letter space.
+A macro button's tooltip shows its text with these filled in where they are known.
+
+```
+[ M1 ] [ M2 ] [ M3 ] [ M4 ]
+[    DIT     ] [    DAH    ]
+[ M5 ] [ M6 ] [ M7 ] [ M8 ]
+[ free text ........ ][SEND]
+[ ] Training  [STOP]  [-] 20 WPM [+]  To [     ]
+```
+
+- Transmitting needs **Authorize TX** in the TX panel (TX password), as voice and FT8 do. **Training** runs the
+  keyer, macros and sidetone without transmitting.
+- Paddles: touch (several fingers for a squeeze), the mouse, or **Ctrl left / Ctrl right** on a PC (USB paddle
+  adapters send these). Touching a paddle during a macro stops the macro.
+- The on-screen paddles show by default on a touch screen (phone, tablet) and are hidden on a PC, where Ctrl left /
+  Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
+  in that browser only.
+- **STOP** empties the board's queue and raises the keying line at once.
+- On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
+- The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.
+- The panel's title shows PC KEYING and BK-IN as read from the radio, and while keying the line, the TX time
+  left, elements that arrived late, and SWR. A refusal from the board (BK-IN off, not in CW, PC KEYING OFF, …)
+  is shown under the panel and stops a macro.
+
 ## Input validation and build settings
 
 - The request body length, the JSON, and the USB audio format (channels, sample size, sample rate) are validated, and values outside the limits are rejected.
@@ -1682,6 +1775,8 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 
 ### Audio and connection
 
+- Beside LATENCY the page shows the receive audio format: while it plays, what the board sends (for example
+  `16.0 kHz 1ch ADPCM`); stopped, the rate and format selected.
 - **LATENCY → Auto** (the default): the page measures how irregularly the audio arrived over the last 20 s and
   sets its cushion from that, 0.15 to 2 s: small on a steady Wi-Fi, larger on a VPN that stutters; it grows at
   once and shrinks slowly. Low / Normal / Safe keep fixed ranges. After a gap the audio restarts with a 5 ms rise
@@ -1713,7 +1808,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel
   mode however many listeners use Opus, and takes several ms of the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
   RTTY and CW decoding on your band before relying on it.
-- **📱 MOBILE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
+- **MOBILE MODE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
   It sets the receive audio to 16 kHz, Opus (MAIN only, about 3 KB/s) where the browser decodes it, else Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
   (on 4G single chunks came up to 0.25 s late; 8 KB/s on one receiver), asks the ACC scope for
   5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
@@ -1760,7 +1855,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
 - `trx-remote.local` does not open: check that it is on the same LAN / subnet, and try opening the IP address from the log directly.
 - The browser refuses the connection: check that you opened `https://`, not `http://`.
 - The device is not recognized: it may not be UAC 1.0, or a hub may not supply enough power.
-- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and press the **A→B (A=B)** button to set the frequencies again.
+- The scope (waterfall) does not match the frequency shown for VFO A / VFO B: this rarely happens. Please be kind to the rig and double-click the **A→B (A=B)** button to set the frequencies again.
 
 ## Source layout
 

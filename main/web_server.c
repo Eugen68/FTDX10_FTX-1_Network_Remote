@@ -44,6 +44,9 @@
 #include "app_config.h"
 #include "tx.h"
 #include "tx_voice.h"
+#include "cw_key.h"
+#include "cw_sched.h"
+#include "cw_cfg.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
 #include "lwip/sockets.h"
@@ -1676,10 +1679,10 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
     const esp_err_t err = cat_tune_start(-1);
     if (err == ESP_OK) return httpd_resp_sendstr(req, "{\"ok\":true}");
     httpd_resp_set_status(req, "409 Conflict");
-    if (err == ESP_ERR_INVALID_SIZE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuner: HF/50 MHz only\"}");
-    if (err == ESP_ERR_NOT_SUPPORTED) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"ATAS is not supported\"}");
-    if (err == ESP_ERR_INVALID_STATE) return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"tuning or radio unavailable\"}");
-    return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"TUNE failed\"}");
+    const char *why = cat_tune_why();   // fixed ASCII strings, no JSON escaping needed
+    char body[96];
+    snprintf(body, sizeof(body), "{\"ok\":false,\"error\":\"%s\"}", why[0] ? why : "TUNE failed");
+    return httpd_resp_sendstr(req, body);
 }
 
 static esp_err_t antenna_post_handler(httpd_req_t *req)
@@ -2155,6 +2158,44 @@ static esp_err_t tx_ws_pre_handshake(httpd_req_t *req)
     return ESP_OK;
 }
 
+/** The TX JSON status sent after each control message (and the first frame of each CW burst) */
+static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session, const char *error)
+{
+    const tx_state_t state = tx_get_state();
+    cat_state_t cat;
+    cat_get_state(&cat);
+    const char *tx_vfo = cat.tx_vfo == CAT_TX_VFO_MAIN ? "main" :
+                         cat.tx_vfo == CAT_TX_VFO_SUB ? "sub" : "";
+    const char *phase = state.phase == TX_KEYED ? "KEYED" : state.phase == TX_ARMED ? "ARMED" : "IDLE";
+    const ft8_tx_status_t ft8 = ft8_tx_status(session ? session->owner : 0);
+    const cw_key_status_t cw = cw_key_status(session ? session->owner : 0);
+    static const char *const cw_menu[] = {"OFF", "RTS", "DTR"};
+    char json[1024], reason[32];
+    const int n = snprintf(json, sizeof(json),
+                           "{\"t\":\"tx\",\"state\":\"%s\",\"left_s\":%u,\"reason\":\"%s\","
+                           "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
+                           "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
+                           "\"alc_raw\":%u,\"alc_valid\":%s, "
+                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\","
+                           "\"cw\":%s,\"cw_line\":\"%s\",\"cw_delay_ms\":%u,\"cw_late\":%u,\"cw_queued\":%u,"
+                           "\"cw_port\":%s,\"cw_port_why\":\"%s\",\"cw_menu\":\"%s\",\"bk_in\":%d}",
+                           phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
+                           state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
+                           usb_audio_rx_paused() ? "true" : "false", tx_vfo,
+                           session ? "true" : "false", session && state.owner == session->owner ? "true" : "false",
+                           error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
+                           state.alc_raw, state.alc_valid ? "true" : "false",
+                           ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
+                           ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock,
+                           cw.open ? "true" : "false", cw.line, cw.delay_ms, cw.late, cw.queued,
+                           cat.cw_port ? "true" : "false", cat.cw_port_why, cat.cw_line >= 0 ? cw_menu[cat.cw_line] : "", cat.bk_in);
+    if (n < 0 || (size_t)n >= sizeof(json)) {
+        return ESP_FAIL;
+    }
+    httpd_ws_frame_t frame = {.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)json, .len = n};
+    return httpd_ws_send_frame(req, &frame);
+}
+
 static esp_err_t tx_ws_handler(httpd_req_t *req)
 {
     static uint32_t next_owner;
@@ -2165,11 +2206,19 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     httpd_ws_frame_t frame = {0};
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
+    _Static_assert(sizeof(input) >= CW_FRAME_MAX_BYTES, "a CW keyer frame fits the input buffer");
     if (frame.type == HTTPD_WS_TYPE_BINARY) {
-        if (!session || !frame.final || !tx_voice_packet_size_valid(frame.len)) return ESP_FAIL;
+        if (!session || !frame.final || frame.len == 0 ||
+            (!tx_voice_packet_size_valid(frame.len) && frame.len > CW_FRAME_MAX_BYTES)) return ESP_FAIL;
         frame.payload = input;
         if (httpd_ws_recv_frame(req, &frame, frame.len) != ESP_OK) return ESP_FAIL;
-        if (!tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;
+        if (input[0] == CW_FRAME_TYPE) {
+            // CW keyer elements: refusals go back in the TX status, the connection stays
+            const char *refusal = cw_key_submit(session->owner, input, frame.len);
+            if (!refusal && !(input[1] & CW_FLAG_FIRST)) return ESP_OK;   // one status per burst start
+            return send_tx_status(req, session, refusal ? refusal : "");
+        }
+        if (!tx_voice_packet_size_valid(frame.len) || !tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;
         // A burst of pending TLS records can keep httpd continuously runnable.
         // Block for one tick so lower priority tasks, including IDLE0, can run.
         vTaskDelay(1);
@@ -2250,33 +2299,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         error = refused.reason[0] ? refused.reason : "PTT unavailable";
     }
 
-    const tx_state_t state = tx_get_state();
-    cat_state_t cat;
-    cat_get_state(&cat);
-    const char *tx_vfo = cat.tx_vfo == CAT_TX_VFO_MAIN ? "main" :
-                         cat.tx_vfo == CAT_TX_VFO_SUB ? "sub" : "";
-    const char *phase = state.phase == TX_KEYED ? "KEYED" : state.phase == TX_ARMED ? "ARMED" : "IDLE";
-    const ft8_tx_status_t ft8 = ft8_tx_status(session ? session->owner : 0);
-    char json[768], reason[32];
-    const int n = snprintf(json, sizeof(json),
-                           "{\"t\":\"tx\",\"state\":\"%s\",\"left_s\":%u,\"reason\":\"%s\","
-                           "\"on_air\":%s,\"stopping\":%s,\"rx_confirmed\":%s,\"rx_paused\":%s,\"tx_vfo\":\"%s\",\"auth\":%s,\"owner\":%s,\"error\":\"%s\","
-                           "\"swr_x100\":%u,\"swr_raw\":%u,\"po_raw\":%u,\"po_valid\":%s,"
-                           "\"alc_raw\":%u,\"alc_valid\":%s, "
-                           "\"ft8_owned\":%s,\"ft8_preparing\":%s,\"ft8_stale\":%s,\"ft8_sent\":%u,\"ft8_reason\":\"%s\",\"ft8_clock\":\"%s\"}",
-                           phase, state.left_s, tx_reason(&state, reason), state.on_air ? "true" : "false",
-                           state.stopping ? "true" : "false", state.rx_confirmed ? "true" : "false",
-                           usb_audio_rx_paused() ? "true" : "false", tx_vfo,
-                           session ? "true" : "false", session && state.owner == session->owner ? "true" : "false",
-                           error, state.swr, state.swr_raw, state.po_raw, state.po_valid ? "true" : "false",
-                           state.alc_raw, state.alc_valid ? "true" : "false",
-                           ft8.owned ? "true" : "false", ft8.preparing ? "true" : "false",
-                           ft8.stale ? "true" : "false", ft8.sent, ft8.reason, ft8.clock);
-    if (n < 0 || (size_t)n >= sizeof(json)) {
-        return ESP_FAIL;
-    }
-    frame = (httpd_ws_frame_t){.type = HTTPD_WS_TYPE_TEXT, .payload = (uint8_t *)json, .len = n};
-    return httpd_ws_send_frame(req, &frame);
+    return send_tx_status(req, session, error);
 }
 
 static bool token_to_uint(const char *t, uint32_t max, uint32_t *out)
@@ -2600,6 +2623,69 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
         nvs_close(handle);
     }
     return send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+}
+
+#define CW_CFG_NAMESPACE "cw_cfg"
+#define CW_CFG_KEY "cfg"
+
+/* GET /cwcfg: the CW keyer's settings and macros (main/cw_cfg.h), defaults when none are stored */
+static esp_err_t cwcfg_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, false)) return ESP_OK;   // the CW keyer is an operator's tool
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    int n = -1;
+    if (json && cfg) {
+        size_t capacity = CW_CFG_JSON_BYTES;
+        nvs_handle_t handle;
+        bool stored = false;
+        if (nvs_open(CW_CFG_NAMESPACE, NVS_READONLY, &handle) == ESP_OK) {
+            stored = nvs_get_str(handle, CW_CFG_KEY, json, &capacity) == ESP_OK;
+            nvs_close(handle);
+        }
+        if (!stored || !cw_cfg_parse(json, cfg)) cw_cfg_defaults(cfg);
+        n = cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES);
+    }
+    const esp_err_t err = json ? send_json(req, json, n, CW_CFG_JSON_BYTES) : httpd_resp_send_500(req);
+    free(cfg);
+    free(json);
+    return err;
+}
+
+/* POST /cwcfg: the whole settings object, checked, stored normalized in its own NVS entry */
+static esp_err_t cwcfg_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
+    web_auth_set_common_headers(req);
+    if (req->content_len >= CW_CFG_JSON_BYTES) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return httpd_resp_send_err(req, HTTPD_413_CONTENT_TOO_LARGE, "Request body is too large");
+    }
+    char *json = malloc(CW_CFG_JSON_BYTES);
+    cw_cfg_t *cfg = malloc(sizeof(*cfg));
+    esp_err_t result;
+    if (!json || !cfg) {
+        result = httpd_resp_send_500(req);
+    } else if (!content_type_is_json(req) || !read_body(req, json, CW_CFG_JSON_BYTES)) {
+        httpd_resp_set_hdr(req, "Connection", "close");
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid JSON body");
+    } else if (!cw_cfg_parse(json, cfg) || cw_cfg_format(cfg, json, CW_CFG_JSON_BYTES) < 0) {
+        result = httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Invalid CW keyer setting");
+    } else if (flash_write_would_disturb_tx()) {
+        result = send_tx_busy(req);
+    } else {
+        nvs_handle_t handle;
+        esp_err_t err = nvs_open(CW_CFG_NAMESPACE, NVS_READWRITE, &handle);
+        if (err == ESP_OK) {
+            err = nvs_set_str(handle, CW_CFG_KEY, json);
+            if (err == ESP_OK) err = nvs_commit(handle);
+            nvs_close(handle);
+        }
+        result = send_json(req, "{}", err == ESP_OK ? 2 : -1, 3);
+    }
+    free(cfg);
+    free(json);
+    return result;
 }
 
 static esp_err_t send_log_stats(httpd_req_t *req)
@@ -3388,9 +3474,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below plus /ota, the 6 of web_auth (login, logout, me, users) and the 4 of Wavelog; a route over
-    // the limit is not registered and the server does not start
-    config.httpd.max_uri_handlers = 39;
+    // The routes below (30), /ota, the 6 of web_auth (login, logout, me, users), the 4 of Wavelog and one
+    // spare; a route over the limit is not registered and the server does not start
+    config.httpd.max_uri_handlers = 42;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -3420,6 +3506,8 @@ esp_err_t web_server_start(void)
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
+        {.uri = "/cwcfg",      .method = HTTP_GET,  .handler = cwcfg_get_handler},
+        {.uri = "/cwcfg",      .method = HTTP_POST, .handler = cwcfg_post_handler},
         {.uri = "/syslog",     .method = HTTP_GET,  .handler = syslog_handler},
         {.uri = "/syscmd",     .method = HTTP_POST, .handler = syscmd_handler},
         {.uri = "/catlog",     .method = HTTP_GET,  .handler = catlog_handler},
