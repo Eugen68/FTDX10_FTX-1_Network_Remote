@@ -12,7 +12,8 @@ const SETTINGS_ITEMS = {
   audio: [() => document.getElementById('streamRateSel')?.closest('label'), () => document.getElementById('audioOutPanel'),
           () => document.getElementById('latencySel')?.closest('label')],
   ft8: [() => document.getElementById('ft8TxCall')?.closest('label'), () => document.getElementById('ft8TxGrid')?.closest('label'),
-        () => document.getElementById('stationQth')?.closest('label')],
+        () => document.getElementById('stationQth')?.closest('label'),
+        () => document.getElementById('stationName')?.closest('label')],
   tx: [() => document.getElementById('micInSel')?.closest('label'), () => document.getElementById('txPttKey')?.closest('label'),
        () => document.getElementById('txMicAdpcm')?.closest('label'), () => document.getElementById('txMicOptions')],
 };

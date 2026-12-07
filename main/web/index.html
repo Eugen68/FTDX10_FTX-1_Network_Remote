@@ -69,8 +69,9 @@
     </div>
     <div class="settings-pane" data-pane="audio" role="tabpanel" hidden></div>
     <div class="settings-pane" data-pane="ft8" role="tabpanel" hidden>
-      <label class="settings-item" title="Your location in words, for the CW keyer macros ({qth}). Kept on the board">QTH <input id="stationQth" maxlength="19" size="16" autocomplete="off" spellcheck="false"></label>
-      <p class="settings-note">Used by FT8, the CW and RTTY decoders and the CW keyer macros ({mycall}, {qth}). Kept on the board.</p>
+      <label class="settings-item" title="Your location in words, for the CW keyer macros ({qth}). Kept on the board">QTH <input id="stationQth" maxlength="19" size="16" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+      <label class="settings-item" title="Your name, for the CW keyer macros ({name}). Kept on the board">Name <input id="stationName" maxlength="19" size="16" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+      <p class="settings-note">Used by FT8, the CW and RTTY decoders and the CW keyer macros ({mycall}, {qth}, {name}). Kept on the board, in capital letters.</p>
     </div>
     <div class="settings-pane" data-pane="decoders" role="tabpanel" hidden>
       <p class="settings-intro">Decoders offered in the receivers' DECODER selector (kept on the board):</p>
@@ -104,7 +105,7 @@
           <label>Volume <input name="vol" type="range" min="0" max="100" step="5"></label>
         </div>
         <p class="settings-note">Radio: PC KEYING on DTR or RTS, BK-IN on, mode CW. Macros: {call} = To in the keyer panel (or a call
-          clicked in a decoder), {mycall} = My call, {qth} = QTH (Station tab), {rig} = the radio.</p>
+          clicked in a decoder), {mycall} = My call, {qth} = QTH, {name} = Name (Station tab), {rig} = the radio.</p>
         <div class="cwk-macros-edit">
           <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="M1 title" autocomplete="off">
             <input name="x0" maxlength="120" aria-label="M1 text" autocomplete="off" spellcheck="false"></div>
@@ -586,8 +587,8 @@
           <button type="button" class="ft8-btn" id="ft8TxClear" title="Clear the current QSO: stops the automatic QSO and a message armed for that station (not a CQ), empties the QSO and log fields and puts your CQ back in the message">Clear QSO</button>
           <label title="Automatic QSO, as WSJT-X: after Enable TX (or a click on a CQ) the page sends each next message by itself, stops after 5 tries without an answer, and logs the QSO. Halt stops it">
             <input type="checkbox" id="ft8TxAuto" checked> Auto seq</label>
-          <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7"></label>
-          <label title="4 or 6 characters (KN27 or KN27OK). FT8 messages send the first 4; the log keeps all 6">Grid <input id="ft8TxGrid" maxlength="6" autocomplete="off" size="6"></label>
+          <label>My call <input id="ft8TxCall" maxlength="11" autocomplete="off" size="7" spellcheck="false" autocapitalize="characters"></label>
+          <label title="4 or 6 characters (KN27 or KN27OK). FT8 messages send the first 4; the log keeps all 6">Grid <input id="ft8TxGrid" maxlength="6" autocomplete="off" size="6" spellcheck="false" autocapitalize="characters"></label>
           <span id="ft8TxInfo" role="status"></span>
           <span id="ft8TxNext" role="status" hidden></span>
         </div>
