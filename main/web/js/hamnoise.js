@@ -25,17 +25,16 @@ const HN_PREFS_KEY = 'ftx1.hn';
 const HN_OUTPUT_LATENCY_MS = 45;   // the worklet's output cushion (HamNoise default 90 ms)
 let HN_CDN = 'https://cdn.jsdelivr.net';
 // Per receiver: [MAIN, SUB]
-const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [100, 100] };
+// The strength starts at HN_STRENGTH_START on every page load (the owner's choice); a saved one is not used
+const HN_STRENGTH_START = 70;
+const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [HN_STRENGTH_START, HN_STRENGTH_START] };
 const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite'].includes(m);
-const hnStrengthOk = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
 try {
   const saved = JSON.parse(localStorage.getItem(HN_PREFS_KEY) || '{}');
   if (Array.isArray(saved.on)) hnSettings.on = [saved.on[0] === true, saved.on[1] === true];
   [0, 1].forEach((i) => {
     const m = Array.isArray(saved.model) ? saved.model[i] : saved.model;   // older pages kept one for both
-    const v = Array.isArray(saved.strength) ? saved.strength[i] : saved.strength;
     if (hnModelOk(m)) hnSettings.model[i] = m;
-    if (hnStrengthOk(v)) hnSettings.strength[i] = Math.round(v / 5) * 5;
   });
 } catch (e) {}
 let hnBus = null;                      // { ctx, splitter, ch } while audio plays
