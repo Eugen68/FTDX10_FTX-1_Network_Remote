@@ -505,7 +505,10 @@ radio's controls. They keep saving as before. Those marked *board* are kept on t
 you to any browser or phone; the others belong to the computer or phone you use (its sound devices, its
 link) and are kept in that browser:
 
-- **Page:** the VFO display font (*board*), **Reset UI settings**.
+- **Page:** **Full screen (this browser)**, the VFO display font (*board*), **Reset UI settings**. Full screen hides
+  the phone's status bar and its navigation bar (the three buttons); a swipe from the edge of the screen shows them
+  for a moment. A browser enters full screen only on a tap, so after a reload or a return from another app the page
+  goes back to it on the next tap. iPhone Safari has no full screen for a web page, so the option is not shown there.
 - **Audio:** stream rate and codec (PCM / compressed), audio output device, latency.
   Under them, **Audio statistics** (refreshed every 2 s while the tab is open): gaps, late reads and the longest
   wait for data, the cushion, the playout engine with its cuts, catch-ups and slow-downs, the received rate, this device's audio clock and output
