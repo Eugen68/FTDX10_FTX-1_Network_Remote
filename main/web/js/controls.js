@@ -188,6 +188,9 @@ const fltEls = ['Main', 'Sub'].map(S => ({
 }));
 const fltRoof = document.getElementById('fltRoof');
 const fltRoofBox = document.getElementById('fltRoofBox');
+let fltRoofRadio = -1, fltRoofOpen = false;   // the radio's roofing filter; its list open (below)
+// After a WIDTH move ROOF shows nothing (it no longer matches the width) until a ROOF pick or the radio's own change
+let fltRoofLoose = -1;   // the radio's filter when WIDTH moved; -1 = ROOF shown normally
 
 function fltApply(d) {
   fltEls.forEach((el, i) => {
@@ -206,7 +209,10 @@ function fltApply(d) {
   // FTDX10 roofing filter (the FTX-1 has no RF command: -1, hidden)
   const roof = Number.isInteger(d.roofing) ? d.roofing : -1;
   fltRoofBox.hidden = roof < 0;
-  if (roof > 0 && !nrHeld('roof')) fltRoof.value = String(roof);
+  fltRoofRadio = roof;
+  if (fltRoofLoose >= 0 && roof !== fltRoofLoose) fltRoofLoose = -1;   // changed on the radio: show it
+  if (fltRoofLoose >= 0) { if (!fltRoofOpen) fltRoof.selectedIndex = -1; return; }
+  if (roof > 0 && !nrHeld('roof') && !fltRoofOpen) fltRoof.value = String(roof);
 }
 
 fltEls.forEach((el, i) => {
@@ -214,12 +220,26 @@ fltEls.forEach((el, i) => {
     const code = Number(el.width.value);
     nr.last['w' + i] = Date.now();
     el.val.textContent = fltLabel(flt.chart[i], code);
+    if (!i && !fltRoofBox.hidden && fltRoofRadio > 0) { fltRoofLoose = fltRoofRadio; fltRoof.selectedIndex = -1; }
     clearTimeout(flt.timer[i]);
     // One CAT write per pause while dragging
     flt.timer[i] = setTimeout(() => sendCatCommand({ target: i ? 'sub' : 'main', width: code }), 150);
   });
 });
+// A drop-down sends no change when the filter already shown is picked again; the operator may want it sent again
+// (after the WIDTH slider, for example). So while the list is open nothing is selected, and any pick, the same filter
+// too, is a change that sends RF. Closed without a pick, it shows the radio's filter again (or nothing after a WIDTH move).
+function fltRoofShow() {
+  fltRoofOpen = false;
+  if (fltRoof.selectedIndex < 0 && fltRoofRadio > 0 && fltRoofLoose < 0) fltRoof.value = String(fltRoofRadio);
+}
+fltRoof.addEventListener('pointerdown', () => { fltRoofOpen = true; fltRoof.selectedIndex = -1; });
+fltRoof.addEventListener('blur', fltRoofShow);
+fltRoof.addEventListener('cancel', fltRoofShow);   // the list closed without a pick, where the browser says so
 fltRoof.addEventListener('change', () => {
+  fltRoofOpen = false;
+  if (fltRoof.selectedIndex < 0) return;
+  fltRoofLoose = -1;
   nr.last.roof = Date.now();
   fltRoof.blur();
   sendCatCommand({ target: 'main', roofing: Number(fltRoof.value) });
@@ -410,6 +430,9 @@ function renderPanel() {
   }
 }
 
+// SWAP, A -> B and A <- B act on a double click (onDoubleClick below); their tooltips say so
+const DOUBLE_HINT = ' (double-click or double-tap)';
+
 function renderPanelNow() {
   const single = singleRx(), b = panelB();
   const card = document.querySelector('.main-card');
@@ -420,8 +443,8 @@ function renderPanelNow() {
   const swap = document.getElementById('btnSwapVfo');
   swap.innerHTML = single ? '<span class="vfo-op-icon">&#8645;</span> A / B' : '<span class="vfo-op-icon">&#8596;</span> SWAP (A &#8596; B)';
   // FTDX10: CAT VS moved the display but left the receiver on the old frequency, so A / B swaps the VFOs (SV)
-  swap.title = single ? 'A / B: swap VFO-A and VFO-B (SV). You hear the other frequency, and VFO-A, which remote PTT uses, takes it'
-                      : 'Swap frequency and mode between MAIN and SUB (SV;)';
+  swap.title = (single ? 'A / B: swap VFO-A and VFO-B (SV). You hear the other frequency, and VFO-A, which remote PTT uses, takes it'
+                       : 'Swap frequency and mode between MAIN and SUB (SV;)') + DOUBLE_HINT;
   if (!b) {
     if (panelShownB) {                 // back to VFO-A: repaint the panel with A's mode and step
       panelShownB = false;
@@ -449,7 +472,24 @@ function panelVfoChanged() {
   renderPanel();
 }
 
-document.getElementById('btnSwapVfo').addEventListener('click', () => {
+// SWAP, A -> B and A <- B overwrite a VFO: they act on a double click (a double tap on a phone), a second click
+// within DOUBLE_MS of the first, so a stray click or touch changes nothing. The first click only marks the button.
+const DOUBLE_MS = 500;
+function onDoubleClick(id, fn) {
+  const btn = document.getElementById(id);
+  let first = 0, timer = 0;
+  const disarm = () => { first = 0; clearTimeout(timer); btn.classList.remove('dbl-armed'); };
+  btn.addEventListener('click', () => {
+    const now = performance.now();
+    if (first && now - first <= DOUBLE_MS) { disarm(); fn(); return; }
+    disarm();
+    first = now;
+    btn.classList.add('dbl-armed');
+    timer = setTimeout(disarm, DOUBLE_MS);
+  });
+}
+
+onDoubleClick('btnSwapVfo', () => {
   resetChannelAudio(0);
   resetChannelAudio(1);
   lastUserChangeMain = Date.now();
@@ -467,7 +507,7 @@ document.getElementById('btnSwapVfo').addEventListener('click', () => {
   sendCatCommand({ action: 'swap' });
 });
 
-document.getElementById('btnCopyAtoB').addEventListener('click', () => {
+onDoubleClick('btnCopyAtoB', () => {
   resetChannelAudio(1);
   lastUserChangeSub = Date.now();
   curFreqSub = curFreqMain;
@@ -478,7 +518,7 @@ document.getElementById('btnCopyAtoB').addEventListener('click', () => {
   sendCatCommand({ action: 'copy_main_to_sub' });
 });
 
-document.getElementById('btnCopyBtoA').addEventListener('click', () => {
+onDoubleClick('btnCopyBtoA', () => {
   resetChannelAudio(0);
   lastUserChangeMain = Date.now();
   curFreqMain = curFreqSub;
