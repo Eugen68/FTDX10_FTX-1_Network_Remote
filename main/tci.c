@@ -71,6 +71,7 @@ typedef struct {
     int64_t sensors_next_us;
     int last_dbm;
     bool closing;              // a send failed: closed soon, nothing more is sent to it
+    int64_t opened_us;
 } slot_t;
 
 typedef enum { TCI_TX_NONE, TCI_TX_PTT, TCI_TX_AUDIO, TCI_TX_TUNE } tci_tx_mode_t;
@@ -104,6 +105,12 @@ typedef struct {
     tci_txconv_t txc;
     uint8_t voice[TX_VOICE_FRAME_BYTES];
     uint8_t *bin;              // [TCI_BIN_MAX] a binary message
+    struct {                   // this transmission, logged at its end (what the program sent back)
+        uint64_t asked, got;   // frames asked for (TX_CHRONO) and received in good TX audio blocks
+        uint32_t chronos, blocks, bad, other, last_len, last_bytes, last_rate, last_ch, last_fmt;
+        int64_t first_us, last_us, max_gap_us;
+        unsigned underruns0;
+    } diag;
     portMUX_TYPE stats_lock;
     tci_stats_t stats;
 } tci_ctx_t;
@@ -229,6 +236,7 @@ static slot_t *greet(int fd)
     memset(sl, 0, sizeof(*sl));
     sl->pend = pend;
     sl->fd = fd;
+    sl->opened_us = esp_timer_get_time();
     sl->last_dbm = 1;   // none sent yet
     tci_client_defaults(&sl->cl);
     tci_state_t st;
@@ -376,10 +384,25 @@ static void tx_note(const char *why, bool refused, bool started)
 }
 
 /** The keying client keys no more (it said so, tx.c stopped it, or it is gone): tell it, if it is still there */
+static void tx_diag_log(void)
+{
+    tci_ctx_t *t = s_tci;
+    if (t->tx_mode != TCI_TX_AUDIO) return;
+    ESP_LOGI(TAG, "TX audio: asked %llu frames in %lu chronos; got %lu blocks, %llu frames in %lld ms (largest gap "
+             "%lld ms), %lu refused, %lu other binary; last block %lu Hz, %lu ch, type %lu, length %lu, %lu bytes; "
+             "voice underruns %u",
+             (unsigned long long)t->diag.asked, (unsigned long)t->diag.chronos, (unsigned long)t->diag.blocks,
+             (unsigned long long)t->diag.got, (long long)((t->diag.last_us - t->diag.first_us) / 1000), (long long)(t->diag.max_gap_us / 1000),
+             (unsigned long)t->diag.bad, (unsigned long)t->diag.other, (unsigned long)t->diag.last_rate,
+             (unsigned long)t->diag.last_ch, (unsigned long)t->diag.last_fmt, (unsigned long)t->diag.last_len,
+             (unsigned long)t->diag.last_bytes, tx_voice_stats().underruns - t->diag.underruns0);
+}
+
 static void tx_forget(const char *why)
 {
     tci_ctx_t *t = s_tci;
     if (t->tx_slot < 0) return;
+    tx_diag_log();
     slot_t *sl = &t->slot[t->tx_slot];
     const tci_tx_mode_t mode = t->tx_mode;
     t->tx_slot = -1;
@@ -423,6 +446,8 @@ static void chrono_tick(slot_t *sl, int64_t now)
                          t->chrono_count++);
         if (!send_frame(sl, HTTPD_WS_TYPE_BINARY, h, sizeof(h))) return;
         t->chrono_due_q += n;
+        t->diag.asked += n;
+        t->diag.chronos++;
         left -= n;
     }
 }
@@ -470,6 +495,8 @@ static bool tx_start(slot_t *sl, tci_tx_mode_t mode)
     t->chrono_us = now;
     t->chrono_due_q = 0;
     t->chrono_count = 0;
+    memset(&t->diag, 0, sizeof(t->diag));
+    t->diag.underruns0 = tx_voice_stats().underruns;
     tci_txconv_reset(&t->txc);
     ESP_LOGI(TAG, "TX on (fd %d): %s", sl->fd, tx_mode_name(mode));
     tx_note("", false, true);
@@ -608,6 +635,32 @@ static void act_on_radio(slot_t *sl, const tci_cmd_t *cmd, const tci_action_t *a
     }
 }
 
+static uint32_t get_le32(const uint8_t *p)
+{
+    return p[0] | (uint32_t)p[1] << 8 | (uint32_t)p[2] << 16 | (uint32_t)p[3] << 24;
+}
+
+/** One block from the keying client, for the log at the end of the transmission */
+static void tx_diag_block(const uint8_t *b, size_t len, int frames)
+{
+    tci_ctx_t *t = s_tci;
+    const int64_t now = esp_timer_get_time();
+    if (frames <= 0) {
+        t->diag.bad++;
+    } else {
+        if (t->diag.blocks && now - t->diag.last_us > t->diag.max_gap_us) t->diag.max_gap_us = now - t->diag.last_us;
+        if (!t->diag.blocks) t->diag.first_us = now;
+        t->diag.last_us = now;
+        t->diag.blocks++;
+        t->diag.got += (unsigned)frames;
+    }
+    t->diag.last_rate = get_le32(b + 4);
+    t->diag.last_fmt = get_le32(b + 8);
+    t->diag.last_len = get_le32(b + 20);
+    t->diag.last_ch = get_le32(b + 28);
+    t->diag.last_bytes = (uint32_t)len;
+}
+
 static esp_err_t ws_handler(httpd_req_t *req)
 {
     if (req->method == HTTP_GET) return ESP_OK;
@@ -633,6 +686,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
         if (keyer && s_tci->tx_mode == TCI_TX_AUDIO) {
             // TX audio: each good block keeps the transmission alive and goes to the radio in 20 ms frames
             const int n = tci_txconv_block(&s_tci->txc, s_tci->bin, f.len, tx_frame, keyer);
+            tx_diag_block(s_tci->bin, f.len, n);
             if (n > 0) {
                 tx_heartbeat(tx_owner(keyer));
                 portENTER_CRITICAL(&s_tci->stats_lock);
@@ -644,6 +698,7 @@ static esp_err_t ws_handler(httpd_req_t *req)
     }
     if (f.type != HTTPD_WS_TYPE_TEXT || f.len > TCI_TEXT_MAX) {
         // Anything else binary: read and drop
+        if (keyer && f.type == HTTPD_WS_TYPE_BINARY) s_tci->diag.other++;
         if (f.len == 0) return ESP_OK;
         if (f.len > 64 * 1024) return ESP_FAIL;
         f.payload = psram_calloc(1, f.len);
@@ -702,6 +757,22 @@ static bool peer_ipv4(int fd, uint32_t *ip)
     return false;
 }
 
+/** All places taken and this address connects again: a program that restarts its TCI link (WSJT-X after an error)
+ *  may leave its old connection open. The oldest one of that address goes, not the new one (not the keying one). */
+static bool evict_same_peer(uint32_t ip)
+{
+    slot_t *old = NULL;
+    for (int i = 0; i < TCI_MAX_CLIENTS; ++i) {
+        slot_t *sl = &s_tci->slot[i];
+        uint32_t peer;
+        if (sl->fd < 0 || sl->closing || i == s_tci->tx_slot || !peer_ipv4(sl->fd, &peer) || peer != ip) continue;
+        if (!old || sl->opened_us < old->opened_us) old = sl;
+    }
+    if (!old) return false;
+    close_slot(old, "replaced by a new connection from the same address");
+    return true;
+}
+
 static esp_err_t on_open(httpd_handle_t hd, int fd)
 {
     uint32_t ip = 0;
@@ -712,7 +783,7 @@ static esp_err_t on_open(httpd_handle_t hd, int fd)
     size_t open_n = TCI_MAX_CLIENTS + 1;
     if (httpd_get_client_list(hd, &open_n, fds) != ESP_OK) open_n = TCI_MAX_CLIENTS + 1;
     if (!peer_ipv4(fd, &ip) || !net_acl_allows(&s_tci->allow, ip)) why = "not an allowed client";
-    else if (open_n > TCI_MAX_CLIENTS) why = "too many clients";
+    else if (open_n > TCI_MAX_CLIENTS && !evict_same_peer(ip)) why = "too many clients";
     else if (heap_caps_get_free_size(DRAM_MAIN_CAPS) < TCI_MIN_DRAM_FREE + 4096) why = "internal RAM low";
     portENTER_CRITICAL(&s_tci->stats_lock);
     if (why) s_tci->stats.refused++;

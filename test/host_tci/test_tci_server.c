@@ -207,6 +207,7 @@ void tx_release(uint32_t owner, const char *reason)
     s_tx = (tx_state_t){.phase = TX_IDLE, .reason = reason};   // TX0 and RX at once, here
 }
 tx_state_t tx_get_state(void) { return s_tx; }
+tx_voice_stats_t tx_voice_stats(void) { return (tx_voice_stats_t){.target_ms = 200}; }
 
 // ---- Helpers ---------------------------------------------------------------------------------------------------
 
@@ -429,11 +430,30 @@ static void test_ends(void)
     assert(s_releases == 1);
 }
 
+/** WSJT-X restarting its TCI link may leave the old connection open: with all places taken, a new connection from
+ *  the same address replaces the oldest one of that address instead of being refused ("TCI SDR is not switched on") */
+static void test_replace(void)
+{
+    for (int fd = 20; fd < 24; ++fd) client_open(fd);
+    tick(30000);
+    assert(strstr(s_out[20].text, "start;") && strstr(s_out[23].text, "ready;"));
+    s_close_triggers = 0;
+    s_fds[s_nfds++] = 24;   // the server counts the new socket among its open ones
+    memset(&s_out[24], 0, sizeof(s_out[24]));
+    assert(s_open((void *)1, 24) == ESP_OK);
+    assert(s_close_triggers == 1);
+    client_close(20);       // httpd closes the replaced one
+    tick(30000);
+    assert(strstr(s_out[24].text, "start;") && strstr(s_out[24].text, "ready;"));
+    for (int fd = 21; fd < 25; ++fd) client_close(fd);
+}
+
 int main(void)
 {
     assert(tci_start() == ESP_OK && s_tci && s_tci->tx_cfg);
     test_audio_tx();
     test_ends();
+    test_replace();
     printf("host_tci server: OK\n");
     return 0;
 }
