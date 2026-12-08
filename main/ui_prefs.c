@@ -188,7 +188,9 @@ int ui_prefs_format(const ui_prefs_t *settings, char *out, size_t capacity)
     for (unsigned i = 0; i < UI_PREFS_FIELD_COUNT; ++i) {
         if (!(settings->present & (1u << i))) continue;
         const field_type_t type = fields[i].type;
-        const char *quote = type == TEXT || type == CALL || type == GRID ? "\"" : "";
+        // Every text field goes back quoted: an unquoted QTH made the stored JSON invalid, and the board then
+        // dropped all the preferences at the next load
+        const char *quote = type == NUMBER || type == STEP || type == SPAN || type == BOOL ? "" : "\"";
         const int n = snprintf(out + used, capacity - used, "%s\"%s\":%s%s%s",
                                used == 1 ? "" : ",", fields[i].key, quote, settings->values[i], quote);
         if (n < 0 || (size_t)n >= capacity - used - 1) return -1;

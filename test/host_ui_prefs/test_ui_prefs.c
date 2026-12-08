@@ -70,6 +70,18 @@ int main(void)
     assert(strcmp(result, "{\"stepMainCW\":500,\"stepSubCW\":100,\"wfSource\":\"acc\"}") == 0);
     assert(ui_prefs_parse(result, &patch, &reset) && patch.present == settings.present);
     assert(ui_prefs_format(&settings, result, 5) == -1);
+    // Text fields (call, grid, QTH) go back quoted and read back as saved
+    assert(ui_prefs_parse("{\"ft8Call\":\"YO9VA\",\"ft8Grid\":\"KN34AA\",\"qth\":\"Bacau, RO\",\"decoderMain\":true}",
+                          &patch, &reset) && !reset);
+    ui_prefs_merge(&settings, &patch);
+    assert(ui_prefs_format(&settings, result, sizeof(result)) > 0);
+    assert(strstr(result, "\"qth\":\"Bacau, RO\"") && strstr(result, "\"ft8Grid\":\"KN34AA\"") &&
+           strstr(result, "\"decoderMain\":true"));
+    ui_prefs_t again;
+    assert(ui_prefs_parse(result, &again, &reset) && !reset && again.present == settings.present);
+    for (unsigned i = 0; i < UI_PREFS_FIELD_COUNT; ++i) {
+        if (settings.present & (1u << i)) assert(strcmp(again.values[i], settings.values[i]) == 0);
+    }
     const char *invalid[] = {
         "{", "[]", "{\"wfSource\":\"\"}", "{\"wfSource\":null}", "{\"wfSource\":\"acc\",}",
         "{\"micGain\":-06}", "{\"micGain\":-6.0}", "{\"micGain\":-6e0}",
