@@ -55,6 +55,7 @@
 #include "log_udp.h"
 #include "net_cfg.h"
 #include "board_log.h"
+#include "reset_info.h"
 #include "mbedtls/platform_util.h"
 #include "nvs.h"
 #include "web_server.h"
@@ -947,7 +948,7 @@ static esp_err_t status_handler(httpd_req_t *req)
     }
     usb_audio_format_t fmt;
     char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends
+              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 240];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends, restart
     int n;
     if (usb_audio_get_format(&fmt)) {
         n = snprintf(json, sizeof(json),
@@ -1033,6 +1034,16 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)acc.lens[6], (unsigned long)acc.lens[7],
                       (unsigned long)acc.gap_min_ms, (unsigned long)acc.gap_max_ms,
                       (unsigned long)acc.short_run, (unsigned long)acc.resyncs);
+    }
+    if (n > 0 && (size_t)n < sizeof(json)) {
+        // Why the board last restarted (after a crash: its reason, address and backtrace)
+        static const char key[] = ",\"restart\":";
+        if (sizeof(json) - n > sizeof(key)) {
+            memcpy(json + n, key, sizeof(key));
+            const int m = reset_info_json(json + n + sizeof(key) - 1, sizeof(json) - n - (sizeof(key) - 1));
+            if (m > 0) n += (int)(sizeof(key) - 1) + m;
+            else json[n] = '\0';
+        }
     }
     if (n > 0 && (size_t)n < sizeof(json)) {
         usb_audio_output_format_t output;

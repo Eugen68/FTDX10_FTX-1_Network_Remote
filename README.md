@@ -532,7 +532,12 @@ link) and are kept in that browser:
   TX and SWR limits, the host name and Yaesu CAT full access stay in the serial menu; the tab shows them.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
-  the full JSON.
+  the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
+  DTR / RTS lines of the COM port), software restart, crash, watchdog, brownout (supply voltage), and how many
+  restarts since power-on. After a crash it also gives its reason, the address and a short backtrace (kept in RTC
+  memory across the restart, since the crash text on the COM port is lost when that port speaks Yaesu CAT); send
+  them with the firmware version to find the cause. The same line is written to the log at boot (BOARD LOG) and
+  is in `/status` as `restart`.
 
 The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
 header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
