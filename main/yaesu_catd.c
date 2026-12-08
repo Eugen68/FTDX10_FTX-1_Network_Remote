@@ -7,8 +7,10 @@
 #include <stdatomic.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "freertos/FreeRTOS.h"
@@ -413,9 +415,19 @@ static void send_output(client_t *client)
 
 static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
 {
-    // TCP clients, and the COM port in the last slot (serial menu o)
-    client_t clients[MAX_CLIENTS + 1] = {{.fd = -1}, {.fd = -1}, {.fd = com_fd, .serial = true, .ip = "COM"}};
+    // TCP clients, and the COM port in the last slot (serial menu o). Not on the task stack: the array is ~3.5 KB
+    // and with the set-frequency path (apply, cat_set_freq, logging) it overflowed the 6 KB stack and restarted the
+    // board. PSRAM, as only this task touches it.
+    client_t *clients = heap_caps_calloc(MAX_CLIENTS + 1, sizeof(client_t), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (!clients) clients = calloc(MAX_CLIENTS + 1, sizeof(client_t));
+    if (!clients) {
+        ESP_LOGE(TAG, "No memory for the clients");
+        return;
+    }
+    for (unsigned i = 0; i < MAX_CLIENTS; ++i) clients[i].fd = -1;
+    clients[MAX_CLIENTS] = (client_t){.fd = com_fd, .serial = true, .ip = "COM"};
     if (com_fd >= 0) current_state(&clients[MAX_CLIENTS].reported);
+    UBaseType_t stack_low = UINT32_MAX;
     while (true) {
         flush_frequencies();
         watch_net_tx();
@@ -477,12 +489,19 @@ static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
             }
             if (listener >= 0 && FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
         }
+        // Report a new stack low under 1 KB free, so a shrinking margin shows in the BOARD LOG before it overflows
+        const UBaseType_t free_now = uxTaskGetStackHighWaterMark(NULL);
+        if (free_now < stack_low) {
+            stack_low = free_now;
+            if (free_now < 1024) ESP_LOGW(TAG, "Task stack: %u bytes left", (unsigned)free_now);
+        }
         // A continuously readable socket must still leave time for idle and other work.
         vTaskDelay(1);
     }
     for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
         if (clients[i].fd >= 0) close_client(&clients[i], true);
     }
+    free(clients);
 }
 
 /* The COM port (UART0, the USB-serial socket) as a Yaesu CAT port: after the boot menu, at the chosen baud rate,
