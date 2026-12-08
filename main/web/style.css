@@ -1040,7 +1040,14 @@
                 -webkit-user-select: none; -webkit-touch-callout: none; cursor: pointer; }
   .cwk-paddle.down { background: #b45309; border-color: #fbbf24; color: #fff; }
   .cwk-row input:not([type="checkbox"]) { background: #0b1120; color: #e2e8f0; border: 1px solid #334155; border-radius: 3px; padding: .2rem .3rem; }
-  #cwkText { flex: 1 1 10rem; }
+  /* Free text with an × at its right that clears it (shown while there is text) */
+  .cwk-text-wrap { position: relative; display: flex; flex: 1 1 10rem; min-width: 0; }
+  #cwkText { flex: 1 1 auto; min-width: 0; padding-right: 1.9rem; }
+  .cwk-text-clear { position: absolute; right: 2px; top: 2px; bottom: 2px; width: 1.7rem;
+    padding: 0; border: none; border-radius: 3px; background: transparent; color: #94a3b8; font-size: 1.15rem;
+    line-height: 1; cursor: pointer; touch-action: manipulation; }
+  .cwk-text-clear:hover, .cwk-text-clear:focus-visible { color: #e2e8f0; background: rgba(148, 163, 184, .18); }
+  .cwk-text-clear[hidden] { display: none; }
   .cwk-stop { color: #fca5a5; }
   .cwk-info { display: block; font-size: .7rem; color: #fbbf24; min-height: 1em; }
   .cwk-form { display: flex; flex-direction: column; gap: .6rem; width: 100%; }

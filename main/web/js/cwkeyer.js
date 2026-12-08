@@ -494,6 +494,16 @@ cwkMacroBtns.forEach((btn) => {
 });
 document.getElementById('cwkSend').addEventListener('click', () => cwkSendText(cwkText.value));
 cwkText.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cwkSendText(cwkText.value); } });
+// The × in the free text field clears it (and leaves the cursor there to type the next text)
+const cwkTextClear = document.getElementById('cwkTextClear');
+const cwkTextClearShow = () => { cwkTextClear.hidden = !cwkText.value; };
+cwkText.addEventListener('input', cwkTextClearShow);
+cwkTextClear.addEventListener('pointerdown', (e) => e.preventDefault());   // keeps the focus (and a phone's keyboard)
+cwkTextClear.addEventListener('click', () => {
+  cwkText.value = '';
+  cwkTextClearShow();
+  cwkText.focus();
+});
 document.getElementById('cwkStopBtn').addEventListener('click', () => cwkStop('Stopped'));
 function cwkWpmStep(d) {
   if (!cwkCfg) return;
