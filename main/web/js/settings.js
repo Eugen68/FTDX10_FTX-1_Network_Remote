@@ -216,6 +216,9 @@ function settingsAboutRows(d) {
   return [
     ['Firmware', `${d.version || '?'} (${d.build || '?'})`],
     ['Up', d.uptime_s !== undefined ? up(d.uptime_s) : '?'],
+    // Why the board last restarted; after a crash also where (the address and backtrace decode against the build)
+    ['Last restart', d.restart ? `${d.restart.reason}${d.restart.panic ? ` · ${d.restart.panic} at ${d.restart.addr}` : ''}` +
+      ` · ${d.restart.restarts} since power-on${d.restart.bt ? ` · backtrace ${d.restart.bt}` : ''}` : '?'],
     ['Wi-Fi', d.rssi !== undefined ? `${d.rssi} dBm` : '?'],
     ['Internal RAM', d.int_free !== undefined ? `${kb(d.int_free)} free, lowest ${kb(d.int_min)}, largest block ${kb(d.int_block)}` : '?'],
     ['PSRAM heap', d.heap_free !== undefined ? `${(d.heap_free / 1048576).toFixed(1)} MB free` : '?'],
