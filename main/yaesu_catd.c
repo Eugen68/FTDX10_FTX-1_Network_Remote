@@ -117,6 +117,9 @@ static void current_state(cat_state_t *cat)
             f->held_until = 0;
         }
     }
+    // Full access: a radio this server keyed with TX1 / TX2 answers TX1, as it does to a CAT keying. Hamlib (WS
+    // Suite) reads TX2 as "not yet keyed by CAT" and sent TX1 again for half a minute, without showing PTT on.
+    if (s_net_tx.keyed && (cat->tx || cat->tx_radio)) cat->tx_cat = true;
 }
 
 static void flush_frequencies(void)
