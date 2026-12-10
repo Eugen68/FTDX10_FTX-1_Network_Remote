@@ -33,6 +33,7 @@ static const struct {
     // Decoders offered in the selector: bit 0 FT8, 1 CW, 2 RTTY; bit 3 hides the FT8 LOG table
     {.key = "decoders", .type = NUMBER, .min = 0, .max = 15},
     {.key = "qth", .type = QTH},   // Settings → Station: free text, for the CW keyer's {qth}
+    {.key = "name", .type = QTH},  // Settings → Station: the operator's name, for {name}; same rules as the QTH
 };
 _Static_assert(sizeof(fields) / sizeof(*fields) == UI_PREFS_FIELD_COUNT && UI_PREFS_FIELD_COUNT < 32,
                "preference schema size");
@@ -188,7 +189,9 @@ int ui_prefs_format(const ui_prefs_t *settings, char *out, size_t capacity)
     for (unsigned i = 0; i < UI_PREFS_FIELD_COUNT; ++i) {
         if (!(settings->present & (1u << i))) continue;
         const field_type_t type = fields[i].type;
-        const char *quote = type == TEXT || type == CALL || type == GRID ? "\"" : "";
+        // Every text field goes back quoted: an unquoted QTH made the stored JSON invalid, and the board then
+        // dropped all the preferences at the next load
+        const char *quote = type == NUMBER || type == STEP || type == SPAN || type == BOOL ? "" : "\"";
         const int n = snprintf(out + used, capacity - used, "%s\"%s\":%s%s%s",
                                used == 1 ? "" : ",", fields[i].key, quote, settings->values[i], quote);
         if (n < 0 || (size_t)n >= capacity - used - 1) return -1;

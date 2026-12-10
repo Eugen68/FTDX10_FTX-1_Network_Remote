@@ -370,15 +370,17 @@ function cwkExpand(text) {
   const call = cwkCall.value.trim().toUpperCase();
   return String(text).replace(/\{mycall\}/gi, decMyCall()).replace(/\{call\}/gi, call)
     .replace(/\{qth\}/gi, document.getElementById('stationQth').value.trim().toUpperCase())
+    .replace(/\{name\}/gi, document.getElementById('stationName').value.trim().toUpperCase())
     .replace(/\{rig\}/gi, (lastCatState?.rig || '').replace('-', ''));
 }
-// A macro button's tooltip: the text with {mycall}, {call}, {qth} and {rig} filled in where they are known
-// (My call and QTH in Settings, the To field, the radio); an unknown one stays as written
+// A macro button's tooltip: the text with {mycall}, {call}, {qth}, {name} and {rig} filled in where they are known
+// (My call, QTH and Name in Settings, the To field, the radio); an unknown one stays as written
 function cwkMacroTitle(text) {
   const fill = (value) => (match) => value || match;
   return String(text).replace(/\{mycall\}/gi, fill(decMyCall()))
     .replace(/\{call\}/gi, fill(cwkCall.value.trim().toUpperCase()))
     .replace(/\{qth\}/gi, fill((document.getElementById('stationQth')?.value || '').trim().toUpperCase()))
+    .replace(/\{name\}/gi, fill((document.getElementById('stationName')?.value || '').trim().toUpperCase()))
     .replace(/\{rig\}/gi, fill((lastCatState?.rig || '').replace('-', '')));
 }
 function cwkSendText(text) {
@@ -387,6 +389,10 @@ function cwkSendText(text) {
   if (/\{mycall\}/i.test(text) && !decMyCall()) { cwkInfo.textContent = 'Set My call (Settings → Station) first'; return; }
   if (/\{qth\}/i.test(text) && !document.getElementById('stationQth').value.trim()) {
     cwkInfo.textContent = 'Set QTH (Settings → Station) first';
+    return;
+  }
+  if (/\{name\}/i.test(text) && !document.getElementById('stationName').value.trim()) {
+    cwkInfo.textContent = 'Set Name (Settings → Station) first';
     return;
   }
   if (cwkMacro) cwkStop('');
@@ -488,6 +494,16 @@ cwkMacroBtns.forEach((btn) => {
 });
 document.getElementById('cwkSend').addEventListener('click', () => cwkSendText(cwkText.value));
 cwkText.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); cwkSendText(cwkText.value); } });
+// The × in the free text field clears it (and leaves the cursor there to type the next text)
+const cwkTextClear = document.getElementById('cwkTextClear');
+const cwkTextClearShow = () => { cwkTextClear.hidden = !cwkText.value; };
+cwkText.addEventListener('input', cwkTextClearShow);
+cwkTextClear.addEventListener('pointerdown', (e) => e.preventDefault());   // keeps the focus (and a phone's keyboard)
+cwkTextClear.addEventListener('click', () => {
+  cwkText.value = '';
+  cwkTextClearShow();
+  cwkText.focus();
+});
 document.getElementById('cwkStopBtn').addEventListener('click', () => cwkStop('Stopped'));
 function cwkWpmStep(d) {
   if (!cwkCfg) return;

@@ -911,16 +911,75 @@ async function pressPtt() {
   sendTx({t: 'ptt', on: true, tone, dbfs});
 }
 
+// Authorize TX holds while the page stays open: when the TX connection closes (the phone suspended the browser with
+// the screen off or another app in front, Wi-Fi dropped), the page authorizes again by itself, at once when it is
+// visible again, with the password typed once. The password stays only in this page's memory (never stored); Revoke
+// TX, a refused password, TX disabled on the board or closing the page forget it. Every TX safety stop still applies:
+// the board drops PTT, FT8 and CW when the connection closes, and nothing is re-armed.
+let txRememberedPass = '';
+let txReauthTimer = null;
+let txReauthTries = 0;
+let txRevoked = false;
+const TX_REAUTH_DELAYS = [500, 2000, 5000, 10000];
+
+function txConnectLabel() {
+  txConnect.textContent = txRememberedPass || txAuthenticated ? 'Revoke TX' : 'Authorize TX';
+}
+function txForget() {
+  txRememberedPass = '';
+  clearTimeout(txReauthTimer);
+  txReauthTimer = null;
+  txReauthTries = 0;
+  txConnectLabel();
+}
+function txScheduleReauth() {
+  if (!txRememberedPass || txSocket || txReauthTimer || document.hidden || txPanel.hidden) return;
+  const delay = TX_REAUTH_DELAYS[Math.min(txReauthTries++, TX_REAUTH_DELAYS.length - 1)];
+  txReauthTimer = setTimeout(() => {
+    txReauthTimer = null;
+    if (txRememberedPass && !txSocket && !document.hidden && !txPanel.hidden) txOpen(txRememberedPass);
+  }, delay);
+}
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) return;
+  txReauthTries = 0;
+  clearTimeout(txReauthTimer);
+  txReauthTimer = null;
+  txScheduleReauth();
+});
+window.addEventListener('online', () => txScheduleReauth());
+
 txConnect.addEventListener('click', () => {
-  if (txSocket || txPass.value.length < txPass.minLength) return;
+  if (txSocket || txRememberedPass) {
+    // Revoke TX: close the connection and forget the password
+    txRevoked = true;
+    txForget();
+    if (txSocket) {
+      releasePtt();
+      txSocket.close();
+    } else {
+      txInfo.textContent = 'TX authorization revoked';
+    }
+    txConnect.disabled = false;
+    return;
+  }
+  if (txPass.value.length < txPass.minLength) return;
+  const pass = txPass.value;
+  txPass.value = '';
+  txOpen(pass);
+});
+
+function txOpen(typed) {
   const url = new URL('/ws?csrf=ftx1', location.href);
   url.protocol = 'wss:';
   const socket = new WebSocket(url);
   txSocket = socket;
-  txConnect.disabled = true;
-  txInfo.textContent = 'Connecting…';
-  let pass = txPass.value;
-  txPass.value = '';
+  txRevoked = false;
+  const again = typed === txRememberedPass;
+  // Disabled while the first authorization runs; a reconnection can be revoked at once
+  txConnect.disabled = !again;
+  txInfo.textContent = again ? 'Reconnecting TX…' : 'Connecting…';
+  let pass = typed;
   socket.addEventListener('open', () => {
     txInfo.textContent = 'Authorizing TX…';
     sendTx({t: 'tx_auth', pass});
@@ -931,6 +990,15 @@ txConnect.addEventListener('click', () => {
     if (state.t === 'ft8_pong') { ft8Pong(state.mono); return; }
     if (state.t !== 'tx') return;
     txAuthenticated = state.auth;
+    if (state.auth && socket === txSocket && !txRevoked) {
+      if (typed) txRememberedPass = typed;
+      typed = '';
+      txReauthTries = 0;
+      txConnect.disabled = false;
+    } else if (!state.auth) {
+      txForget();   // refused (wrong or changed password, lockout): never retried with it
+    }
+    txConnectLabel();
     if (txAuthenticated && txHeartbeat === null) ft8LastProbe = -5000;
     ft8Armed = state.ft8_owned === true;
     const onAir = state.on_air === true;
@@ -1016,6 +1084,7 @@ txConnect.addEventListener('click', () => {
     txHeartbeat = null;
     txSocket = null;
     pass = '';
+    typed = '';
     txAuthenticated = txKeyed = txStopping = txOwnsKey = false;
     ft8Armed = ft8Pending = false;
     ft8Probe = ft8ProbeRound = null;
@@ -1032,11 +1101,15 @@ txConnect.addEventListener('click', () => {
     txMeters.textContent = '';
     ptt.disabled = true;
     txConnect.disabled = false;
-    if (txInfo.textContent === 'Connecting…') txInfo.textContent = 'TX connection failed';
+    txConnectLabel();
+    if (txRevoked) txInfo.textContent = 'TX authorization revoked';
+    else if (txRememberedPass) txInfo.textContent = 'TX connection lost · reconnecting';
+    else if (txInfo.textContent === 'Connecting…') txInfo.textContent = 'TX connection failed';
     else if (txInfo.textContent === 'Authorizing TX…') txInfo.textContent = 'TX authorization connection closed';
     else if (txInfo.textContent !== 'TX authorization refused') txInfo.textContent = 'TX disconnected';
+    txScheduleReauth();
   });
-});
+}
 
 ptt.addEventListener('pointerdown', e => {
   if (e.button === 0) {
@@ -1383,6 +1456,7 @@ function applyRigProfile(d) {
   updateTxControls();
   txPanel.hidden = !d.tx_enabled;
   cwkApplyCfg();   // the CW keyer panel shows only with TX enabled
+  if (txPanel.hidden && txRememberedPass) txForget();   // TX disabled on the board: no reconnection
   if (txPanel.hidden && txSocket) {
     releasePtt();
     txSocket.close();
