@@ -202,6 +202,7 @@ function settingsShowTab(tab) {
   }
   if (tab === 'network') netLoad();
   if (tab === 'about') {
+    settingsModelsLoad();
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
   }
@@ -247,6 +248,66 @@ async function settingsAboutLoad() {
     settingsAbout.replaceChildren(dd);
   }
 }
+
+// The files the page downloads from jsDelivr and keeps in this browser's Cache Storage (they are too large for
+// the firmware): one row per cache, the file names and sizes. Read when the About tab opens, not polled.
+const SETTINGS_CACHES = [
+  ['hamnoise-v1', 'AI NR (HamNoise)'],
+  ['deepcw-v1', 'CW decoder (DeepCW)'],
+  ['hamcallsign-v1', 'RTTY callsigns'],
+];
+const settingsModels = document.getElementById('settingsModels');
+const settingsModelsClear = document.getElementById('settingsModelsClear');
+const settingsMb = (b) => (b >= 1048576 ? (b / 1048576).toFixed(1) + ' MB' : Math.max(1, Math.round(b / 1024)) + ' KB');
+
+async function settingsModelRows() {
+  if (typeof caches === 'undefined') return null;
+  const rows = [];
+  for (const [name, label] of SETTINGS_CACHES) {
+    let files = [];
+    if (await caches.has(name)) {
+      const cache = await caches.open(name);
+      for (const req of await cache.keys()) {
+        const res = await cache.match(req);
+        const size = res ? (await res.blob()).size : 0;
+        files.push(decodeURIComponent(new URL(req.url).pathname.split('/').pop()) + ' ' + settingsMb(size));
+      }
+    }
+    rows.push([label, files.length ? files.join(', ') : 'not downloaded']);
+  }
+  return rows;
+}
+
+async function settingsModelsLoad() {
+  let rows = null;
+  try { rows = await settingsModelRows(); } catch (e) { rows = null; }
+  if (!rows) {
+    const dd = document.createElement('dd');
+    dd.textContent = 'Cache Storage is not available in this browser: the files are downloaded at each use';
+    settingsModels.replaceChildren(dd);
+    settingsModelsClear.hidden = true;
+    return;
+  }
+  settingsModels.replaceChildren(...rows.flatMap(([k, v]) => {
+    const dt = document.createElement('dt');
+    dt.textContent = k;
+    const dd = document.createElement('dd');
+    dd.textContent = v;
+    return [dt, dd];
+  }));
+  settingsModelsClear.hidden = rows.every(([, v]) => v === 'not downloaded');
+}
+
+settingsModelsClear.addEventListener('click', async () => {
+  const info = document.getElementById('settingsModelsInfo');
+  try {
+    for (const [name] of SETTINGS_CACHES) await caches.delete(name);
+    info.textContent = 'Deleted. They are downloaded again at their next use.';
+  } catch (e) {
+    info.textContent = 'Could not delete: ' + (e && e.message || e);
+  }
+  settingsModelsLoad();
+});
 
 settingsMove();
 settingsDlg.querySelector('[data-pane="audio"]').appendChild(audioDiagBox);

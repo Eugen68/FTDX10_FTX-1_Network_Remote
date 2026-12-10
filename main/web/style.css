@@ -1366,6 +1366,8 @@
   .settings-about { display: grid; grid-template-columns: max-content 1fr; gap: .25rem .8rem; margin: 0; font-size: .85rem; }
   .settings-about dt { color: #94a3b8; }
   .settings-about dd { margin: 0; }
+  .settings-sub { margin: 1rem 0 .4rem; font-size: .85rem; color: #cbd5e1; }
+  #settingsModelsClear { margin-top: .5rem; }
   .settings-link { color: #38bdf8; font-size: .85rem; }
   .audio-diag { width: 100%; margin-top: .6rem; padding-top: .5rem; border-top: 1px solid #1e293b; }
   .audio-diag-head { display: flex; align-items: center; gap: .6rem; margin-bottom: .35rem; font-size: .8rem; color: #fbbf24; }
