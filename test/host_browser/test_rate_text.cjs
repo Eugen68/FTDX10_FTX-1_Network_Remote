@@ -44,8 +44,10 @@ const html = require('../page.cjs');
 
   // Mobile mode while stopped updates it too
   await page.evaluate(() => { streamRateSel.value = '48000'; streamCodecSel.value = 'pcm'; streamCodecSel.dispatchEvent(new Event('change')); });
+  // Mobile mode takes Opus where the browser decodes it, else Compressed (mobile.js)
+  const mob = await page.evaluate(() => !streamOpusOpt.disabled) ? 'Opus' : 'ADPCM';
   await page.click('#btnMobile');
-  assert.equal(await text(), '16.0 kHz ADPCM', 'Mobile mode while stopped');
+  assert.equal(await text(), `16.0 kHz ${mob}`, 'Mobile mode while stopped');
   assert.deepEqual(errors, []);
   await browser.close();
   console.log('Stream format text (the selection while stopped, the board format while playing) browser test passed');

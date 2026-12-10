@@ -479,11 +479,11 @@ static void run_test(wl_ctx_t *c, const wl_cfg_t *cfg)
         if (vs < 200 || vs >= 300 || !wl_version_parse(c->resp.buf, version, sizeof(version))) version[0] = '\0';
     }
     snprintf(api, sizeof(api), "%s API%s%s", v2 ? "v2" : "v1", version[0] ? ", Wavelog " : "", version);
-    snprintf(out, sizeof(out), "OK (%s). Stations: %s.%s%s%s%s", api, stations,
-             cfg->station[0] && !found ? " Station profile id " : "", cfg->station[0] && !found ? cfg->station : "",
-             cfg->station[0] && !found ? " is not in the list." : "", missing[0] ? " Missing token scopes: " : "");
-    if (missing[0]) {
-        const size_t len = strlen(out);
+    // A long station list is cut; the length check keeps GCC's -Wformat-truncation quiet
+    int len = snprintf(out, sizeof(out), "OK (%s). Stations: %s.%s%s%s%s", api, stations,
+                       cfg->station[0] && !found ? " Station profile id " : "", cfg->station[0] && !found ? cfg->station : "",
+                       cfg->station[0] && !found ? " is not in the list." : "", missing[0] ? " Missing token scopes: " : "");
+    if (missing[0] && len >= 0 && (size_t)len < sizeof(out)) {
         snprintf(out + len, sizeof(out) - len, "%s", missing);
     }
 done:
