@@ -37,6 +37,21 @@ int main(void)
     assert(tx_voice_stats().rate_ppm > first_ppm && tx_voice_stats().rate_ppm <= 5000);
     tx_voice_stop();
     assert(tx_voice_stats().level_ms == 0 && tx_voice_stats().rate_ppm == 0);
+    // A set prefill (TCI audio): playout waits for it; out of range is clamped
+    assert(tx_voice_start() && tx_voice_stats().target_ms == 80);
+    tx_voice_set_target_ms(200);
+    assert(tx_voice_stats().target_ms == 200);
+    for (unsigned i = 0; i < 9; ++i) tx_voice_push(frame);
+    tx_voice_render(out, 48000, 1);
+    assert(out[0] == 0 && tx_voice_stats().level_ms == 180);
+    tx_voice_push(frame);
+    tx_voice_render(out, 48000, 1);
+    assert(out[479] != 0);
+    tx_voice_set_target_ms(1000);
+    assert(tx_voice_stats().target_ms == 200);
+    tx_voice_set_target_ms(0);
+    assert(tx_voice_stats().target_ms == 80);
+    tx_voice_stop();
     assert(tx_voice_start());
     assert(tx_voice_stats().target_ms == 80 && tx_voice_stats().underruns == 0);
     assert(tx_voice_stats().rate_ppm == 0);

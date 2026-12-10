@@ -36,7 +36,7 @@ static esp_err_t ota_handler(httpd_req_t *req)
 
     // Basic authentication with the OTA credentials, per-client lock-out after repeated failures,
     // and the cross-site request checks (curl: add -H "X-Requested-With: ftx1")
-    if (!web_auth_check(req, WEB_AUTH_REALM_OTA, true)) {
+    if (!web_auth_ota_check(req)) {
         return ESP_OK;
     }
     web_auth_set_common_headers(req);

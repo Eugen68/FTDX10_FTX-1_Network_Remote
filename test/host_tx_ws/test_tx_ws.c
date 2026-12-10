@@ -65,7 +65,18 @@ static esp_err_t httpd_ws_send_frame(httpd_req_t *req, httpd_ws_frame_t *frame)
     return ESP_OK;
 }
 
-static bool web_auth_ws_check(httpd_req_t *req) { return req != NULL; }
+typedef struct {
+    uint32_t id, gen;
+    char name[8];
+} web_user_t;
+static bool ws_allowed = true, user_may_tx = true;
+static bool web_auth_ws_check(httpd_req_t *req, web_user_t *who)
+{
+    assert(req != NULL);
+    *who = (web_user_t){.id = 7, .gen = 3, .name = "op"};
+    return ws_allowed;
+}
+static bool web_auth_user_may_tx(uint32_t id, uint32_t gen) { return id == 7 && gen == 3 && user_may_tx; }
 static unsigned nodelay_calls;
 static void tcp_nodelay(httpd_req_t *req) { assert(req != NULL); ++nodelay_calls; }
 static bool web_auth_tx_check(httpd_req_t *req, const char *pass)
@@ -165,27 +176,39 @@ static void http_marker_closed(void *ctx) { (void)ctx; }
 
 int main(void)
 {
-    // note_session() uses a one-byte marker with a different destructor.
+    // A socket without our handshake (another context, e.g. note_session()'s marker) is refused.
     char http_marker = 1;
     httpd_req_t req = {.sess_ctx = &http_marker, .free_ctx = http_marker_closed};
+    message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    assert(tx_ws_handler(&req) == ESP_FAIL && auth_checks == 0);
+    // The handshake of a user who is not logged in (or may not transmit) is refused.
+    ws_allowed = false;
+    assert(tx_ws_pre_handshake(&req) == ESP_FAIL);
+    assert(req.sess_ctx == &http_marker && req.free_ctx == http_marker_closed);
+    ws_allowed = true;
     assert(tx_ws_pre_handshake(&req) == ESP_OK);
+    assert(req.sess_ctx != &http_marker && req.free_ctx == free_tx_session);
     message = "{\"t\":\"ptt\",\"on\":true}";
     assert(tx_ws_handler(&req) == ESP_FAIL);
     assert(key_requests == 0 && acquired_owner == 0 && auth_checks == 0);
-    assert(req.sess_ctx == &http_marker && req.free_ctx == http_marker_closed);
     sending_binary = true;
     assert(tx_ws_handler(&req) == ESP_FAIL && voice_owner == 0);
     sending_binary = false;
 
+    // The account lost its TX flag: the TX password is not even checked
+    user_may_tx = false;
+    message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
+    assert(tx_ws_handler(&req) == ESP_OK);
+    assert(auth_checks == 0 && strstr(reply, "\"auth\":false") && strstr(reply, "may not transmit"));
+    user_may_tx = true;
+
     message = "{\"t\":\"tx_auth\",\"pass\":\"wrong-password\"}";
     assert(tx_ws_handler(&req) == ESP_OK);
     assert(auth_checks == 1 && strstr(reply, "\"auth\":false"));
-    assert(req.sess_ctx == &http_marker && req.free_ctx == http_marker_closed);
 
     message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
     assert(tx_ws_handler(&req) == ESP_OK);
     assert(auth_checks == 2 && strstr(reply, "\"auth\":true"));
-    assert(req.sess_ctx != &http_marker && req.free_ctx == free_tx_session);
     assert(tx_ws_handler(&req) == ESP_FAIL);
     assert(auth_checks == 2);
 
@@ -221,6 +244,13 @@ int main(void)
     binary[0] = 3;
     binary[1] = 2;
     sending_binary = false;
+    // The account changed while the socket is open (TX flag, role, password, deleted): TX stops and the socket closes
+    user_may_tx = false;
+    released_owner = 0;
+    message = "{\"t\":\"hb\"}";
+    assert(tx_ws_handler(&req) == ESP_FAIL && released_owner == acquired_owner);
+    user_may_tx = true;
+    released_owner = 0;
     req.free_ctx(req.sess_ctx);
     assert(released_owner == acquired_owner);
     httpd_req_t ft8_req = {0};
@@ -229,6 +259,7 @@ int main(void)
     assert(tx_ws_handler(&ft8_req) == ESP_FAIL && power_calls == 0);
     message = "{\"t\":\"ft8_arm\",\"msg\":\"CQ K1ABC FN42\",\"hz\":1500,\"odd\":true}";
     assert(tx_ws_handler(&ft8_req) == ESP_FAIL && ft8_arms == 0);
+    assert(tx_ws_pre_handshake(&ft8_req) == ESP_OK);
     message = "{\"t\":\"tx_auth\",\"pass\":\"good-password\"}";
     assert(tx_ws_handler(&ft8_req) == ESP_OK);
     message = "{\"t\":\"ft8_ping\"}";

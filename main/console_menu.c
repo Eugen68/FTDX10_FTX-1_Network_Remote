@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -24,6 +25,9 @@
 #include "build_info.h"
 #include "https_identity.h"
 #include "console_menu.h"
+#include "user_store.h"
+#include "wifi_nets.h"
+#include "wifi_select.h"
 #include <fcntl.h>
 #include <unistd.h>
 
@@ -210,16 +214,170 @@ static bool prompt_secret(const char *prompt, char *out, size_t out_size, size_t
     return true;
 }
 
+/** Ask for a new account password twice. False if left empty, too short or not the same twice. */
+static bool prompt_new_password(const char *prompt, char out[USER_PASS_MAX + 1])
+{
+    char again[USER_PASS_MAX + 1];
+    console_write_str(prompt);
+    read_line(out, USER_PASS_MAX + 1, true);
+    if (!out[0]) return false;
+    bool ok = user_db_pass_valid(out);
+    if (!ok) {
+        console_write_str("-> Rejected: 6 to 64 printable characters\r\n");
+    } else {
+        console_write_str("Again: ");
+        read_line(again, sizeof(again), true);
+        ok = strcmp(out, again) == 0;
+        if (!ok) console_write_str("-> Rejected: the two passwords differ\r\n");
+    }
+    memset(again, 0, sizeof(again));
+    if (!ok) memset(out, 0, USER_PASS_MAX + 1);
+    return ok;
+}
+
+/** The first admin: asked for when there is no account (first start). Empty Enter skips (web page later). */
+static void menu_create_admin(void)
+{
+    char name[USER_NAME_MAX + 1], pass[USER_PASS_MAX + 1], msg[160];
+    console_write_str("Admin user name [admin] (a-z A-Z 0-9 . _ - @): ");
+    read_line(name, sizeof(name), false);
+    if (!name[0]) strlcpy(name, "admin", sizeof(name));
+    if (!user_db_name_valid(name)) {
+        console_write_str("-> Rejected: 1 to 24 of a-z A-Z 0-9 . _ - @\r\n");
+        return;
+    }
+    if (!prompt_new_password("Admin password, 6+ chars (Enter to skip): ", pass)) return;
+    const user_err_t err = user_store_setup(name, pass, NULL);
+    memset(pass, 0, sizeof(pass));
+    snprintf(msg, sizeof(msg), err == USER_OK ? "-> Admin \"%s\" created (with TX). Log in with it in the web page.\r\n"
+                                              : "-> Not created: %s\r\n", err == USER_OK ? name : user_err_text(err));
+    console_write_str(msg);
+}
+
+static void menu_users(void)
+{
+    user_info_t list[USER_DB_MAX];
+    const int n = user_store_list(list, USER_DB_MAX);
+    char line[96];
+    console_write_str("\r\nUser accounts (add, edit and delete them in the web page: Settings, Users):\r\n");
+    for (int i = 0; i < n; i++) {
+        snprintf(line, sizeof(line), "  %-24s %-8s%s%s\r\n", list[i].name, user_role_name(list[i].role),
+                 list[i].tx ? "  TX" : "", list[i].has_token ? "  API token" : "");
+        console_write_str(line);
+    }
+    if (n == 0) {
+        console_write_str("  (none)\r\n");
+        menu_create_admin();
+    }
+}
+
+static void menu_reset_admin(void)
+{
+    char name[USER_NAME_MAX + 1], pass[USER_PASS_MAX + 1], done[USER_NAME_MAX + 1], msg[160];
+    console_write_str("Admin whose password to reset (Enter: the first admin): ");
+    read_line(name, sizeof(name), false);
+    if (!prompt_new_password("New password, 6+ chars (Enter to cancel): ", pass)) return;
+    const user_err_t err = user_store_reset_admin(name, pass, done);
+    memset(pass, 0, sizeof(pass));
+    if (err == USER_OK) {
+        snprintf(msg, sizeof(msg), "-> Password of the admin \"%s\" changed; their sessions end.\r\n", done);
+    } else {
+        snprintf(msg, sizeof(msg), "-> Not changed: %s\r\n", err == USER_ERR_NOT_FOUND ? "no admin with that name"
+                                                                                       : user_err_text(err));
+    }
+    console_write_str(msg);
+}
+
+/** Serial menu v: the saved Wi-Fi networks. Network 1 is options 1 / 2; networks 2..5 and the priorities are saved at once. */
+static void menu_wifi_nets(const app_config_t *cfg)
+{
+    for (;;) {
+        console_write_str("\r\nSaved Wi-Fi networks. The board joins the saved network in range with the highest\r\n"
+                          "priority (1-9); with equal priorities the strongest signal.\r\n");
+        wifi_net_t net;
+        for (int n = 1; n <= WIFI_NETS_MAX; n++) {
+            char line[128];
+            if (wifi_nets_get(cfg, n, &net)) {
+                snprintf(line, sizeof(line), " %d) %-32s priority %u%s%s\r\n", n, net.ssid, net.prio,
+                         net.pass[0] ? "" : ", open", n == 1 ? " (options 1 / 2)" : "");
+            } else {
+                snprintf(line, sizeof(line), " %d) (empty)%s\r\n", n, n == 1 ? " (options 1 / 2)" : "");
+            }
+            console_write_str(line);
+        }
+        char ap_pass[APP_CONFIG_PASS_MAX_LEN + 1];
+        wifi_nets_ap_pass(ap_pass, sizeof(ap_pass));
+        console_write_str(wifi_select_ap_pass_ok(ap_pass)
+            ? " A) Own access point : on when no saved network is reachable (WPA2, password set)\r\n"
+            : " A) Own access point : off (no password set)\r\n");
+        memset(ap_pass, 0, sizeof(ap_pass));
+        console_write_str("Network to change (1-5, A: access point password, Enter to go back): ");
+        char value[8];
+        read_line(value, sizeof(value), false);
+        if ((value[0] == 'A' || value[0] == 'a') && !value[1]) {
+            console_write_str("The board opens its own access point YaesuBridge-XXXX (WPA2) when no saved network is\r\n"
+                              "reachable at boot or for 60 s, and closes it when one connects (not while transmitting).\r\n"
+                              "Access point password, 8-63 characters (CLEAR: access point off, Enter to keep): ");
+            read_line(ap_pass, sizeof(ap_pass), true);
+            if (!strcmp(ap_pass, "CLEAR")) {
+                console_write_str(wifi_nets_set_ap_pass("") == ESP_OK ? "-> Access point off\r\n" : "-> [ERROR] Could not save\r\n");
+            } else if (ap_pass[0] && !wifi_select_ap_pass_ok(ap_pass)) {
+                console_write_str("-> Rejected: 8 to 63 printable characters\r\n");
+            } else if (ap_pass[0]) {
+                console_write_str(wifi_nets_set_ap_pass(ap_pass) == ESP_OK ? "-> Saved; used at the next start\r\n"
+                                                                           : "-> [ERROR] Could not save\r\n");
+            }
+            memset(ap_pass, 0, sizeof(ap_pass));
+            continue;
+        }
+        const int n = value[0] >= '1' && value[0] <= '0' + WIFI_NETS_MAX && !value[1] ? value[0] - '0' : 0;
+        if (!n) break;
+        wifi_nets_get(cfg, n, &net);
+        if (n > 1) {
+            char prompt[96];
+            snprintf(prompt, sizeof(prompt), "SSID [%s] (Enter to keep, CLEAR to delete): ", net.ssid[0] ? net.ssid : "empty");
+            console_write_str(prompt);
+            char ssid[APP_CONFIG_SSID_MAX_LEN + 1];
+            read_line(ssid, sizeof(ssid), false);
+            if (!strcmp(ssid, "CLEAR")) {
+                memset(&net, 0, sizeof(net));
+            } else if (ssid[0]) {
+                strlcpy(net.ssid, ssid, sizeof(net.ssid));
+                net.pass[0] = '\0';
+                console_write_str("Password (Enter or none: open network): ");
+                read_line(net.pass, sizeof(net.pass), true);
+                if (!strcmp(net.pass, "none")) net.pass[0] = '\0';
+            } else if (net.ssid[0]) {
+                console_write_str("Password (Enter to keep, none: open network): ");
+                char pass[APP_CONFIG_PASS_MAX_LEN + 1];
+                read_line(pass, sizeof(pass), true);
+                if (!strcmp(pass, "none")) net.pass[0] = '\0';
+                else if (pass[0]) strlcpy(net.pass, pass, sizeof(net.pass));
+                memset(pass, 0, sizeof(pass));
+            }
+        }
+        if (net.ssid[0] || n == 1) {
+            char prompt[64];
+            snprintf(prompt, sizeof(prompt), "Priority 1-9 [%u] (Enter to keep): ", net.prio);
+            console_write_str(prompt);
+            read_line(value, sizeof(value), false);
+            if (value[0] >= '1' && value[0] <= '9' && !value[1]) net.prio = (uint8_t)(value[0] - '0');
+            else if (value[0]) console_write_str("-> Rejected: a number from 1 to 9\r\n");
+        }
+        const esp_err_t err = wifi_nets_set(n, &net);
+        memset(&net, 0, sizeof(net));
+        console_write_str(err == ESP_OK ? "-> Saved; used at the next start\r\n" : "-> [ERROR] Could not save\r\n");
+    }
+}
+
 static void print_config_summary(const app_config_t *cfg)
 {
     char masked_wifi_pass[64];
     char masked_ota_pass[64];
-    char masked_web_pass[64];
     char masked_tx_pass[64];
     mask_string(cfg->tx_pass, masked_tx_pass, sizeof(masked_tx_pass));
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
-    mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
     char udp_port[8] = "", acc_web[48] = "off", com_port[80] = "this menu and the log";
     if (cfg->com_cat) {
         snprintf(com_port, sizeof(com_port), "Yaesu CAT at %lu baud after the boot menu (log in BOARD LOG)",
@@ -227,8 +385,12 @@ static void print_config_summary(const app_config_t *cfg)
     }
     if (cfg->acc_web_enabled) snprintf(acc_web, sizeof(acc_web), "on, http://<board>:%u/ (no password)", cfg->acc_web_port);
     if (cfg->log_udp_ip[0]) snprintf(udp_port, sizeof(udp_port), "%u", cfg->log_udp_port);
+    char users[64];
+    const int n_users = user_store_count();
+    if (n_users) snprintf(users, sizeof(users), "%d account%s (web login)", n_users, n_users == 1 ? "" : "s");
+    else strlcpy(users, "none: create the admin (9)", sizeof(users));
 
-    char msg[1700];
+    char msg[2048];
     snprintf(msg, sizeof(msg),
         "\r\n"
         "==================================================\r\n"
@@ -236,19 +398,20 @@ static void print_config_summary(const app_config_t *cfg)
         "==================================================\r\n"
         " 1) Wi-Fi SSID       : %s\r\n"
         " 2) Wi-Fi Password   : %s\r\n"
+        " v) Wi-Fi networks   : %d saved (up to %d)\r\n"
         " 3) OTA User ID      : %s\r\n"
         " 4) OTA Password     : %s\r\n"
-        " 9) Web User ID      : %s\r\n"
-        " 0) Web Password     : %s\r\n"
+        " 9) Users            : %s\r\n"
         " t) TX enabled       : %s\r\n"
         " p) TX password      : %s\r\n"
         " m) TX limit         : %u s\r\n"
         " s) SWR limit        : %u.%u:1\r\n"
-        " n) NET rigctl       : %s, TCP %u, IPv4: %s\r\n"
+        " n) NET rigctl       : %s, TCP %u%s, clients (i): %s\r\n"
         " d) NET rigctl trace : %s\r\n"
-        " y) Yaesu CAT (TCP)  : %s, TCP %u (same allowed IPv4)\r\n"
+        " y) Yaesu CAT (TCP)  : %s, TCP %u%s, clients (j): %s\r\n"
         " g) Yaesu CAT trace  : %s\r\n"
         " f) Yaesu CAT access : %s\r\n"
+        " x) TCI server       : %s, ws %u%s, clients: %s, transmit %s\r\n"
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
@@ -257,18 +420,20 @@ static void print_config_summary(const app_config_t *cfg)
         " h) Host name        : %s.local\r\n"
         "==================================================\r\n",
         cfg->wifi_ssid[0] ? cfg->wifi_ssid : "(not set)",
-        masked_wifi_pass,
+        masked_wifi_pass, wifi_nets_count(cfg), WIFI_NETS_MAX,
         cfg->ota_user[0] ? cfg->ota_user : "ota",
         masked_ota_pass,
-        cfg->web_user[0] ? cfg->web_user : "admin",
-        cfg->web_pass[0] ? masked_web_pass : (cfg->ota_pass[0] ? "(empty: uses the OTA password)" : "(empty: web UI refuses all requests)"),
+        users,
         cfg->tx_enabled ? "yes" : "no",
         cfg->tx_pass[0] ? masked_tx_pass : "(not set)", cfg->tx_max_seconds,
         cfg->swr_max / 10, cfg->swr_max % 10,
-        cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port,
-        cfg->rigctl_ip[0] ? cfg->rigctl_ip : "any", cfg->rigctl_debug ? "on" : "off",
-        cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
+        cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port, cfg->rigctl_ro ? ", read-only (e)" : "",
+        cfg->rigctl_allow[0] ? cfg->rigctl_allow : "any", cfg->rigctl_debug ? "on" : "off",
+        cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_ro ? ", read-only (w)" : "",
+        cfg->yaesu_allow[0] ? cfg->yaesu_allow : "any", cfg->yaesu_debug ? "on" : "off",
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
+        cfg->tci_enabled ? "on" : "off", cfg->tci_port, cfg->tci_ro ? ", read-only" : "",
+        cfg->tci_allow[0] ? cfg->tci_allow : "any", cfg->tci_tx ? "ON (TX)" : "off",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
         cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web,
         cfg->board_log || cfg->com_cat ? "on (BOARD LOG panel)" : "off", com_port, cfg->hostname
@@ -289,6 +454,13 @@ void console_menu_run(void)
         "**************************************************\r\n"
     );
 
+    if (user_store_count() == 0) {
+        // First start (or accounts lost): the web page has no login yet. Create the admin here, or skip and do it
+        // in the web page.
+        console_write_str("\r\n[!] No user account yet: create the admin now (Enter at the password to skip).\r\n");
+        menu_create_admin();
+    }
+
     bool running = true;
     while (running) {
         print_config_summary(&cfg);
@@ -296,14 +468,15 @@ void console_menu_run(void)
             "Options:\r\n"
             "  1: Set Wi-Fi SSID\r\n"
             "  2: Set Wi-Fi Password\r\n"
+            "  v: Saved Wi-Fi networks (up to 5, each with a priority) and the own access point password (saved at once)\r\n"
             "  3: Set OTA User ID\r\n"
             "  4: Set OTA Password (12+ chars)\r\n"
             "  5: Show passwords in plain text\r\n"
             "  6: Save to NVS and Restart device\r\n"
             "  7: Exit and continue boot without saving\r\n"
             "  8: Erase NVS configuration (Reset to defaults)\r\n"
-            "  9: Set Web User ID (web UI, audio stream, /cat)\r\n"
-            "  0: Set Web Password (6+ chars)\r\n"
+            "  9: Users: list them; create the admin when there is none (saved at once)\r\n"
+            "  0: Reset an admin's password (recovery; saved at once)\r\n"
             "  t: Toggle remote TX\r\n"
             "  p: Set TX password (6+ chars)\r\n"
             "  m: Set TX time limit (10–600 seconds)\r\n"
@@ -311,12 +484,17 @@ void console_menu_run(void)
             "  n: Toggle NET rigctl (trusted LAN/VPN only)\r\n"
             "  r: Set NET rigctl port\r\n"
             "  d: Toggle tracing of all NET rigctl commands and replies\r\n"
-            "  i: Set allowed IPv4 address (NET rigctl and Yaesu CAT)\r\n"
+            "  i: Set allowed NET rigctl clients (IPv4 / CIDR list, e.g. 192.168.1.0/24,10.8.0.5)\r\n"
+            "  e: Toggle NET rigctl read-only (reads answered, every write refused)\r\n"
+            "  j: Set allowed Yaesu CAT clients (IPv4 / CIDR list)\r\n"
+            "  w: Toggle Yaesu CAT read-only over TCP (the COM port keeps its writes)\r\n"
             "  y: Toggle Yaesu CAT over TCP for OmniRig (trusted LAN/VPN only)\r\n"
             "  u: Set Yaesu CAT TCP port\r\n"
             "  g: Toggle tracing of all Yaesu CAT commands and replies\r\n"
             "  f: Toggle Yaesu CAT full access: every command reaches the radio, including TX (transmit),\r\n"
             "     PS (power) and EX (menus). A network program can then key the radio\r\n"
+            "  x: TCI server (WebSocket, for WSJT-X / JTDX / Log4OM ...): on / off, port, read-only, allowed\r\n"
+            "     clients (trusted LAN/VPN only), TX (transmit from TCI programs; off by default)\r\n"
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
@@ -325,7 +503,7 @@ void console_menu_run(void)
             "  h: Set Host name (mDNS / DHCP)\r\n"
             "  c: Regenerate HTTPS certificate\r\n"
             "--------------------------------------------------\r\n"
-            "Enter selection (0-9, h, t, p, m, s, c, n, r, i, d, y, u, g, f, k, l, a, b, o): "
+            "Enter selection (0-9, v, h, t, p, m, s, c, n, r, i, e, d, y, u, j, w, g, f, x, k, l, a, b, o): "
         );
 
         char opt[8] = {0};
@@ -386,31 +564,12 @@ void console_menu_run(void)
                               "-> OTA Password updated\r\n");
                 break;
             }
-            case '9': {
-                char prompt[128];
-                snprintf(prompt, sizeof(prompt), "Enter Web User ID [Current: %s] (Enter to keep): ", cfg.web_user);
-                console_write_str(prompt);
-                char temp[APP_CONFIG_WEB_USER_MAX_LEN + 1];
-                read_line(temp, sizeof(temp), false);
-                if (strlen(temp) > 0) {
-                    if (user_id_is_valid(temp, APP_CONFIG_WEB_USER_MAX_LEN)) {
-                        strlcpy(cfg.web_user, temp, sizeof(cfg.web_user));
-                        char res[128];
-                        snprintf(res, sizeof(res), "-> Web User ID set to: %s\r\n", cfg.web_user);
-                        console_write_str(res);
-                    } else {
-                        console_write_str("-> Rejected: use printable characters without ':' or spaces\r\n");
-                    }
-                }
+            case '9':
+                menu_users();
                 break;
-            }
-            case '0': {
-                prompt_secret("Enter Web Password, 6+ chars (CLEAR to fall back to the OTA password, Enter to keep): ",
-                              cfg.web_pass, sizeof(cfg.web_pass), APP_CONFIG_MIN_WEB_SECRET_LEN,
-                              "-> Web Password cleared (the OTA password is used, or the web UI is locked)\r\n",
-                              "-> Web Password updated\r\n");
+            case '0':
+                menu_reset_admin();
                 break;
-            }
             case 't':
                 cfg.tx_enabled = !cfg.tx_enabled;
                 break;
@@ -459,6 +618,56 @@ void console_menu_run(void)
             case 'k':
                 cfg.cat_console = !cfg.cat_console;
                 break;
+            case 'x': {
+                char value[NET_ACL_TEXT_MAX + 2] = {0};
+                char prompt[160];
+                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, a port, RO (read-only %s), TX (transmit %s), CLIENTS "
+                         "[Current: %s, port %u] (Enter to keep): ", cfg.tci_ro ? "on -> off" : "off -> on",
+                         cfg.tci_tx ? "on -> off" : "off -> on", cfg.tci_enabled ? "on" : "off", cfg.tci_port);
+                console_write_str(prompt);
+                read_line(value, sizeof(value), false);
+                if (!value[0]) break;
+                if (strcasecmp(value, "ON") == 0) {
+                    cfg.tci_enabled = true;
+                } else if (strcasecmp(value, "OFF") == 0) {
+                    cfg.tci_enabled = false;
+                } else if (strcasecmp(value, "RO") == 0) {
+                    cfg.tci_ro = !cfg.tci_ro;
+                } else if (strcasecmp(value, "TX") == 0) {
+                    cfg.tci_tx = !cfg.tci_tx;
+                    if (cfg.tci_tx) {
+                        console_write_str("-> TCI TRANSMIT on: a TCI program on the allowed IPv4 can key the radio (remote TX\r\n"
+                                          "   must be on too). TX time limit, SWR stop and heartbeat apply; TX off when it\r\n"
+                                          "   disconnects. Not while TCI is read-only.\r\n");
+                    }
+                } else if (strcasecmp(value, "CLIENTS") == 0) {
+                    console_write_str("Allowed TCI clients, IPv4 or CIDR, comma separated (CLEAR for any, Enter to keep): ");
+                    read_line(value, sizeof(value), false);
+                    net_acl_t acl;
+                    if (!value[0]) break;
+                    if (strcmp(value, "CLEAR") == 0) {
+                        cfg.tci_allow[0] = '\0';
+                    } else if (net_acl_parse(value, &acl) && net_acl_format(&acl, cfg.tci_allow, sizeof(cfg.tci_allow)) >= 0) {
+                        char msg[NET_ACL_TEXT_MAX + 32];
+                        snprintf(msg, sizeof(msg), "-> Allowed: %s\r\n", cfg.tci_allow);
+                        console_write_str(msg);
+                    } else {
+                        console_write_str("-> Rejected: up to 6 entries such as 192.168.1.5 or 192.168.1.0/24 "
+                                          "(no host bits under the prefix)\r\n");
+                    }
+                } else {
+                    char *end;
+                    const long port = strtol(value, &end, 10);
+                    if (*end || port < 1 || port > 65535 || port == 80 || port == 443 || port == cfg.rigctl_port ||
+                        port == cfg.yaesu_port || port == cfg.acc_web_port) {
+                        console_write_str("-> Enter ON, OFF, RO, TX, CLIENTS or a free port (not 80, 443, rigctl, Yaesu CAT "
+                                          "or the ACC page)\r\n");
+                    } else {
+                        cfg.tci_port = (uint16_t)port;
+                    }
+                }
+                break;
+            }
             case 'b':
                 cfg.board_log = !cfg.board_log;
                 break;
@@ -584,21 +793,35 @@ void console_menu_run(void)
                 }
                 break;
             }
-            case 'i': {
-                char value[32] = {0};
-                console_write_str("Allowed client IPv4 (CLEAR for any, Enter to keep): ");
+            case 'i':
+            case 'j': {
+                const bool rig = opt[0] == 'i';
+                char value[NET_ACL_TEXT_MAX + 2] = {0};
+                console_write_str(rig ? "Allowed NET rigctl clients, IPv4 or CIDR, comma separated (CLEAR for any, Enter to keep): "
+                                      : "Allowed Yaesu CAT clients, IPv4 or CIDR, comma separated (CLEAR for any, Enter to keep): ");
                 read_line(value, sizeof(value), false);
                 if (!value[0]) break;
-                struct in_addr address;
+                char *dst = rig ? cfg.rigctl_allow : cfg.yaesu_allow;
+                const size_t size = rig ? sizeof(cfg.rigctl_allow) : sizeof(cfg.yaesu_allow);
+                net_acl_t acl;
                 if (strcmp(value, "CLEAR") == 0) {
-                    cfg.rigctl_ip[0] = '\0';
-                } else if (inet_pton(AF_INET, value, &address) == 1) {
-                    strlcpy(cfg.rigctl_ip, value, sizeof(cfg.rigctl_ip));
+                    dst[0] = '\0';
+                } else if (net_acl_parse(value, &acl) && net_acl_format(&acl, dst, size) >= 0) {
+                    char msg[NET_ACL_TEXT_MAX + 32];
+                    snprintf(msg, sizeof(msg), "-> Allowed: %s\r\n", dst);
+                    console_write_str(msg);
                 } else {
-                    console_write_str("-> Enter one IPv4 address, e.g. 192.168.1.5\r\n");
+                    console_write_str("-> Rejected: up to 6 entries such as 192.168.1.5 or 192.168.1.0/24 "
+                                      "(no host bits under the prefix)\r\n");
                 }
                 break;
             }
+            case 'e':
+                cfg.rigctl_ro = !cfg.rigctl_ro;
+                break;
+            case 'w':
+                cfg.yaesu_ro = !cfg.yaesu_ro;
+                break;
             case 'h':
             case 'H': {
                 char prompt[256];
@@ -643,8 +866,6 @@ void console_menu_run(void)
                     "Wi-Fi Password: %s\r\n"
                     "OTA User ID   : %s\r\n"
                     "OTA Password  : %s\r\n"
-                    "Web User ID   : %s\r\n"
-                    "Web Password  : %s\r\n"
                     "Host name     : %s.local\r\n"
                     "------------------------------\r\n"
                     "Press Enter to return to menu...",
@@ -652,8 +873,6 @@ void console_menu_run(void)
                     cfg.wifi_pass[0] ? cfg.wifi_pass : "(empty / open)",
                     cfg.ota_user[0] ? cfg.ota_user : "(empty)",
                     cfg.ota_pass[0] ? cfg.ota_pass : "(empty / disabled)",
-                    cfg.web_user[0] ? cfg.web_user : "(empty)",
-                    cfg.web_pass[0] ? cfg.web_pass : "(empty / OTA password or locked)",
                     cfg.hostname
                 );
                 console_write_str(msg);
@@ -675,6 +894,9 @@ void console_menu_run(void)
                 }
                 break;
             }
+            case 'v':
+                menu_wifi_nets(&cfg);
+                break;
             case '7': {
                 console_write_str("Exiting configuration menu without saving.\r\n");
                 running = false;
@@ -686,6 +908,7 @@ void console_menu_run(void)
                 read_line(confirm, sizeof(confirm), false);
                 if (strcmp(confirm, "yes") == 0 || strcmp(confirm, "YES") == 0) {
                     app_config_erase();
+                    wifi_nets_erase();
                     app_config_load(&cfg);
                     console_write_str("[OK] NVS configuration erased to defaults.\r\n");
                 } else {

@@ -38,6 +38,8 @@ bool tx_key_tone(uint32_t owner, tx_tone_t tone, int dbfs);
 /** Open a CW keyer session (main/cw_key.c): no TX1, the radio's BK-IN keys on the DTR / RTS line. Every TX stop
  *  applies (time limit, heartbeat, SWR, CAT loss) and starts by raising the line. */
 bool tx_key_cw(uint32_t owner, cat_cw_line_t line);
+/** Key for audio from a TCI client (tx_submit_voice): as the voice path, but DATA-USB / DATA-LSB are allowed too */
+bool tx_key_tci_audio(uint32_t owner);
 bool tx_submit_voice(uint32_t owner, const uint8_t *frame, size_t length);
 void tx_heartbeat(uint32_t owner);
 void tx_release(uint32_t owner, const char *reason);

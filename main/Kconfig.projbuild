@@ -30,6 +30,28 @@ menu "USB Audio Streamer"
             Size of the driver ring buffer between the USB host and the HTTP stream.
             Larger values tolerate slower Wi-Fi but add latency under congestion.
 
+    config RX_OPUS_ENABLE
+        bool "Opus for the receive audio stream (?codec=opus)"
+        default y
+        help
+            The board encodes the receive audio with Opus (micro-opus, SILK, 16 kHz) for browsers that ask for it:
+            about 1/20 of the data of PCM, for a VPN or mobile data. Off: no encoder and no self-benchmark;
+            a page that asks for Opus gets Compressed (ADPCM) and offers no Opus choice. The larger CPU caches
+            in sdkconfig.defaults are there for the encoder: a build without Opus can remove those three lines
+            and keep 48 KB more internal RAM.
+
+    config RX_STREAM_MAX_LISTENERS
+        int "Most receive audio streams at once (listeners)"
+        range 1 8
+        default 6
+        help
+            How many browsers (or /stream.wav players) may listen to the receive audio at the same time, in any
+            mix of PCM, ADPCM and Opus. A guard for the board's resources, not a feature limit: each listener
+            has its own sender task (stack in PSRAM), TLS session and TCP buffers, and takes its share of the
+            Wi-Fi throughput (16 kHz stereo PCM 0.5 Mbit/s, ADPCM 0.13 Mbit/s, Opus 0.03 Mbit/s) and of the CPU
+            for TLS. The HTTPS server gets two sockets per listener on top of its base 8 (LwIP has 48 in all, see
+            sdkconfig.defaults). One more listener than this gets "503" with a message the page shows.
+
     config OTA_PASSWORD
         string "OTA update password default fallback (HTTP Basic auth, user: ota)"
         default ""
@@ -56,4 +78,50 @@ menu "FT8 transmit"
         int "FTDX10 USB playback compensation (milliseconds)"
         range 0 200
         default 20
+    menu "W5500 Ethernet (optional)"
+        config NET_ETH_W5500
+            bool "Wired network through a W5500 SPI Ethernet chip"
+            default n
+            help
+                For a board with a W5500 (for example an ESP32-S3 board with Ethernet and PoE). When the cable is in
+                and has an address, the board's traffic goes over Ethernet; Wi-Fi stays connected as the fallback.
+                The web page, mDNS and the servers answer on both addresses. Off: no driver, no extra RAM.
+                The default pins are free on the ESP32-S3 N16R8 (not GPIO19/20 (USB), 33-37 (octal PSRAM), the
+                strapping pins 0/3/45/46, UART0 43/44, nor the FTDX10 ACC scope pins 10/11/13/14/38/39).
+                A ready-made board has its own fixed pins: set them from its schematic.
+                Also add the driver to main/idf_component.yml: "espressif/w5500: ^1.0.0" (Apache-2.0). It is not
+                listed there by default because any change of that file lets the component manager update the
+                other components (the USB host ones) on the next build.
+
+        if NET_ETH_W5500
+            config NET_ETH_SPI_SCLK_GPIO
+                int "SPI SCLK GPIO"
+                range 0 48
+                default 4
+            config NET_ETH_SPI_MOSI_GPIO
+                int "SPI MOSI GPIO"
+                range 0 48
+                default 5
+            config NET_ETH_SPI_MISO_GPIO
+                int "SPI MISO GPIO"
+                range 0 48
+                default 6
+            config NET_ETH_SPI_CS_GPIO
+                int "SPI CS GPIO"
+                range 0 48
+                default 7
+            config NET_ETH_INT_GPIO
+                int "Interrupt GPIO (-1: polled)"
+                range -1 48
+                default 15
+            config NET_ETH_RST_GPIO
+                int "Reset GPIO (-1: not connected)"
+                range -1 48
+                default 16
+            config NET_ETH_SPI_MHZ
+                int "SPI clock (MHz)"
+                range 5 40
+                default 20
+        endif
+    endmenu
 endmenu

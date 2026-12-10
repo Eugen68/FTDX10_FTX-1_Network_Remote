@@ -3,6 +3,14 @@ CONFIG_IDF_TARGET="esp32s3"
 CONFIG_USB_HOST_HUBS_SUPPORTED=y
 CONFIG_FREERTOS_HZ=1000
 CONFIG_ESPTOOLPY_FLASHSIZE_16MB=y
+# QIO flash: code fetches (Opus encoder) twice as fast as DIO; see platformio.ini
+CONFIG_ESPTOOLPY_FLASHMODE_QIO=y
+# Larger caches (as in the micro-opus benchmark): the Opus encoder on core 1 shares them with Wi-Fi and TLS on
+# core 0, and with 4 listeners its encode time doubled to tripled. Costs 48 KB of internal RAM (16 KB instruction,
+# 32 KB data). If internal RAM runs short (Settings -> About, "lowest"), remove these three lines.
+CONFIG_ESP32S3_INSTRUCTION_CACHE_32KB=y
+CONFIG_ESP32S3_DATA_CACHE_64KB=y
+CONFIG_ESP32S3_DATA_CACHE_LINE_64B=y
 CONFIG_ESP_HTTPS_SERVER_ENABLE=y
 # Partitions: partitions.csv (16 MB flash, two 4 MB OTA app slots, NVS where it always was). Changing the
 # table needs one write over the cable (tools/scrie_firmware.bat option 3 keeps the settings); OTA cannot.
@@ -17,7 +25,13 @@ CONFIG_LWIP_TCPIP_TASK_AFFINITY_CPU0=y
 # buffer then stayed full and overflowed). With PSRAM the LwIP buffers live there. On a board without PSRAM
 # this costs up to 64 KB of internal RAM while a stream is slow: lower it to 16384 for such a board.
 CONFIG_LWIP_TCP_SND_BUF_DEFAULT=65535
-CONFIG_LWIP_TCP_WND_DEFAULT=16384
+# Receive window 32 KB: one stream into the board is limited to about window / round trip, and a TCI program's TX
+# audio (48 kHz stereo float, about 770 kB/s from WSJT-X) over Wi-Fi with a 20-30 ms round trip got about 600 kB/s
+# with 16 KB. The received packets are the Wi-Fi driver's dynamic RX buffers (32 of them, PSRAM first).
+CONFIG_LWIP_TCP_WND_DEFAULT=32768
+# Room for the whole window (32768 / 1440 = 23 segments; the default of 6 held a fraction of it and the board took
+# only about 120 kB/s). Pointers only: the bytes are bounded by the window.
+CONFIG_LWIP_TCP_RECVMBOX_SIZE=32
 CONFIG_ESP_WIFI_TX_BA_WIN=16
 # The Wi-Fi driver copies every outgoing packet into a TX buffer in internal RAM (the LwIP buffers in PSRAM
 # do not change that, and its PSRAM TX cache needs SPIRAM_IGNORE_NOTFOUND off). With the default of 32 such
@@ -26,10 +40,14 @@ CONFIG_ESP_WIFI_TX_BA_WIN=16
 # 16 caps them near 26 KB; when they are all in use LwIP just waits and retransmits.
 CONFIG_ESP_WIFI_DYNAMIC_TX_BUFFER_NUM=16
 CONFIG_ESP_WIFI_RX_BA_WIN=16
-# The HTTPS server uses max_open_sockets = 10 and the HTTP server reserves 3 sockets internally,
-# so LwIP needs at least 13 (the default of 10 makes httpd_ssl_start() fail and the firmware abort)
-# + the plain HTTP redirect server on port 80 (2 sockets + its own 3), with room to spare
-CONFIG_LWIP_MAX_SOCKETS=24
+# The HTTPS server uses max_open_sockets = 8 + 2 per audio listener (CONFIG_RX_STREAM_MAX_LISTENERS, 6: 20) and
+# reserves 3 sockets internally; the default of 10 makes httpd_ssl_start() fail and the firmware abort.
+# + the plain HTTP redirect server on port 80 (2 sockets + its own 3), the ACC scope page (4 + 3), NET rigctl and
+# Yaesu CAT (1 + 2 each), mDNS and the Log4OM UDP socket: 45 with 6 listeners, 49 with 8. The Wavelog client
+# adds up to 12 when all its listeners are on (QSY and WebSocket 3 + 2 each, UDP 1, its connection 1): 57 with 6
+# listeners. A socket costs a few hundred bytes only while it is open; 58 is the most FD_SETSIZE (64) allows
+# (6 descriptors stay for the console).
+CONFIG_LWIP_MAX_SOCKETS=58
 CONFIG_LWIP_SO_LINGER=y
 # Faster TLS handshake (ECDSA is computed in software)
 CONFIG_ESP_DEFAULT_CPU_FREQ_MHZ_240=y
@@ -94,3 +112,19 @@ CONFIG_LWIP_SNTP_UPDATE_DELAY=600000
 
 # FT8 QSO log (FAT on the storage partition): keep the FATFS buffers out of the scarce internal RAM.
 CONFIG_FATFS_ALLOC_PREFER_EXTRAM=y
+
+# Opus (esphome/micro-opus) for the compressed receive stream (?codec=opus). Fixed point: its benchmark shows
+# SILK (speech mode) encoding 4-6 times slower in floating point on the ESP32-S3, not real time. The encoder
+# state and the per-task working memory (pseudostack) go to PSRAM, nothing to internal RAM or IRAM.
+CONFIG_OPUS_FLOATING_POINT=n
+CONFIG_OPUS_THREADSAFE_PSEUDOSTACK=y
+CONFIG_OPUS_STATE_PREFER_PSRAM=y
+CONFIG_OPUS_PSEUDOSTACK_PREFER_PSRAM=y
+# Wavelog client: "Check the certificate" off talks to a Wavelog with a self-signed certificate, as WaveLogGate
+# does. This only allows a TLS client that is given no CA to skip the check; the Wavelog client is the only TLS
+# client and uses the CA bundle while the check is on (the default).
+CONFIG_ESP_TLS_INSECURE=y
+CONFIG_ESP_TLS_SKIP_SERVER_CERT_VERIFY=y
+
+# mDNS also answers on the optional W5500 Ethernet (menuconfig), not only on Wi-Fi
+CONFIG_MDNS_PREDEF_NETIF_ETH=y

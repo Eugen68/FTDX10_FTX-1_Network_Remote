@@ -30,7 +30,7 @@
 #define PASS_TIMEOUT_US    2000000LL  // full access: a command the radio has not taken in this time fails
 
 static const char *TAG = "yaesu_catd";
-static atomic_bool s_enabled, s_listening, s_debug;
+static atomic_bool s_enabled, s_listening, s_debug, s_read_only;
 static atomic_uint s_port, s_clients, s_commands, s_rejected, s_writes;
 static atomic_uint s_opened, s_closed, s_accept_errors, s_send_errors;
 static portMUX_TYPE s_reject_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -99,6 +99,12 @@ yaesu_catd_stats_t yaesu_catd_stats(void)
     return stats;
 }
 
+/* Read-only (settings): TCP clients only; a program on the COM port is local and keeps its writes */
+static bool read_only(const client_t *client)
+{
+    return atomic_load(&s_read_only) && !client->serial;
+}
+
 /* The radio state as the network client should see it: requested frequencies first. */
 static void current_state(cat_state_t *cat)
 {
@@ -137,7 +143,8 @@ static void flush_frequencies(void)
 
 static bool apply(const yaesu_set_t *set, void *context)
 {
-    (void)context;
+    const client_t *client = context;
+    if (read_only(client)) return false;   // dropped silently, as every refused write
     esp_err_t err = ESP_OK;
     switch (set->action) {
     case YAESU_SET_FREQ: {
@@ -192,11 +199,13 @@ static void handle_command(client_t *client, const char *cmd)
     // Full access: transmit writes (TX0 / TX1 / TX2) always go to the radio. The server alone accepts TX0 without
     // effect, so a program that keyed the radio with TX1 could not unkey it.
     const bool tx_write = (cmd[0] == 'T' || cmd[0] == 't') && (cmd[1] == 'X' || cmd[1] == 'x') && cmd[2] && !cmd[3];
-    const yaesu_reply_t r = tx_write && app_config_yaesu_full()
+    // A read-only client never gets full access (it cannot tell reads from writes the server does not know)
+    const bool full = app_config_yaesu_full() && !read_only(client);
+    const yaesu_reply_t r = tx_write && full
         ? (yaesu_reply_t){.rejected = true, .write = true}
         : yaesu_cat_command(cmd, &cat, &client->session, apply, client, reply);
     atomic_fetch_add(&s_commands, 1);
-    if (r.rejected && cat.connected && app_config_yaesu_full()) {
+    if (r.rejected && cat.connected && full) {
         // Full access: what the server does not answer itself goes to the radio as it is
         char full[YAESU_CAT_CMD_MAX + 2];
         snprintf(full, sizeof(full), "%s;", cmd);
@@ -362,7 +371,7 @@ static bool configure_client(int fd)
            setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one)) == 0;
 }
 
-static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool restricted, uint32_t allowed)
+static void accept_client(int listener, client_t clients[MAX_CLIENTS], const net_acl_t *allow)
 {
     struct sockaddr_in peer;
     socklen_t len = sizeof(peer);
@@ -371,7 +380,7 @@ static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool rest
         if (!socket_retry()) atomic_fetch_add(&s_accept_errors, 1);
         return;
     }
-    if ((!restricted || peer.sin_addr.s_addr == allowed) && fd < FD_SETSIZE) {
+    if (net_acl_allows(allow, ntohl(peer.sin_addr.s_addr)) && fd < FD_SETSIZE) {
         for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
             if (clients[i].fd >= 0) continue;
             if (!configure_client(fd)) {
@@ -411,7 +420,7 @@ static void send_output(client_t *client)
     }
 }
 
-static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
+static void serve(int listener, const net_acl_t *allow, int com_fd)
 {
     // TCP clients, and the COM port in the last slot (serial menu o)
     client_t clients[MAX_CLIENTS + 1] = {{.fd = -1}, {.fd = -1}, {.fd = com_fd, .serial = true, .ip = "COM"}};
@@ -475,7 +484,7 @@ static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
                 }
                 if (c->fd >= 0 && FD_ISSET(c->fd, &writes)) send_output(c);
             }
-            if (listener >= 0 && FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
+            if (listener >= 0 && FD_ISSET(listener, &reads)) accept_client(listener, clients, allow);
         }
         // A continuously readable socket must still leave time for idle and other work.
         vTaskDelay(1);
@@ -516,17 +525,18 @@ static void yaesu_catd_task(void *arg)
     }
     if (!cfg.yaesu_enabled) {
         // Only the COM port
-        if (com_fd >= 0) serve(-1, false, 0, com_fd);
+        if (com_fd >= 0) serve(-1, NULL, com_fd);
         vTaskDelete(NULL);
         return;
     }
-    struct in_addr allowed = {0};
-    const bool restricted = cfg.rigctl_ip[0] != '\0';
-    if (restricted && inet_pton(AF_INET, cfg.rigctl_ip, &allowed) != 1) {
-        ESP_LOGE(TAG, "Invalid configured IPv4 address. Yaesu CAT server did not start");
+    static net_service_t svc;   // the task's only copy; kept off its stack
+    if (!app_config_service(&cfg, APP_SERVICE_YAESU, &svc)) {
+        ESP_LOGE(TAG, "Invalid allowed client list. Yaesu CAT server did not start");
+        if (com_fd >= 0) serve(-1, NULL, com_fd);
         vTaskDelete(NULL);
         return;
     }
+    atomic_store(&s_read_only, svc.read_only);
     struct sockaddr_in address = {
         .sin_family = AF_INET, .sin_port = htons(cfg.yaesu_port), .sin_addr.s_addr = htonl(INADDR_ANY)
     };
@@ -535,9 +545,9 @@ static void yaesu_catd_task(void *arg)
         bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0 &&
         listen(listener, MAX_CLIENTS) == 0) {
         atomic_store(&s_listening, true);
-        ESP_LOGI(TAG, "Yaesu CAT server listening on TCP %u, allowed IPv4: %s",
-                 cfg.yaesu_port, restricted ? cfg.rigctl_ip : "any");
-        serve(listener, restricted, allowed.s_addr, com_fd);
+        ESP_LOGI(TAG, "Yaesu CAT server listening on TCP %u%s, allowed IPv4: %s", cfg.yaesu_port,
+                 svc.read_only ? " (read-only)" : "", cfg.yaesu_allow[0] ? cfg.yaesu_allow : "any");
+        serve(listener, &svc.allow, com_fd);
         atomic_store(&s_listening, false);
         ESP_LOGE(TAG, "Yaesu CAT server stopped");
     } else {

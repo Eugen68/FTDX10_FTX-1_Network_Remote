@@ -3,6 +3,7 @@
 #include <stdatomic.h>
 #include <string.h>
 #include "esp_heap_caps.h"
+#include "psram_alloc.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "tx_voice.h"
@@ -21,7 +22,7 @@ static int16_t *s_ring;
 static unsigned s_read, s_used, s_target = MIN_PREFILL, s_phase;
 static bool s_playing;
 static float s_filtered_error;
-static float s_fir[PHASES][TAPS];
+static float (*s_fir)[TAPS];   // [PHASES][TAPS], 2 KB, allocated with the ring (PSRAM)
 static tx_voice_stats_t s_stats;
 
 bool tx_voice_start(void)
@@ -33,7 +34,10 @@ bool tx_voice_start(void)
     xSemaphoreTake(s_lock, portMAX_DELAY);
     if (!s_ring) {
         s_ring = heap_caps_malloc(CAPACITY * sizeof(*s_ring), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-        if (!s_ring) {
+        if (!s_fir) s_fir = psram_calloc(PHASES, sizeof(*s_fir));
+        if (!s_ring || !s_fir) {
+            free(s_ring);
+            s_ring = NULL;
             xSemaphoreGive(s_lock);
             return false;
         }
@@ -56,6 +60,16 @@ bool tx_voice_start(void)
     s_stats = (tx_voice_stats_t){0};
     xSemaphoreGive(s_lock);
     return true;
+}
+
+void tx_voice_set_target_ms(unsigned ms)
+{
+    if (!s_lock) return;
+    unsigned samples = ms * (TX_VOICE_RATE / 1000);
+    samples = samples < MIN_PREFILL ? MIN_PREFILL : samples > MAX_PREFILL ? MAX_PREFILL : samples;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_target = samples;
+    xSemaphoreGive(s_lock);
 }
 
 void tx_voice_stop(void)

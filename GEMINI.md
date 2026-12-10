@@ -18,6 +18,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception (owner, 2026-12-06): CW keying from the web page's CW keyer panel (paddles and macros) through the
    DTR / RTS line of the radio's Standard COM Port (`main/cw_key.c`), only behind the TX password, the heartbeat,
    the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
+   Exception (owner's decision, 2026-12-06): the TCI server may transmit (TRX, TUNE, DRIVE, TX audio) only with its
+   "TCI transmit" switch (serial menu `x` → `TX`, off by default, never with TCI read-only) and remote TX on. It keys
+   only through `tx.c`, like the web TX panel: one source at a time, the TX time limit, SWR stop, heartbeat (its TX
+   audio, or WebSocket pongs for PTT / TUNE) and TX off when the client disconnects all apply. Keep it opt-in.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
@@ -33,6 +37,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
    with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
    the host name and Yaesu CAT full access stay serial-menu only.
+   Exception (owner's decision, 2026-12-07): when no saved Wi-Fi network is reachable, the board may open its own
+   WPA2 access point (`YaesuBridge-XXXX`, password from the serial menu, never open) serving the normal page; it closes
+   when a saved network connects, not while transmitting. Wi-Fi setup stays serial-menu only (no captive portal / DNS).
 5. Never commit passwords, keys, certificates or personal data.
 6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
    `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see
@@ -54,7 +61,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_http_chunk`, `host_stream_fifo`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_opus`, `host_rx_ring`, `host_http_chunk`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_wifi`, `host_wavelog`, `host_tci`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.
