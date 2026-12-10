@@ -1778,7 +1778,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
-- **AUDIO → Opus (16 kHz, ~1/20 data, MAIN only)** and **Opus stereo (MAIN + SUB)**: the board encodes the
+- **AUDIO → Opus (MAIN only)** (16 kHz, ~1/20 of the data) and **Opus stereo** (MAIN + SUB): the board encodes the
   receive audio with Opus (speech mode, 20 ms packets): 16 kHz, 24 kbit/s for MAIN alone, 32 kbit/s for two
   channels (MAIN left, SUB right), about 3-4 KB/s instead of 64 KB/s of 16 kHz stereo PCM. The stereo encoder
   runs on the second core (away from Wi-Fi and TLS) at the lowest priority, at complexity 0. A minute after boot
