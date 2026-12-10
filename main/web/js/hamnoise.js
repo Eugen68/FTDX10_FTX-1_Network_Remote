@@ -51,6 +51,7 @@ const hnBytes = {};                    // target -> Promise<ArrayBuffer> (checke
 const hnModuleCtx = new WeakMap();     // AudioContext -> Promise (worklet module added)
 let hnMode = ['', ''];                 // the receivers' modes from /cat (FTDX10: the active VFO's)
 let hnFreq = [0, 0];                   // and their frequencies (Hz)
+let hnSingle = false;                  // a one-receiver radio (FTDX10): MAIN plays on both speakers
 
 function hnSave() {
   try { localStorage.setItem(HN_PREFS_KEY, JSON.stringify(hnSettings)); } catch (e) {}
@@ -118,7 +119,7 @@ function hnTargetFor(i) {
     if (v3) return v3;
   } else if (hnSettings.model[i] !== 'auto') return hnSettings.model[i];
   if (/^CW/.test(hnMode[i] || '')) return 'cw';
-  return hnSettings.on[0] && hnSettings.on[1] ? 'lite' : 'voice';
+  return hnSettings.on[0] && hnSettings.on[1] && !hnSingle ? 'lite' : 'voice';
 }
 
 function hnParams(chan) {
@@ -126,23 +127,40 @@ function hnParams(chan) {
                                 modelId: HN_MODEL_ID[chan.target], outputLatencyMs: HN_OUTPUT_LATENCY_MS });
 }
 
-// Put channel i's audio through the denoiser or straight to its speaker gain, as the settings say.
+// The speakers that channel i's audio feeds. One receiver (the FTDX10), or a one-channel stream (Compressed on
+// the FTDX10): MAIN plays on both, so its denoiser must feed both. Otherwise the right speaker kept the original
+// noisy audio, 0.1 s ahead of the cleaned left one.
+function hnFollow(bus) {
+  return !!bus && (bus.ch < 2 || hnSingle);
+}
+function hnSinks(i, bus) {
+  if (!hnFollow(bus)) return [i];
+  return i === 0 ? [0, 1] : [];
+}
+const hnSrc = (bus, k) => (bus.ch >= 2 ? k : 0);   // the splitter output a speaker plays when not denoised
+
+function hnDetach(node, from) {
+  if (!node) return;
+  node.port.onmessage = null;
+  try { node.disconnect(); } catch (e) {}
+  try { from.splitter.disconnect(node); } catch (e) {}
+}
+
+// Put channel i's audio through the denoiser or straight to its speaker gains, as the settings say.
 // The original keeps playing until the denoiser has loaded its model, then the paths are swapped.
 async function hnRoute(i) {
   const chan = hnChan[i], gen = ++chan.gen, bus = hnBus;
-  const want = !!(bus && speakerGains[i] && hnSettings.on[i]);
+  const sinks = hnSinks(i, bus).filter((k) => speakerGains[k]);
+  const want = !!(bus && sinks.length && hnSettings.on[i]);
   const target = want ? hnTargetFor(i) : null;
   const out = bus && bus.ch >= 2 ? i : 0;
-  const detach = (node, from) => {
-    if (!node) return;
-    node.port.onmessage = null;
-    try { node.disconnect(); } catch (e) {}
-    try { from.splitter.disconnect(node); } catch (e) {}
-  };
+  const detach = hnDetach;
   const straight = () => {
-    if (!bus || !speakerGains[i]) return;
-    try { bus.splitter.disconnect(speakerGains[i], out); } catch (e) {}
-    bus.splitter.connect(speakerGains[i], out);
+    if (!bus) return;
+    sinks.forEach((k) => {
+      try { bus.splitter.disconnect(speakerGains[k], hnSrc(bus, k)); } catch (e) {}
+      bus.splitter.connect(speakerGains[k], hnSrc(bus, k));
+    });
   };
   if (!want) {
     detach(chan.node, chan.bus); chan.node = null; straight();
@@ -170,8 +188,10 @@ async function hnRoute(i) {
         if (gen !== chan.gen || bus !== hnBus) { detach(node, bus); return; }
         const old = chan.node;
         chan.node = node; chan.target = target; chan.bus = bus; chan.state = 'on'; chan.failed = null; chan.load = NaN; chan.idle = false;
-        node.connect(speakerGains[i]);
-        try { bus.splitter.disconnect(speakerGains[i], out); } catch (err) {}
+        sinks.forEach((k) => {
+          node.connect(speakerGains[k]);
+          try { bus.splitter.disconnect(speakerGains[k], hnSrc(bus, k)); } catch (err) {}
+        });
         if (old && old !== node) detach(old, bus);
         hnParams(chan);
       } else if (e.data.type === 'load') {
@@ -199,8 +219,32 @@ function hnRebuild() {
   [0, 1].forEach(hnRoute);
 }
 
+// The speakers a denoiser feeds changed (the radio's receiver count became known): take the denoisers out,
+// give every speaker its own channel back, then route again (the model bytes are cached)
+function hnResink() {
+  const bus = hnBus;
+  hnChan.forEach((chan) => {
+    ++chan.gen;
+    if (chan.node) hnDetach(chan.node, chan.bus);
+    chan.node = null; chan.target = null; chan.bus = null;
+  });
+  if (bus) {
+    [0, 1].forEach((k) => {
+      if (!speakerGains[k]) return;
+      try { bus.splitter.disconnect(speakerGains[k], hnSrc(bus, k)); } catch (e) {}
+      bus.splitter.connect(speakerGains[k], hnSrc(bus, k));
+    });
+  }
+  [0, 1].forEach(hnRoute);
+}
+
 function hnApplyCat(d) {
   const single = d.dual_rx === false;
+  if (single !== hnSingle) {
+    const before = hnFollow(hnBus);
+    hnSingle = single;
+    if (hnFollow(hnBus) !== before) hnResink();
+  }
   const onSub = single && d.rx_vfo === 'sub';
   const modes = [onSub ? d.mode_sub : d.mode_main, single ? '' : d.mode_sub];
   const freqs = [onSub ? d.freq_sub : d.freq_main, single ? 0 : d.freq_sub];

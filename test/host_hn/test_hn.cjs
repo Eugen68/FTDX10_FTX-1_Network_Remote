@@ -52,7 +52,7 @@ for (const [from, to, radius] of [[48000, 9600, 128], [16000, 9600, 128], [44100
 
 // 2. AUTO: the CW model in CW only
 const sel = vm.createContext({ hnSettings: { model: ['auto', 'auto'], on: [true, false] }, hnMode: ['', ''], hnFreq: [7030000, 0],
-                              HN_HF_MIN: 1800000, HN_HF_MAX: 30000000 });
+                              HN_HF_MIN: 1800000, HN_HF_MAX: 30000000, hnSingle: false });
 vm.runInContext(section('function hnV3Target(i) {', 'function hnParams(') + 'this.hnTargetFor = hnTargetFor;', sel);
 const pick = (mode, model = 'auto') => { sel.hnSettings.model[0] = model; sel.hnMode[0] = mode; return sel.hnTargetFor(0); };
 assert.equal(pick('CW-U'), 'cw');
@@ -66,6 +66,10 @@ sel.hnSettings.on = [true, true];
 assert.equal(pick('USB'), 'lite');
 assert.equal(pick('CW-U'), 'cw');
 assert.equal(pick('USB', 'voice'), 'voice');
+// one receiver (FTDX10): a stray SUB switch does not push MAIN to VOICE LITE
+sel.hnSingle = true;
+assert.equal(pick('USB'), 'voice');
+sel.hnSingle = false;
 
 // 3. V3: only in CW and SSB on HF; AUTO anywhere else
 sel.hnSettings.on = [true, false];
@@ -84,4 +88,70 @@ for (const m of ['AM', 'FM', 'DATA-USB', 'RTTY-LSB', 'PSK', '']) assert.equal(v3
 sel.hnSettings.on = [true, true];
 assert.equal(v3('DATA-USB', 7074000), 'lite', 'the AUTO fallback still takes VOICE LITE with both on');
 
-console.log('AI noise reduction: resampler matches HamNoise (5 rate pairs), AUTO model choice (VOICE LITE with both receivers on), V3 only in CW / SSB on HF');
+// 4. Routing: on a one-receiver radio (FTDX10) or a one-channel stream, MAIN's denoiser feeds both speakers
+(async () => {
+  const edges = new Set();
+  const node = (name) => ({
+    name,
+    connect(dst, out = 0) { edges.add(`${this.name}:${out}>${dst.name}`); },
+    disconnect(dst, out) {
+      if (dst === undefined) { for (const e of [...edges]) if (e.startsWith(this.name + ':')) edges.delete(e); return; }
+      const key = `${this.name}:${out ?? 0}>${dst.name}`;
+      if (out === undefined) { for (const e of [...edges]) if (e.startsWith(this.name + ':') && e.endsWith('>' + dst.name)) edges.delete(e); return; }
+      if (!edges.has(key)) throw new Error('not connected ' + key);
+      edges.delete(key);
+    },
+  });
+  let made = 0;
+  class FakeWorklet {
+    constructor() { Object.assign(this, node('hn' + made++)); this.port = { postMessage() {}, onmessage: null }; FakeWorklet.last = this; }
+  }
+  const r = vm.createContext({ hnSettings: { model: ['auto', 'auto'], on: [false, false], strength: [70, 70] }, hnMode: ['USB', ''],
+    HN_MODEL_ID: { cw: 0, voice: 2, lite: 1 }, HN_WASM: { cw: 'cw', voice: 'voice', lite: 'voice' }, HN_OUTPUT_LATENCY_MS: 45,
+    hnChan: [0, 1].map((idx) => ({ idx, node: null, target: null, gen: 0, state: 'off', error: '' })),
+    hnBus: null, speakerGains: [node('g0'), node('g1')], hnShow() {}, hnFetch: async () => new ArrayBuffer(0),
+    hnModule: async () => {}, AudioWorkletNode: FakeWorklet, console });
+  vm.runInContext('let hnSingle = false;\n' + section('function hnTargetFor(i) {', 'const hnBtns') +
+    'this.hnRoute = hnRoute; this.hnApplyCat = hnApplyCat; this.setBus = (b) => { hnBus = b; };', r);
+  const settle = () => new Promise((res) => setTimeout(res, 0));
+  const ready = async () => { await settle(); await settle(); FakeWorklet.last.port.onmessage({ data: { type: 'ready' } }); };
+  const speakers = () => [...edges].filter((e) => /^(split|hn\d+):\d+>g\d$/.test(e)).sort();
+  const start = (ch) => {
+    edges.clear();
+    const splitter = node('split');
+    r.speakerGains.forEach((g, k) => splitter.connect(g, ch >= 2 ? k : 0));
+    r.hnChan.forEach((c) => { c.node = null; c.bus = null; c.target = null; c.failed = null; });
+    r.setBus({ ctx: { sampleRate: 16000 }, splitter, ch });
+  };
+
+  // Compressed on the FTDX10: one channel. AI NR on MAIN: the denoiser plays on both speakers.
+  start(1);
+  r.hnSettings.on = [true, false];
+  r.hnRoute(0); r.hnRoute(1);
+  await ready();
+  let hn = FakeWorklet.last.name;
+  assert.deepEqual(speakers(), [`${hn}:0>g0`, `${hn}:0>g1`], 'mono: both speakers from the denoiser');
+  assert.ok(edges.has(`split:0>${hn}`), 'the denoiser takes the one channel');
+  // AI NR off: both speakers back on the original
+  r.hnSettings.on = [false, false];
+  r.hnRoute(0);
+  assert.deepEqual(speakers(), ['split:0>g0', 'split:0>g1']);
+
+  // PCM on the FTDX10 (two channels, one receiver): known from /cat, the denoiser feeds both as well
+  start(2);
+  r.hnApplyCat({ dual_rx: false, mode_main: 'USB', mode_sub: 'USB' });
+  r.hnSettings.on = [true, false];
+  r.hnRoute(0); r.hnRoute(1);
+  await ready();
+  hn = FakeWorklet.last.name;
+  assert.deepEqual(speakers(), [`${hn}:0>g0`, `${hn}:0>g1`], 'one receiver: both speakers from the MAIN denoiser');
+
+  // Two receivers (FTX-1): each speaker its own channel; AI NR on MAIN only leaves SUB on the original
+  start(2);
+  r.hnApplyCat({ dual_rx: true, mode_main: 'USB', mode_sub: 'USB' });
+  await ready();
+  hn = FakeWorklet.last.name;
+  assert.deepEqual(speakers(), [`${hn}:0>g0`, 'split:1>g1'], 'two receivers: SUB keeps its own channel');
+  console.log('AI noise reduction: resampler matches HamNoise (5 rate pairs), AUTO model choice (VOICE LITE with both receivers on), ' +
+    'V3 only in CW / SSB on HF, MAIN denoised on both speakers with one receiver or one channel');
+})().catch((e) => { console.error(e); process.exit(1); });
