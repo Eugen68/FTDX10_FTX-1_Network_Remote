@@ -516,10 +516,10 @@ link) and are kept in that browser:
   latency, the browser's network type when it reports one, and the board's side of the stream (chunks, slow sends,
   its buffer, USB input). **Copy** puts them on the clipboard as text, to compare links or send them (a phone has
   no console).
-- **Station** (named FT8 before): My call, My grid and QTH (*board*). My call is used by FT8, by the CW keyer macros
+- **Station** (named FT8 before): My call, My grid, QTH and Name (*board*), all in capital letters as they are typed. My call is used by FT8, by the CW keyer macros
   (`{mycall}`) and by the CW and RTTY decoders, which leave My call out of their call scores (they had a field of
   their own before). My grid takes 4 or 6 characters (KN27 or KN27OK): FT8 messages send the first 4, the ADIF log
-  keeps all 6 (MY_GRIDSQUARE). QTH is free text (up to 19 characters) for the CW keyer macros (`{qth}`).
+  keeps all 6 (MY_GRIDSQUARE). QTH and Name are free text (up to 19 characters each) for the CW keyer macros (`{qth}`, `{name}`).
 - **Decoders & Log:** FT8, CW and RTTY, each with a tick (*board*). One unticked disappears from the receivers'
   DECODER selectors and stops on a receiver that uses it. **FT8 LOG table** shows or hides the FT8 LOG section
   under the decoders (*board*); hidden, the worked-today marks still work.
@@ -1547,7 +1547,7 @@ Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per pad
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
-clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH (both Settings → Station)
+clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)
 and `{rig}` the radio. A prosign in angle brackets, in a macro or the free text (`<AR>`, `<SK>`, `<BT>`, `<KN>`, or
 any letters such as `<SOS>`), is sent as one character: its letters run together, without the letter space.
 A macro button's tooltip shows its text with these filled in where they are known.
@@ -1594,7 +1594,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.
-- Phones: the page has a one-column phone layout. On Android / iOS, when the page goes to the background (screen off, another app in front) it closes its own stream and plays `/stream.wav` through an `<audio>` element, which phones keep playing like internet radio; it switches back when the page is visible again. The scope and FT8 pause while it is in the background. Lock-screen controls through Media Session. Whether a given phone keeps it running is up to its power settings; Wi-Fi power saving with the screen off can add gaps.
+- Phones: the page has a one-column phone layout. The MAIN and SUB frequency displays always fit the screen, whatever the VFO font, in portrait and landscape: on a narrow or zoomed screen the digits get smaller, and when the two windows do not fit side by side they go one under the other. On Android / iOS, when the page goes to the background (screen off, another app in front) it closes its own stream and plays `/stream.wav` through an `<audio>` element, which phones keep playing like internet radio; it switches back when the page is visible again. The scope and FT8 pause while it is in the background. Lock-screen controls through Media Session. Whether a given phone keeps it running is up to its power settings; Wi-Fi power saving with the screen off can add gaps.
 
 ## Troubleshooting
 

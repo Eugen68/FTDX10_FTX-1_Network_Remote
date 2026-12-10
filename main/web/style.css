@@ -258,11 +258,13 @@
   /* VFO Main Frequency Displays */
   .vfo-display-grid {
     display: grid;
-    grid-template-columns: 1fr 1fr;
+    /* Side by side when each gets 17rem, else one under the other (the digits stay readable) */
+    grid-template-columns: repeat(auto-fit, minmax(min(17rem, 100%), 1fr));
     gap: .5rem;
     margin: 0;
   }
   .vfo-box {
+    min-width: 0;
     background: rgba(10, 15, 26, 0.85);
     border: 1px solid #1e293b;
     border-radius: 6px;
@@ -295,6 +297,9 @@
     align-items: center;
     justify-content: space-between;
     gap: .4rem;
+    min-width: 0;
+    /* The digits size to the window's width (cqw below), so a narrow phone or a zoomed page never cuts them off */
+    container-type: inline-size;
   }
   .sub-box .vfd-bezel {
     background: #020509;
@@ -326,7 +331,11 @@
   /* VFD Frequency Readout (Digits + MHz) */
   .freq-readout {
     font-family: 'Chakra Petch', ui-monospace, SFMono-Regular, "Courier New", monospace, sans-serif;
-    font-size: 1.7rem;
+    /* At most the font's size (--vfo-fz); smaller when the window is too narrow. The 9 digits and 2 dots take about
+       5.9em; the mode tag, MHz, the digit padding and the letter spacing take about --vfo-fix */
+    font-size: min(var(--vfo-fz, 1.7rem), calc((100cqw - var(--vfo-fix, 8.6rem)) / 5.9));
+    min-width: 0;
+    white-space: nowrap;
     font-weight: 500;
     letter-spacing: 1.2px;
     color: #38f8ba;
@@ -377,7 +386,7 @@
     font-family: 'Chakra Petch', ui-monospace, SFMono-Regular, sans-serif;
   }
   .vfd-bezel.font-chakra .freq-readout {
-    font-size: 1.7rem;
+    --vfo-fz: 1.7rem;
     font-weight: 500;
     letter-spacing: 1.2px;
   }
@@ -386,7 +395,7 @@
     font-style: italic;
   }
   .vfd-bezel.font-chakra-italic .freq-readout {
-    font-size: 1.7rem;
+    --vfo-fz: 1.7rem;
     font-weight: 500;
     letter-spacing: 1.2px;
   }
@@ -394,7 +403,7 @@
     font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, monospace;
   }
   .vfd-bezel.font-jetbrains .freq-readout {
-    font-size: 1.55rem;
+    --vfo-fz: 1.55rem;
     font-weight: 800;
     letter-spacing: 0.5px;
   }
@@ -402,7 +411,7 @@
     font-family: 'Rajdhani', sans-serif;
   }
   .vfd-bezel.font-rajdhani .freq-readout {
-    font-size: 1.85rem;
+    --vfo-fz: 1.85rem;
     font-weight: 600;
     letter-spacing: 1.5px;
   }
@@ -410,7 +419,7 @@
     font-family: 'Share Tech Mono', monospace;
   }
   .vfd-bezel.font-sharetech .freq-readout {
-    font-size: 1.65rem;
+    --vfo-fz: 1.65rem;
     font-weight: 700;
     letter-spacing: 0.8px;
   }
@@ -418,7 +427,7 @@
     font-family: ui-monospace, SFMono-Regular, "Courier New", monospace;
   }
   .vfd-bezel.font-system .freq-readout {
-    font-size: 1.5rem;
+    --vfo-fz: 1.5rem;
     font-weight: 800;
     letter-spacing: 0.5px;
   }
@@ -1289,7 +1298,7 @@
     .vfo-op-btn { white-space: nowrap; font-size: .68rem; padding: .45rem .2rem; min-height: 2.4rem; }
     .vfo-op-btn .vfo-op-icon { display: none; }
     .vfo-font-select-wrap { grid-column: 1 / -1; }
-    .vfd-bezel .freq-readout, .vfd-bezel[class*="font-"] .freq-readout { font-size: clamp(1.3rem, 8.5vw, 1.85rem); letter-spacing: .5px; }
+    .vfd-bezel .freq-readout, .vfd-bezel[class*="font-"] .freq-readout { --vfo-fz: clamp(1.3rem, 8.5vw, 1.85rem); --vfo-fix: 7.4rem; letter-spacing: .5px; }
     .scope-header { flex-wrap: wrap; row-gap: .25rem; }
     .scope-spans { flex-wrap: wrap; row-gap: .25rem; }
     .scope-span-btn { min-height: 1.9rem; min-width: 2.2rem; }
