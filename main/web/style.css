@@ -1353,6 +1353,7 @@
   .settings-pane #audioOutPanel { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem; }
   .settings-pane .audio-device-title { text-align: left; width: auto; }
   .net-form { display: flex; flex-direction: column; gap: .5rem; width: 100%; }
+  .net-form[hidden] { display: none; }   /* Wavelog: the settings form only for an admin, the ADIF box from operator up */
   .net-form fieldset { display: flex; flex-wrap: wrap; align-items: center; gap: .4rem 1rem; margin: 0;
     padding: .35rem .6rem .5rem; border: 1px solid #1e293b; border-radius: 5px; }
   .net-form legend { font-size: .75rem; color: #fbbf24; padding: 0 .3rem; }

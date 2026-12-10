@@ -74,6 +74,13 @@ static bool trimmed(char *s)
     return true;
 }
 
+// Copies a checked value; false when it does not fit (also keeps GCC's -Wformat-truncation quiet)
+static bool copy_fits(char *dst, size_t size, const char *src)
+{
+    const int n = snprintf(dst, size, "%s", src);
+    return n >= 0 && (size_t)n < size;
+}
+
 bool wl_cfg_apply_json(const char *json, wl_cfg_t *cfg, char *why, size_t why_size)
 {
     wl_cfg_t c = *cfg;
@@ -117,7 +124,7 @@ bool wl_cfg_apply_json(const char *json, wl_cfg_t *cfg, char *why, size_t why_si
             if (ok) {
                 size_t n = strlen(text);
                 while (n > 0 && text[n - 1] == '/') text[--n] = '\0';
-                snprintf(c.url, sizeof(c.url), "%s", text);
+                ok = copy_fits(c.url, sizeof(c.url), text);
             }
         } else if (!strcmp(name, "key")) {
             ok = read_string(&p, text, WL_KEY_MAX + 2, &too_long) && !too_long && trimmed(text);
@@ -125,18 +132,18 @@ bool wl_cfg_apply_json(const char *json, wl_cfg_t *cfg, char *why, size_t why_si
                 if (!isalnum((unsigned char)*k) && !strchr("-_.~", *k)) ok = false;
             }
             if (!ok) { snprintf(why, why_size, "Invalid API key"); return false; }
-            if (text[0]) snprintf(c.key, sizeof(c.key), "%s", text);
+            if (text[0] && !copy_fits(c.key, sizeof(c.key), text)) { snprintf(why, why_size, "Invalid API key"); return false; }
         } else if (!strcmp(name, "station")) {
             ok = read_string(&p, text, WL_STATION_MAX + 2, &too_long) && !too_long && trimmed(text);
             for (const char *k = text; ok && *k; ++k) {
                 if (!isdigit((unsigned char)*k)) ok = false;
             }
             if (!ok) { snprintf(why, why_size, "The station profile id is a number"); return false; }
-            snprintf(c.station, sizeof(c.station), "%s", text);
+            ok = copy_fits(c.station, sizeof(c.station), text);
         } else if (!strcmp(name, "radio")) {
             ok = read_string(&p, text, WL_RADIO_MAX + 2, &too_long) && !too_long && trimmed(text) && text[0];
             if (!ok) { snprintf(why, why_size, "Radio name: 1 to %d characters", WL_RADIO_MAX); return false; }
-            snprintf(c.radio, sizeof(c.radio), "%s", text);
+            ok = copy_fits(c.radio, sizeof(c.radio), text);
         } else if (!strcmp(name, "allow")) {
             net_acl_t acl;
             ok = read_string(&p, text, NET_ACL_TEXT_MAX + 2, &too_long) && !too_long && net_acl_parse(text, &acl) &&
