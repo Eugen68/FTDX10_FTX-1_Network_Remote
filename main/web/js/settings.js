@@ -92,7 +92,7 @@ const audioDiagBox = document.createElement('div');
 audioDiagBox.className = 'audio-diag';
 audioDiagBox.innerHTML = '<div class="audio-diag-head">Audio statistics <button type="button" id="audioDiagCopy">Copy</button>' +
   '<span class="audio-diag-copied" id="audioDiagCopied" hidden>Copied</span></div><dl class="settings-about" id="audioDiagList"></dl>';
-let audioDiagTimer = null, audioDiagBoard = null;
+let audioDiagTimer = null, audioDiagBoard = null, audioDiagBoardErr = '';
 
 function audioDiagRows(d, b) {
   const rows = [];
@@ -125,6 +125,9 @@ function audioDiagRows(d, b) {
     rows.push(['Received rate', d.hz ? `${d.hz} Hz` : 'measuring…']);
     rows.push(['This device\'s audio clock', `${d.playPpm} ppm`]);
     rows.push(['Page busy (longest)', `${Math.round(d.maxProcMs)} ms`]);
+    if (d.opus) {
+      rows.push(['Opus packets', `${d.opus.packets}, ${d.opus.gaps} gaps (${d.opus.lostMs} ms skipped), ${d.opus.errors} decode errors`]);
+    }
     if (ctx && ctx.state !== 'closed') {
       const out = (ctx.outputLatency || 0) + (ctx.baseLatency || 0);
       rows.push(['Output latency', out ? `${Math.round(out * 1000)} ms` : 'not reported']);
@@ -133,7 +136,24 @@ function audioDiagRows(d, b) {
   if (typeof dataUseRow === 'function') rows.push(['Data received', dataUseRow()]);
   const net = navigator.connection;
   if (net && net.effectiveType) rows.push(['Network (browser)', `${net.type || '?'}, ${net.effectiveType}${net.rtt ? ', RTT ' + net.rtt + ' ms' : ''}`]);
+  if (!b && audioDiagBoardErr) rows.push(['Board', `/status: ${audioDiagBoardErr}`]);
   if (b) {
+    if (b.listeners !== undefined) {
+      const kinds = (b.listenerList || []).map((x) => x.codec).join(', ');
+      rows.push(['Board: listeners', `${b.listeners} of ${b.maxListeners}` + (kinds ? ` (${kinds})` : '') +
+        (b.refused || b.lowRam ? `, refused: ${b.refused || 0} full, ${b.lowRam || 0} low internal RAM` : '')]);
+    }
+    if (b.intFree !== undefined) {
+      // The scarce kind: below about 20 KB at its lowest, TLS and Wi-Fi start to fail
+      rows.push(['Board: internal RAM', `${(b.intFree / 1024).toFixed(1)} KB free, lowest ${(b.intMin / 1024).toFixed(1)} KB, ` +
+        `largest block ${(b.intBlock / 1024).toFixed(1)} KB`]);
+      const lo = b.intLow;
+      if (lo && lo.at_ms) {
+        const t = lo.at_ms < 120000 ? `${(lo.at_ms / 1000).toFixed(1)} s` : `${Math.round(lo.at_ms / 60000)} min`;
+        rows.push(['Board: internal RAM lowest at', `${t} after boot (${lo.tls_open} TLS connections, ` +
+          `${lo.listeners} listeners${lo.opus ? ', Opus running' : ''})`]);
+      }
+    }
     rows.push(['Board: chunks / slow sends', `${b.chunks} / ${b.slow_sends}, longest send ${b.max_send_ms} ms`]);
     rows.push(['Board: buffer', `max ${b.buf_max_ms} of ${b.buf_ms} ms, ${b.overflows} overflows`]);
     if (b.backlog_max_ms !== undefined) {
@@ -141,16 +161,41 @@ function audioDiagRows(d, b) {
         (b.stuck_ends ? `, ${b.stuck_ends} streams ended (link stuck 4 s)` : '')]);
     }
     rows.push(['Board: USB in', `${b.usb_in_hz} Hz, ${b.usb_timeouts} timeouts`]);
+    const ot = b.opusTask;
+    if (ot && ot.running) {
+      rows.push(['Board: Opus task per 20 ms', `busy ${(ot.busy_us / 1000).toFixed(1)} ms (decimate ${(ot.dec_us / 1000).toFixed(1)} ms), ` +
+        `${ot.skips} catch-ups, ${(ot.skipped_ms / 1000).toFixed(1)} s skipped`]);
+    }
+    const ob = b.opusBench;
+    if (ob && ob.done) {
+      // The board's own Opus speed (once, a minute after boot): avg / max ms per 20 ms frame, complexity 0
+      rows.push(['Board: Opus bench (ms per 20 ms, avg/max/min)', Object.entries(ob).filter(([, v]) => Array.isArray(v))
+        .map(([k, v]) => `${k} ${v.map((x) => (x / 1000).toFixed(1)).join('/')}`).join(', ')]);
+    }
+    const o = b.opus;
+    if (o && o.active) {
+      rows.push(['Board: Opus encoder', `${o.rate / 1000} kHz ${o.channels} ch, ${o.bitrate / 1000} kbit/s, complexity ${o.complexity}`]);
+      rows.push(['Board: Opus encode per 20 ms', `avg ${(o.enc_avg_us / 1000).toFixed(1)} ms, max ${(o.enc_max_us / 1000).toFixed(1)} ms (10 s), ` +
+        `peak ${(o.enc_peak_us / 1000).toFixed(1)} ms; ${o.packets} packets, ${Math.round(o.bytes / 1024)} KB, ${o.dropped + o.errors} not sent`]);
+    }
   }
   return rows;
 }
 
 async function audioDiagLoad() {
   try {
-    const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    // This page's own stream (X-Stream-Id): the board serves several listeners
+    const id = window.audioStreamId;
+    const res = await fetch('/status' + (id ? '?stream=' + encodeURIComponent(id) : ''), { cache: 'no-store', signal: AbortSignal.timeout(5000) });
     const s = res.ok ? await res.json() : null;
-    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version } : null;
-  } catch (e) { audioDiagBoard = null; }
+    audioDiagBoard = s && s.stream ? { ...s.stream, version: s.version, opus: s.opus, opusTask: s.opus_task, intFree: s.int_free, intMin: s.int_min, intBlock: s.int_block, intLow: s.int_low, opusBench: s.opus_bench, listeners: s.listeners,
+      maxListeners: s.max_listeners, listenerList: s.listener_list, refused: s.listeners_refused, lowRam: s.listeners_low_ram } : null;
+    audioDiagBoardErr = res.ok ? '' : 'HTTP ' + res.status;
+  } catch (e) {
+    audioDiagBoard = null;
+    // Usually: this browser's connections to the board are all taken (6 per host, shared by its tabs)
+    audioDiagBoardErr = e.name === 'TimeoutError' ? 'no answer in 5 s (too many tabs of this browser on the board?)' : e.message;
+  }
   document.getElementById('audioDiagList').replaceChildren(...audioDiagRows(window.audioDiag, audioDiagBoard).flatMap(([k, v]) => {
     const dt = document.createElement('dt');
     dt.textContent = k;
@@ -201,6 +246,10 @@ function settingsShowTab(tab) {
     audioDiagTimer = setInterval(audioDiagLoad, 2000);
   }
   if (tab === 'network') netLoad();
+  if (tab === 'users') authReady.then(usersLoad);
+  clearInterval(wlTimer);
+  wlTimer = null;
+  if (tab === 'wavelog') authReady.then(() => { wlLoad(true); wlTimer = setInterval(wlLoad, 3000); });
   if (tab === 'about') {
     settingsAboutLoad();
     settingsAboutTimer = setInterval(settingsAboutLoad, 3000);
@@ -254,12 +303,15 @@ document.getElementById('audioDiagCopy').addEventListener('click', audioDiagCopy
 document.getElementById('btnSettings').addEventListener('click', () => {
   let tab = 'page';
   try { tab = localStorage.getItem('ftx1.settingsTab') || 'page'; } catch (e) {}
-  if (!settingsDlg.querySelector(`[data-pane="${tab}"]`)) tab = 'page';
+  const tabBtn = settingsDlg.querySelector(`[role="tab"][data-tab="${tab}"]`);
+  if (!settingsDlg.querySelector(`[data-pane="${tab}"]`) || !tabBtn || getComputedStyle(tabBtn).display === 'none') tab = 'page';
   settingsDlg.showModal();
   settingsShowTab(tab);
 });
 document.getElementById('settingsClose').addEventListener('click', () => settingsDlg.close());
 settingsDlg.addEventListener('close', () => {
+  clearInterval(wlTimer);
+  wlTimer = null;
   clearInterval(settingsAboutTimer);
   settingsAboutTimer = null;
   clearInterval(audioDiagTimer);
@@ -276,9 +328,9 @@ settingsDlg.querySelectorAll('[role="tab"]').forEach((b) => b.addEventListener('
 const netForm = document.getElementById('netForm');
 const netInfo = document.getElementById('netInfo');
 const netRestart = document.getElementById('netRestart');
-const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'yaesu_on', 'yaesu_trace', 'cat_console', 'acc_web_on'];
+const NET_BOOLS = ['rigctl_on', 'rigctl_trace', 'rigctl_ro', 'yaesu_on', 'yaesu_trace', 'yaesu_ro', 'cat_console', 'acc_web_on'];
 const NET_PORTS = ['rigctl_port', 'yaesu_port', 'log_udp_port', 'acc_web_port'];
-const NET_TEXTS = ['allowed_ip', 'log_udp_ip'];
+const NET_TEXTS = ['rigctl_allow', 'yaesu_allow', 'log_udp_ip'];
 
 function netEditable() {
   const can = txAuthenticated;

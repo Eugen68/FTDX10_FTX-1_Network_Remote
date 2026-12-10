@@ -91,16 +91,45 @@ esp_err_t app_config_load(app_config_t *cfg)
         }
         nvs_get_u16(handle, "rigctl_port", &cfg->rigctl_port);
         if (!cfg->rigctl_port) cfg->rigctl_port = RIGCTL_DEFAULT_PORT;
-        // Fail closed if the stored IP is invalid. Only an absent key allows all IPs.
-        size_t ip_size = sizeof(cfg->rigctl_ip);
-        esp_err_t ip_err = nvs_get_str(handle, "rigctl_ip", cfg->rigctl_ip, &ip_size);
-        if (ip_err != ESP_OK && ip_err != ESP_ERR_NVS_NOT_FOUND) {
-            cfg->rigctl_enabled = false;
-            cfg->yaesu_enabled = false;
+        // The allowed clients: a CIDR list per server. A board set up before reads the one allowed IPv4 of both
+        // ("rigctl_ip"). Fail closed if a stored value is unreadable or does not parse; only absent keys allow all.
+        char legacy[16] = "";
+        size_t legacy_size = sizeof(legacy);
+        const esp_err_t legacy_err = nvs_get_str(handle, "rigctl_ip", legacy, &legacy_size);
+        bool rigctl_ok = legacy_err == ESP_OK || legacy_err == ESP_ERR_NVS_NOT_FOUND;
+        bool yaesu_ok = rigctl_ok;
+        size_t acl_size = sizeof(cfg->rigctl_allow);
+        esp_err_t acl_err = nvs_get_str(handle, "rigctl_acl", cfg->rigctl_allow, &acl_size);
+        if (acl_err == ESP_ERR_NVS_NOT_FOUND) {
+            strlcpy(cfg->rigctl_allow, legacy_err == ESP_OK ? legacy : "", sizeof(cfg->rigctl_allow));
+        } else {
+            rigctl_ok = acl_err == ESP_OK;
         }
+        acl_size = sizeof(cfg->yaesu_allow);
+        acl_err = nvs_get_str(handle, "yaesu_acl", cfg->yaesu_allow, &acl_size);
+        if (acl_err == ESP_ERR_NVS_NOT_FOUND) {
+            strlcpy(cfg->yaesu_allow, legacy_err == ESP_OK ? legacy : "", sizeof(cfg->yaesu_allow));
+        } else {
+            yaesu_ok = acl_err == ESP_OK;
+        }
+        net_acl_t acl;
+        if (!rigctl_ok || !net_acl_parse(cfg->rigctl_allow, &acl)) {
+            cfg->rigctl_allow[0] = '\0';
+            cfg->rigctl_enabled = false;
+        }
+        uint8_t ro = 0;
+        nvs_get_u8(handle, "rigctl_ro", &ro);
+        cfg->rigctl_ro = ro != 0;
+        ro = 0;
+        nvs_get_u8(handle, "yaesu_ro", &ro);
+        cfg->yaesu_ro = ro != 0;
         uint8_t yaesu_enabled = 0;
         nvs_get_u8(handle, "yaesu_enable", &yaesu_enabled);
-        cfg->yaesu_enabled = yaesu_enabled != 0 && (ip_err == ESP_OK || ip_err == ESP_ERR_NVS_NOT_FOUND);
+        cfg->yaesu_enabled = yaesu_enabled != 0;
+        if (!yaesu_ok || !net_acl_parse(cfg->yaesu_allow, &acl)) {
+            cfg->yaesu_allow[0] = '\0';
+            cfg->yaesu_enabled = false;
+        }
         uint8_t yaesu_debug = 0;
         nvs_get_u8(handle, "yaesu_trace", &yaesu_debug);
         cfg->yaesu_debug = yaesu_debug != 0;
@@ -175,7 +204,14 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_enable", cfg->rigctl_enabled);
     if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_trace", cfg->rigctl_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "rigctl_port", cfg->rigctl_port);
-    if (err == ESP_OK) err = nvs_set_str(handle, "rigctl_ip", cfg->rigctl_ip);
+    if (err == ESP_OK) err = nvs_set_str(handle, "rigctl_acl", cfg->rigctl_allow);
+    if (err == ESP_OK) err = nvs_set_str(handle, "yaesu_acl", cfg->yaesu_allow);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "rigctl_ro", cfg->rigctl_ro);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_ro", cfg->yaesu_ro);
+    if (err == ESP_OK) {
+        const esp_err_t gone = nvs_erase_key(handle, "rigctl_ip");   // replaced by the two lists
+        if (gone != ESP_OK && gone != ESP_ERR_NVS_NOT_FOUND) err = gone;
+    }
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_enable", cfg->yaesu_enabled);
     if (err == ESP_OK) err = nvs_set_u8(handle, "yaesu_trace", cfg->yaesu_debug);
     if (err == ESP_OK) err = nvs_set_u16(handle, "yaesu_port", cfg->yaesu_port);
@@ -274,6 +310,17 @@ bool app_config_yaesu_full(void)
 bool app_config_cat_console_enabled(void)
 {
     return s_active_config.cat_console;
+}
+
+bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_service_t *out)
+{
+    memset(out, 0, sizeof(*out));
+    const bool rig = id == APP_SERVICE_RIGCTL;
+    const bool parsed = net_acl_parse(rig ? cfg->rigctl_allow : cfg->yaesu_allow, &out->allow);
+    out->enabled = parsed && (rig ? cfg->rigctl_enabled : cfg->yaesu_enabled);
+    out->read_only = rig ? cfg->rigctl_ro : cfg->yaesu_ro;
+    out->port = rig ? cfg->rigctl_port : cfg->yaesu_port;
+    return parsed;
 }
 
 bool app_config_tx_enabled(void)

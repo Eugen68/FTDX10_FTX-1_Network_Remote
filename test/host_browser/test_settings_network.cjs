@@ -6,8 +6,8 @@ const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
 const html = require('../page.cjs');
 
-const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, allowed_ip: '192.168.1.5', yaesu_on: false,
-  yaesu_port: 4533, yaesu_trace: false, cat_console: false, log_udp_ip: '', log_udp_port: 2241, acc_web_on: true,
+const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, rigctl_ro: true, rigctl_allow: '192.168.1.0/24,10.8.0.5', yaesu_on: false,
+  yaesu_port: 4533, yaesu_trace: false, yaesu_ro: false, yaesu_allow: '', cat_console: false, log_udp_ip: '', log_udp_port: 2241, acc_web_on: true,
   acc_web_port: 8081, serial_only: { hostname: 'ftdx10-remote', tx_enabled: true, tx_max_seconds: 120, swr_max_x10: 30,
   yaesu_full: false } };
 
@@ -40,7 +40,8 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, allowed_i
   await page.waitForFunction(() => netForm.elements.rigctl_port.value === '4532');
   const f = (name) => page.evaluate((n) => { const el = netForm.elements[n]; return el.type === 'checkbox' ? el.checked : el.value; }, name);
   assert.equal(await f('rigctl_on'), true);
-  assert.equal(await f('allowed_ip'), '192.168.1.5');
+  assert.equal(await f('rigctl_allow'), '192.168.1.0/24,10.8.0.5');
+  assert.equal(await f('rigctl_ro'), true);
   assert.equal(await f('acc_web_port'), '8081');
   assert.match(await page.textContent('#netSerialOnly'), /host name ftdx10-remote\.local · remote TX on · TX limit 120 s · SWR limit 3\.0 · Yaesu CAT full access off/);
   // Not authorized: read only
@@ -58,18 +59,18 @@ const cfg = { rigctl_on: true, rigctl_port: 4532, rigctl_trace: false, allowed_i
   await page.click('#netSave');
   await page.waitForFunction(() => /Restart the board/.test(document.getElementById('netInfo').textContent), null, { timeout: 8000 });
   assert.equal(posts.length, 2);
-  assert.deepEqual(posts[1].body, { pass: 'secret1', rigctl_on: true, rigctl_trace: false, yaesu_on: true, yaesu_trace: false,
-    cat_console: false, acc_web_on: true, rigctl_port: 4532, yaesu_port: 4533, log_udp_port: 2241, acc_web_port: 8081,
-    allowed_ip: '192.168.1.5', log_udp_ip: '192.168.1.10' });
+  assert.deepEqual(posts[1].body, { pass: 'secret1', rigctl_on: true, rigctl_trace: false, rigctl_ro: true, yaesu_on: true,
+    yaesu_trace: false, yaesu_ro: false, cat_console: false, acc_web_on: true, rigctl_port: 4532, yaesu_port: 4533,
+    log_udp_port: 2241, acc_web_port: 8081, rigctl_allow: '192.168.1.0/24,10.8.0.5', yaesu_allow: '', log_udp_ip: '192.168.1.10' });
   assert.equal(posts[1].headers['x-requested-with'], 'ftx1');
   assert.equal(await page.evaluate(() => netForm.elements.pass.value), '', 'the password is not kept in the form');
   assert.equal(await page.isVisible('#netRestart'), true);
   // An invalid address is refused by the browser; the board's refusal is shown
-  await page.fill('input[name="allowed_ip"]', 'abc');
+  await page.fill('input[name="rigctl_allow"]', 'abc');
   await page.fill('input[name="pass"]', 'secret1');
   await page.click('#netSave');
   assert.equal(posts.length, 2);
-  await page.fill('input[name="allowed_ip"]', '');
+  await page.fill('input[name="rigctl_allow"]', '');
   refuse = true;
   await page.click('#netSave');
   await page.waitForFunction(() => /Wrong TX password/.test(document.getElementById('netInfo').textContent));

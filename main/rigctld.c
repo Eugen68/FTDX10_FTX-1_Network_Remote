@@ -21,7 +21,7 @@
 #define SEND_TIMEOUT_MS 1000
 #define CAT_RESULT_POLL_US 20000
 static const char *TAG = "rigctld";
-static atomic_bool s_enabled, s_listening, s_debug;
+static atomic_bool s_enabled, s_listening, s_debug, s_read_only;
 static portMUX_TYPE s_reject_lock = portMUX_INITIALIZER_UNLOCKED;
 static char s_last_rejected[RIGCTL_LINE_SIZE];
 static atomic_uint s_port, s_clients, s_commands, s_rejected;
@@ -62,6 +62,7 @@ rigctld_stats_t rigctld_stats(void)
 static bool set_radio(const rigctl_set_t *set, void *context)
 {
     client_t *client = context;
+    if (atomic_load(&s_read_only)) return false;   // read-only: the client gets an error for every write
     const unsigned ticket = client->ticket;
     esp_err_t err = ESP_ERR_NOT_SUPPORTED;
     switch (set->action) {
@@ -112,7 +113,7 @@ static bool configure_client(int fd)
            setsockopt(fd, SOL_SOCKET, SO_KEEPALIVE, &one, sizeof(one)) == 0;
 }
 
-static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool restricted, uint32_t allowed)
+static void accept_client(int listener, client_t clients[MAX_CLIENTS], const net_acl_t *allow)
 {
     struct sockaddr_in peer;
     socklen_t len = sizeof(peer);
@@ -121,7 +122,7 @@ static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool rest
         if (!socket_retry()) atomic_fetch_add(&s_accept_errors, 1);
         return;
     }
-    if ((!restricted || peer.sin_addr.s_addr == allowed) && fd < FD_SETSIZE) {
+    if (net_acl_allows(allow, ntohl(peer.sin_addr.s_addr)) && fd < FD_SETSIZE) {
         for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
             if (clients[i].fd >= 0) continue;
             if (!configure_client(fd)) {
@@ -237,7 +238,7 @@ static void send_reply(client_t *client)
     }
 }
 
-static void serve(int listener, bool restricted, uint32_t allowed)
+static void serve(int listener, const net_acl_t *allow)
 {
     client_t clients[MAX_CLIENTS] = {{.fd = -1}, {.fd = -1}};
     unsigned sequence[MAX_CLIENTS] = {0};
@@ -312,7 +313,7 @@ static void serve(int listener, bool restricted, uint32_t allowed)
                     send_reply(c);
                 }
             }
-            if (FD_ISSET(listener, &reads)) accept_client(listener, clients, restricted, allowed);
+            if (FD_ISSET(listener, &reads)) accept_client(listener, clients, allow);
         }
         // A reply whose socket stayed unwritable past its deadline: try it once, then drop the client
         for (unsigned i = 0; i < MAX_CLIENTS; ++i) {
@@ -335,13 +336,13 @@ static void rigctld_task(void *arg)
     (void)arg;
     app_config_t cfg;
     app_config_get(&cfg);
-    struct in_addr allowed = {0};
-    const bool restricted = cfg.rigctl_ip[0] != '\0';
-    if (restricted && inet_pton(AF_INET, cfg.rigctl_ip, &allowed) != 1) {
-        ESP_LOGE(TAG, "Invalid configured IPv4 address. NET rigctl did not start");
+    static net_service_t svc;   // the task's only copy; kept off its stack
+    if (!app_config_service(&cfg, APP_SERVICE_RIGCTL, &svc)) {
+        ESP_LOGE(TAG, "Invalid allowed client list. NET rigctl did not start");
         vTaskDelete(NULL);
         return;
     }
+    atomic_store(&s_read_only, svc.read_only);
     struct sockaddr_in address = {
         .sin_family = AF_INET, .sin_port = htons(cfg.rigctl_port), .sin_addr.s_addr = htonl(INADDR_ANY)
     };
@@ -350,9 +351,9 @@ static void rigctld_task(void *arg)
         bind(listener, (struct sockaddr *)&address, sizeof(address)) == 0 &&
         listen(listener, MAX_CLIENTS) == 0) {
         atomic_store(&s_listening, true);
-        ESP_LOGI(TAG, "NET rigctl listening on TCP %u, allowed IPv4: %s",
-                 cfg.rigctl_port, restricted ? cfg.rigctl_ip : "any");
-        serve(listener, restricted, allowed.s_addr);
+        ESP_LOGI(TAG, "NET rigctl listening on TCP %u%s, allowed IPv4: %s", cfg.rigctl_port,
+                 svc.read_only ? " (read-only)" : "", cfg.rigctl_allow[0] ? cfg.rigctl_allow : "any");
+        serve(listener, &svc.allow);
         atomic_store(&s_listening, false);
         ESP_LOGE(TAG, "NET rigctl listener stopped");
     } else {

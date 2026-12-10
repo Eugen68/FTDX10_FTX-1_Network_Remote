@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "net_acl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,9 +64,12 @@ typedef struct {
     bool rigctl_enabled;
     bool rigctl_debug;
     uint16_t rigctl_port;
-    char rigctl_ip[16];      /* allowed client for NET rigctl and the Yaesu CAT server, "" = any */
+    bool rigctl_ro;          /* NET rigctl read-only: every write (frequency, mode, VFO, split) refused */
+    char rigctl_allow[NET_ACL_TEXT_MAX + 1];  /* allowed NET rigctl clients, IPv4 CIDR list, "" = any */
     bool yaesu_enabled;      /* Yaesu CAT over TCP (OmniRig through a virtual COM port) */
     bool yaesu_debug;
+    bool yaesu_ro;           /* Yaesu CAT over TCP read-only (the COM port is not affected) */
+    char yaesu_allow[NET_ACL_TEXT_MAX + 1];   /* allowed Yaesu CAT clients, IPv4 CIDR list, "" = any */
     bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
     bool tx_enabled;
@@ -115,6 +119,11 @@ bool app_config_yaesu_enabled(void);
 /** Yaesu CAT full access: commands the server does not answer itself go to the radio as they are. */
 bool app_config_yaesu_full(void);
 bool app_config_cat_console_enabled(void);
+
+typedef enum { APP_SERVICE_RIGCTL, APP_SERVICE_YAESU } app_service_id_t;
+/** A CAT server's settings (on, read-only, port, allowed clients). False if its allowed list does not parse:
+ *  the service is then reported off (fail closed). A later TCI server would get its own id here. */
+bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_service_t *out);
 
 /**
  * @brief Check if the configuration has a valid Wi-Fi SSID configured.

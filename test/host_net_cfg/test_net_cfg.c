@@ -19,17 +19,19 @@ int main(void)
 {
     char pass[65], why[96];
     app_config_t c = base();
-    assert(net_cfg_apply_json("{\"pass\":\"abc123\",\"rigctl_on\":true,\"rigctl_port\":4600,\"allowed_ip\":\"192.168.1.5\","
+    assert(net_cfg_apply_json("{\"pass\":\"abc123\",\"rigctl_on\":true,\"rigctl_port\":4600,\"rigctl_allow\":\" 192.168.1.5, 10.8.0.0/16\","
+                              "\"rigctl_ro\":true,\"yaesu_allow\":\"192.168.1.0/24\","
                               "\"yaesu_on\":true,\"yaesu_trace\":true,\"cat_console\":true,\"log_udp_ip\":\"192.168.1.10\","
                               "\"log_udp_port\":2242,\"acc_web_on\":true,\"acc_web_port\":8082}", &c, pass, sizeof(pass),
                               why, sizeof(why)));
-    assert(!strcmp(pass, "abc123") && c.rigctl_enabled && c.rigctl_port == 4600 && !strcmp(c.rigctl_ip, "192.168.1.5"));
+    assert(!strcmp(pass, "abc123") && c.rigctl_enabled && c.rigctl_port == 4600 && !strcmp(c.rigctl_allow, "192.168.1.5,10.8.0.0/16"));
+    assert(c.rigctl_ro && !c.yaesu_ro && !strcmp(c.yaesu_allow, "192.168.1.0/24"));
     assert(c.yaesu_enabled && c.yaesu_debug && c.yaesu_port == 4533 && c.cat_console);
     assert(!strcmp(c.log_udp_ip, "192.168.1.10") && c.log_udp_port == 2242 && c.acc_web_enabled && c.acc_web_port == 8082);
     assert(!strcmp(c.tx_pass, "secret1") && c.tx_enabled && c.tx_max_seconds == 120);   // untouched
     // Clearing: "" = any client / Log4OM off
-    assert(net_cfg_apply_json("{\"pass\":\"x\",\"allowed_ip\":\"\",\"log_udp_ip\":\"\"}", &c, pass, sizeof(pass), why, sizeof(why)));
-    assert(!c.rigctl_ip[0] && !c.log_udp_ip[0]);
+    assert(net_cfg_apply_json("{\"pass\":\"x\",\"rigctl_allow\":\"\",\"yaesu_allow\":\"\",\"log_udp_ip\":\"\"}", &c, pass, sizeof(pass), why, sizeof(why)));
+    assert(!c.rigctl_allow[0] && !c.yaesu_allow[0] && !c.log_udp_ip[0]);
     // Errors leave the settings as they were
     const app_config_t before = c;
     const char *bad[] = {
@@ -39,8 +41,11 @@ int main(void)
         "{\"pass\":\"x\",\"rigctl_port\":70000}",
         "{\"pass\":\"x\",\"yaesu_port\":4600}",                     // the same as NET rigctl
         "{\"pass\":\"x\",\"acc_web_port\":4533}",
-        "{\"pass\":\"x\",\"allowed_ip\":\"192.168.1.256\"}",
-        "{\"pass\":\"x\",\"allowed_ip\":\"192.168.1\"}",
+        "{\"pass\":\"x\",\"rigctl_allow\":\"192.168.1.256\"}",
+        "{\"pass\":\"x\",\"rigctl_allow\":\"192.168.1\"}",
+        "{\"pass\":\"x\",\"yaesu_allow\":\"192.168.1.5/24\"}",   // host bits under the prefix
+        "{\"pass\":\"x\",\"allowed_ip\":\"192.168.1.5\"}",       // the old key
+        "{\"pass\":\"x\",\"yaesu_ro\":1}",
         "{\"pass\":\"x\",\"log_udp_ip\":\"pc.local\"}",
         "{\"pass\":\"x\",\"rigctl_on\":1}",
         "{\"pass\":\"x\",\"tx_enabled\":true}",                     // serial menu only
@@ -57,11 +62,12 @@ int main(void)
     assert(!net_cfg_apply_json("{\"rigctl_on\":true}", &c, pass, sizeof(pass), why, sizeof(why)) &&
            !strcmp(why, "TX password required"));
     // GET /netcfg: the settings, and the serial-menu-only ones for display; never a password
-    char out[640];
+    char out[NET_CFG_OUT_BYTES];
     c = base();
     c.yaesu_full = true;
     assert(net_cfg_format(&c, out, sizeof(out)) > 0);
     assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true"));
+    assert(strstr(out, "\"rigctl_ro\":false") && strstr(out, "\"yaesu_allow\":\"\""));
     assert(strstr(out, "\"hostname\":\"ftdx10-remote\"") && !strstr(out, "secret1"));
     assert(net_cfg_format(&c, out, 40) == -1);
     puts("host_net_cfg: all tests passed");
