@@ -299,6 +299,17 @@ idf.py -p PORT flash monitor
 - If no port appears, you may need the driver for the board's USB-UART chip (CP210x).
 - To leave `idf.py monitor`, press `Ctrl` + `]`.
 
+#### Building with PlatformIO (optional)
+
+The same project also builds with PlatformIO (`platformio.ini`), for example from Visual Studio Code with the
+PlatformIO extension. It uses the same `CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv` and
+`main/idf_component.yml` as `idf.py`.
+
+1. Open this folder in Visual Studio Code with the PlatformIO extension. The first build installs the pioarduino
+   platform with ESP-IDF 6.1.1 (it takes a while and needs `openssl` on the PATH for the HTTPS certificate).
+2. Build: PlatformIO → esp32s3-n16r8 → Build (or `pio run`).
+3. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
+
 #### Flashing on Windows with a double click
 
 [`tools/scrie_firmware.bat`](tools/scrie_firmware.bat) (Romanian prompts) installs esptool if needed, lists the COM ports, and either updates the app while **keeping** the Wi-Fi and passwords (`ota_data_initial.bin` at 0xf000 and the app at 0x20000) or writes the whole merged image (which **erases** the settings, for a new board). Put it in the folder with the `.bin` files from `build/`, with `network_remote-merged.bin` from the merge command below and a copy of `network_remote.bin` named `network_remote_ota.bin`.
