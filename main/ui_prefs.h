@@ -6,7 +6,7 @@
 #include <stdint.h>
 
 #define UI_PREFS_JSON_BYTES 1024
-#define UI_PREFS_FIELD_COUNT 29
+#define UI_PREFS_FIELD_COUNT 30
 
 typedef struct {
     uint32_t present;
