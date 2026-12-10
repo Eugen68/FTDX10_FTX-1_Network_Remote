@@ -292,14 +292,76 @@ refreshAudioDevices();
 try { const r = localStorage.getItem(STREAM_RATE_KEY); if (r) streamRateSel.value = r; } catch (e) {}
 if (!streamRateSel.value) streamRateSel.value = '16000';
 const STREAM_CODEC_KEY = 'ftx1.streamCodec';
+const LISTENERS_FULL_RETRY_MS = 5000;   // the board's listener places were all taken: first retry, then doubled
+const LISTENERS_FULL_RETRY_MAX_MS = 60000;
+let listenersFullRetries = 0;
+// A browser keeps at most 6 HTTP/1.1 connections to one host, shared by all its tabs, and each playing tab holds
+// one for its stream. With 6 playing tabs every other request of every tab (CAT, /status) waits forever, and so
+// does the next stream. So at most TAB_STREAMS_MAX tabs of this browser play at once; more listeners need other
+// browsers or devices. The places are Web Locks, which are shared by the tabs of one browser profile.
+const TAB_STREAMS_MAX = 4;
+let tabStreamRelease = null;
+
+async function takeTabStreamPlace() {
+  if (tabStreamRelease || !navigator.locks) return true;
+  for (let i = 0; i < TAB_STREAMS_MAX; i++) {
+    let release;
+    const held = new Promise((r) => { release = r; });
+    const got = await new Promise((resolve) => {
+      navigator.locks.request('ftx1-stream-' + i, { ifAvailable: true }, (lock) => {
+        resolve(!!lock);
+        return lock ? held : undefined;   // kept until freeTabStreamPlace()
+      }).catch(() => resolve(false));
+    });
+    if (got) { tabStreamRelease = release; return true; }
+  }
+  return false;
+}
+
+function freeTabStreamPlace() {
+  if (tabStreamRelease) { tabStreamRelease(); tabStreamRelease = null; }
+}
+
+function listenersFullDelay() {
+  const ms = Math.min(LISTENERS_FULL_RETRY_MAX_MS, LISTENERS_FULL_RETRY_MS * 2 ** listenersFullRetries);
+  listenersFullRetries++;
+  return ms;
+}
 const streamCodecSel = document.getElementById('streamCodecSel');
 try { const c = localStorage.getItem(STREAM_CODEC_KEY); if (c === 'pcm' || c === 'adpcm') streamCodecSel.value = c; } catch (e) {}
 // The stream format beside LATENCY: while no stream plays it shows the rate and codec selected (the page used to
 // say 48.0 kHz there until the first Play, whatever was selected); a playing stream shows what the board sends
 function scopeRateIdle() {
   document.getElementById('scopeRateText').textContent = (Number(streamRateSel.value) / 1000).toFixed(1) + ' kHz ' +
-    (streamCodecSel.value === 'adpcm' ? 'ADPCM' : 'PCM');
+    ({ adpcm: 'ADPCM', opus: 'Opus', opus2: 'Opus stereo' }[streamCodecSel.value] || 'PCM');
 }
+// Opus needs the browser's own decoder (WebCodecs): the choice is offered only where it exists. If decoding fails
+// during a stream, this page goes on with the ADPCM stream until it is reloaded.
+let opusFailed = false;
+let codecDec = null;   // the ADPCM or Opus decoder of the running stream
+// Opus is one channel (MAIN) by default: the stereo encoder costs the board about twice the CPU of the mono one
+const streamOpusOpt = streamCodecSel.querySelector('option[value="opus"]');
+const streamOpus2Opt = streamCodecSel.querySelector('option[value="opus2"]');
+// Opus needs the browser's decoder and a board built with it (/status opus_available; older boards omit it)
+const boardOpus = fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(10000) })
+  .then((r) => (r.ok ? r.json() : null)).then((s) => s?.opus_available !== false).catch(() => true);
+Promise.all([opusSupported(), boardOpus]).then(([browserOk, boardOk]) => {
+  const ok = browserOk && boardOk;
+  streamOpusOpt.hidden = streamOpusOpt.disabled = !ok;
+  if (streamOpus2Opt) streamOpus2Opt.hidden = streamOpus2Opt.disabled = !ok;
+  if (!ok) {
+    // Opus was chosen here before: go on with the other compressed stream
+    try { if (/^opus2?$/.test(localStorage.getItem(STREAM_CODEC_KEY) || '')) streamCodecSel.value = 'adpcm'; } catch (e) {}
+    return;
+  }
+  try {
+    const saved = localStorage.getItem(STREAM_CODEC_KEY);
+    if ((saved === 'opus' || saved === 'opus2') && streamCodecSel.value !== saved) {
+      streamCodecSel.value = saved;
+      if (abort) { stop(); start(); }
+    }
+  } catch (e) {}
+});
 streamCodecSel.addEventListener('change', () => {
   try { localStorage.setItem(STREAM_CODEC_KEY, streamCodecSel.value); } catch (e) {}
   if (abort) { stop(); start(); }   // the format is chosen when the stream starts
@@ -401,24 +463,57 @@ async function start() {
   }, 500);
   btnPlay.textContent = 'PWR OFF / STOP';
   btnPlay.classList.add('running');
+  let opusStats = null;
   try {
-    // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
-    const compressed = streamCodecSel.value === 'adpcm';
-    const mono = compressed && lastCatState?.dual_rx === false;
-    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(streamRateSel.value) +
-      (compressed ? '&codec=adpcm' : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
+    // Compressed: ADPCM or Opus, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores
+    // both and sends PCM (no X-Codec). Opus always asks for 16 kHz: its encoder is set up for that rate.
+    const opusSel = (streamCodecSel.value === 'opus' || streamCodecSel.value === 'opus2') && !streamOpusOpt.disabled;
+    const codec = opusSel ? (opusFailed ? 'adpcm' : 'opus') : streamCodecSel.value === 'adpcm' ? 'adpcm' : 'pcm';
+    const mono = (codec !== 'pcm' && lastCatState?.dual_rx === false) ||
+      (codec === 'opus' && streamCodecSel.value !== 'opus2');
+    if (!await takeTabStreamPlace()) {
+      if (abort !== myAbort) return;
+      document.getElementById('scopeRateText').textContent =
+        `${TAB_STREAMS_MAX} tabs of this browser already play the audio (use another browser or device)`;
+      if (!isUserStopped) scheduleReconnect(listenersFullDelay());
+      return;
+    }
+    if (abort !== myAbort) return;
+    const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(codec === 'opus' ? '16000' : streamRateSel.value) +
+      (codec !== 'pcm' ? '&codec=' + codec : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
       if (abort !== myAbort) return;
-      if (!isUserStopped) scheduleReconnect();
+      // All listener places on the board are taken: say so, and ask again every few seconds
+      let full = false;
+      // ... or the board is short of internal RAM: the same, until it recovers
+      const reason = res.status === 503 ? res.headers.get('X-Reason') : null;
+      if (reason === 'listeners-full' || reason === 'low-memory') {
+        full = true;
+        const msg = await res.text().catch(() => '');
+        document.getElementById('scopeRateText').textContent = msg || 'The board is full: no more listeners';
+      }
+      if (full) freeTabStreamPlace();   // not playing: leave the place to another tab of this browser
+      if (!isUserStopped) scheduleReconnect(full ? listenersFullDelay() : undefined);
       else stop();
       return;
     }
+    listenersFullRetries = 0;
+    window.audioStreamId = res.headers.get('X-Stream-Id') || null;   // Settings → Audio asks /status for this stream
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
     const width = +res.headers.get('X-Bytes-Per-Sample');
-    const adpcm = res.headers.get('X-Codec') === 'adpcm' ? makeAdpcmDecoder() : null;
+    const xCodec = res.headers.get('X-Codec');
+    opusStats = xCodec === 'opus' ? {} : null;
+    if (codecDec) codecDec.close?.();
+    try {
+      codecDec = xCodec === 'adpcm' ? makeAdpcmDecoder() : xCodec === 'opus' ? makeOpusDecoder(rate, ch, opusStats) : null;
+    } catch (e) {
+      if (xCodec === 'opus') opusFailed = true;   // the next attempt asks for ADPCM
+      throw e;
+    }
+    const codecDecHere = codecDec;
     document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' +
-      (adpcm ? 'ADPCM' : (width * 8) + 'bit');
+      (xCodec === 'adpcm' ? 'ADPCM' : xCodec === 'opus' ? 'Opus' : (width * 8) + 'bit');
 
     if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
       ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
@@ -479,6 +574,7 @@ async function start() {
     // Diagnostics (console: audioDiag): tells a server/network stall (maxReadMs) from a browser stall (maxProcMs)
     const diag = window.audioDiag = { since: performance.now(), stream: document.getElementById('scopeRateText').textContent,
       underruns: 0, maxReadMs: 0, maxProcMs: 0, slowReads: 0, chunks: 0, dropped: 0, target: LAT.min, catchups: 0, hz: 0, playPpm: 0,
+      opus: xCodec === 'opus' ? opusStats : null,
       engine: player ? 'worklet' : 'buffers', stretches: 0, first: 0, prev: null };
     diag.first = diag.since;
     if (rxDiagCarry) {
@@ -522,7 +618,7 @@ async function start() {
       diag.chunks++;
       if (readMs > diag.maxReadMs) diag.maxReadMs = readMs;
       if (readMs > 150) diag.slowReads++;
-      pending = concat(pending, adpcm ? adpcm.push(value) : value);
+      pending = concat(pending, codecDecHere ? await codecDecHere.push(value) : value);
 
       // Pre-buffer initial audio before playing (the playout engine waits for the target itself)
       if (isPrebuffering && !player) {
@@ -622,6 +718,7 @@ async function start() {
     }
   } catch (e) {
     if (e.name !== 'AbortError') console.error('Stream error:', e);
+    if (opusStats?.errors && e.name !== 'AbortError') opusFailed = true;   // the browser could not decode Opus
   } finally {
     clearPageInterval(watchdog);
   }
@@ -634,7 +731,7 @@ async function start() {
   }
 }
 
-function scheduleReconnect() {
+function scheduleReconnect(delayMs = 500) {
   if (reconnectTimer) return;
   reconnectTimer = setTimeout(() => {
     reconnectTimer = null;
@@ -648,7 +745,7 @@ function scheduleReconnect() {
       if (window.audioDiag && !rxDiagCarry) rxDiagCarry = window.audioDiag;
       start();
     }
-  }, 500);
+  }, delayMs);
 }
 
 function stop() {
@@ -657,6 +754,8 @@ function stop() {
   try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   if (abort) { abort.abort(); abort = null; }
+  freeTabStreamPlace();
+  if (codecDec) { codecDec.close?.(); codecDec = null; }
   closePlaybackElement();
   rxPlayerStop();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }

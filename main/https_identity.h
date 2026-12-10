@@ -14,6 +14,10 @@ void https_identity_request_regeneration(void);
 // a device identity cannot be loaded or generated.
 esp_err_t https_identity_start(httpd_handle_t *server, httpd_ssl_config_t *config);
 
+// Another HTTPS server (the Wavelog QSY port) with the identity the main server uses. Call after
+// https_identity_start(); ESP_ERR_INVALID_STATE while that runs on the embedded fallback.
+esp_err_t https_identity_start_extra(httpd_handle_t *server, httpd_ssl_config_t *config);
+
 // Compare the active SAN with the current IPv4 address, including DHCP changes.
 bool https_identity_covers_ip(void);
 /** True when the active certificate names this board's host name (<host name>.local, serial menu h). */

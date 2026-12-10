@@ -7,6 +7,7 @@
  * (3 s window at boot), USB audio, CAT, Wi-Fi, the HTTPS server, and finally mDNS (https://<host name>.local/).
  */
 
+#include "esp_heap_caps.h"
 #include "esp_log.h"
 #include "app_config.h"
 #include "build_info.h"
@@ -18,6 +19,7 @@
 #include "cw_key.h"
 #include "ft8_tx.h"
 #include "console_menu.h"
+#include "user_store.h"
 #include "mdns.h"
 #include "nvs_flash.h"
 #include "ota.h"
@@ -26,6 +28,8 @@
 #include "web_server.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
+#include "wavelog.h"
+#include "tci.h"
 #include "wifi_sta.h"
 
 static const char *TAG = "main";
@@ -46,6 +50,7 @@ void app_main(void)
     }
     ESP_ERROR_CHECK(ret);
     ESP_ERROR_CHECK(app_config_init());
+    ESP_ERROR_CHECK(user_store_init());
 
     // Check UART console for interactive menu or unconfigured Wi-Fi (3s timeout)
     if (!console_menu_check_and_run(3)) {
@@ -72,6 +77,8 @@ void app_main(void)
     rigctld_start();
     yaesu_catd_start();
     acc_web_start();   // the ACC Scope page, when enabled in the serial menu (not fatal)
+    if (wavelog_start() != ESP_OK) ESP_LOGW(TAG, "Wavelog client not started");   // not fatal
+    if (tci_start() != ESP_OK) ESP_LOGW(TAG, "TCI server not started");           // not fatal
     ota_confirm_running();   // reached only when Wi-Fi and the web server came up
 
     // Advertise https://<hostname>.local/ on the LAN (default: trx-remote.local)
@@ -82,4 +89,10 @@ void app_main(void)
     ESP_ERROR_CHECK(mdns_instance_name_set(NETWORK_REMOTE_NAME));
     ESP_ERROR_CHECK(mdns_service_add(NULL, "_https", "_tcp", 443, NULL, 0));
     ESP_LOGI(TAG, "Open https://%s.local/", cfg.hostname);
+
+    // The lowest free internal RAM (/status int_min, the board log) counts from here, not from power-on. It is the
+    // sum of each internal heap's own low, and the 32 KB pool kept internal for DMA (SPIRAM_MALLOC_RESERVE_INTERNAL)
+    // reads 0 from its creation although nothing has used it: int_min was 32 KB too low. The boot's own lows
+    // (Wi-Fi start-up) say nothing about streaming, which is what int_min is watched for.
+    heap_caps_monitor_local_minimum_free_size_start();
 }

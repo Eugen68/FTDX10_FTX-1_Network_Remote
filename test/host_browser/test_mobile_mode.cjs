@@ -1,5 +1,5 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: the MOBILE button. On, it sets receive audio to 16 kHz Compressed with LATENCY Auto,
+// Browser regression test: the MOBILE button. On, it sets receive audio to 16 kHz Opus (or Compressed) with LATENCY Auto,
 // asks the ACC scope for 5 frames a second and reads /cat once a second; off, it restores the audio settings in use
 // before. It is remembered in this browser. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
@@ -52,9 +52,11 @@ const html = require('../page.cjs');
   await page.waitForTimeout(300);
   assert.equal(scopeFps.at(-1), '25', 'full frame rate without Mobile mode');
 
+  // Opus (MAIN only) where the browser decodes it (WebCodecs), else Compressed (mobile.js)
+  const mob = await page.evaluate(() => !streamOpusOpt.disabled) ? 'opus' : 'adpcm';
   await page.click('#btnMobile');
   const on = await audio();
-  assert.deepEqual(pick(on), { rate: '16000', codec: 'adpcm', latency: 'auto' });
+  assert.deepEqual(pick(on), { rate: '16000', codec: mob, latency: 'auto' });
   assert.equal(on.lat, true, 'the Auto latency profile in use');
   assert.equal(on.min, 0.3, 'Auto keeps at least 0.3 s in Mobile mode');
   assert.equal(await page.evaluate(() => mobileMode), true);
@@ -67,12 +69,12 @@ const html = require('../page.cjs');
   await page.waitForTimeout(1200);
   assert.ok(smTimes.length - sm0 >= 3, 'the S meter from /sm about 4 times a second: ' + (smTimes.length - sm0));
   assert.deepEqual(await page.evaluate(() => [localStorage.getItem('ftx1.mobile'), localStorage.getItem('ftx1.streamRate'),
-    localStorage.getItem('ftx1.streamCodec'), localStorage.getItem('ftx1.latency')]), ['1', '16000', 'adpcm', 'auto']);
+    localStorage.getItem('ftx1.streamCodec'), localStorage.getItem('ftx1.latency')]), ['1', '16000', mob, 'auto']);
 
   // Remembered after a reload
   await page.reload();
   assert.equal(await page.evaluate(() => mobileMode), true);
-  assert.deepEqual(pick(await audio()), { rate: '16000', codec: 'adpcm', latency: 'auto' });
+  assert.deepEqual(pick(await audio()), { rate: '16000', codec: mob, latency: 'auto' });
   assert.equal(await page.getAttribute('#btnMobile', 'aria-pressed'), 'true');
   assert.equal(await page.evaluate(() => LAT.min), 0.3, 'the 0.3 s floor after a reload');
 

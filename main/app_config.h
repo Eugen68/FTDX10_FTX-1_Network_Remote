@@ -13,6 +13,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
+#include "net_acl.h"
 
 #ifdef __cplusplus
 extern "C" {
@@ -63,11 +64,19 @@ typedef struct {
     bool rigctl_enabled;
     bool rigctl_debug;
     uint16_t rigctl_port;
-    char rigctl_ip[16];      /* allowed client for NET rigctl and the Yaesu CAT server, "" = any */
+    bool rigctl_ro;          /* NET rigctl read-only: every write (frequency, mode, VFO, split) refused */
+    char rigctl_allow[NET_ACL_TEXT_MAX + 1];  /* allowed NET rigctl clients, IPv4 CIDR list, "" = any */
     bool yaesu_enabled;      /* Yaesu CAT over TCP (OmniRig through a virtual COM port) */
     bool yaesu_debug;
+    bool yaesu_ro;           /* Yaesu CAT over TCP read-only (the COM port is not affected) */
+    char yaesu_allow[NET_ACL_TEXT_MAX + 1];   /* allowed Yaesu CAT clients, IPv4 CIDR list, "" = any */
     bool yaesu_full;         /* Yaesu CAT full access: every command to the radio, TX / PS / EX too (owner, 2026-12-03); off by default */
     uint16_t yaesu_port;
+    bool tci_enabled;        /* TCI server (WebSocket), off by default */
+    bool tci_tx;             /* TCI transmit (TRX / TUNE / DRIVE / TX audio), serial menu only, off by default (owner, 2026-12-06) */
+    bool tci_ro;             /* TCI read-only: every change of the radio refused (audio and reads still served) */
+    uint16_t tci_port;
+    char tci_allow[NET_ACL_TEXT_MAX + 1];     /* allowed TCI clients, IPv4 CIDR list, "" = any */
     bool tx_enabled;
     bool cat_console;        /* the page's CAT console (typed commands); off by default */
     bool com_cat;            /* the COM (USB-serial) port answers Yaesu CAT after the boot menu; off by default */
@@ -114,7 +123,14 @@ bool app_config_rigctl_enabled(void);
 bool app_config_yaesu_enabled(void);
 /** Yaesu CAT full access: commands the server does not answer itself go to the radio as they are. */
 bool app_config_yaesu_full(void);
+/** TCI transmit: the server on, not read-only, and its TX switch on (remote TX is checked by tx.c) */
+bool app_config_tci_tx(void);
 bool app_config_cat_console_enabled(void);
+
+typedef enum { APP_SERVICE_RIGCTL, APP_SERVICE_YAESU, APP_SERVICE_TCI } app_service_id_t;
+/** A CAT server's settings (on, read-only, port, allowed clients). False if its allowed list does not parse:
+ *  the service is then reported off (fail closed). */
+bool app_config_service(const app_config_t *cfg, app_service_id_t id, net_service_t *out);
 
 /**
  * @brief Check if the configuration has a valid Wi-Fi SSID configured.
