@@ -3,7 +3,7 @@
 // AI noise reduction: HamNoise by e04 (https://github.com/e04/HamNoise, MIT License, see NOTICE) on the
 // audio this page plays. Each receiver channel can pass an AudioWorklet (see <script id="hn-worklet-src">)
 // between the channel split and its speaker gain; the scope analysers and the decoders tap the audio
-// before it, so they always get the original. The WebAssembly (CW 1.6 MB, voice 4.3 MB) is too large for
+// before it, so they always get the original. The WebAssembly (CW 1.6 MB, voice 4.3 MB, v3 4.8 MB) is too large for
 // the firmware: it is downloaded from jsDelivr at a fixed commit, checked against its SHA-256 and kept in
 // the browser's cache. Receive only: nothing here talks to the radio.
 // ============================================================================
@@ -13,13 +13,18 @@ const HN_ASSETS = {
            sha: '7e39fbba322dc9aa88135cf4eb1b27dc2f278997e1ef7a734d2159ae9435535b', mb: 1.7 },
   voice: { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-voice.wasm',
            sha: 'd032f7cf2c36df685a253772eb4ea50c6a19d0e9b54e27c409a72aa0d9dacd97', mb: 4.3 },
+  // HamNoise v3 (one INT8 model file for CW and voice, published compiled only): the stronger cleaning but
+  // about half of one CPU core, so the page uses it only in CW and SSB on HF (see hnTargetFor)
+  v3:    { path: '/gh/e04/HamNoise@dba16b86ce9b573f52a4d328d47d02db6d6c038a/web/public/denoise.wasm',
+           sha: 'e21a6c46918caa725961107a27dd872ac043348b216fc60b136ad580243589c8', mb: 4.8 },
 };
 // HamNoise's models: CW and Voice (v2) are its own choices; Voice lite (its v1 voice model, in the same file
 // as v2) costs about 1/45 of v2. All the page's AudioWorklets share one audio thread, so two v2 voice models
 // can need more than the whole thread on a slower PC: the audio then stops (heard as a mute).
-const HN_MODEL_ID = { cw: 0, voice: 2, lite: 1 };
-const HN_WASM = { cw: 'cw', voice: 'voice', lite: 'voice' };
-const HN_LABEL = { cw: 'CW', voice: 'VOICE', lite: 'VOICE LITE' };
+const HN_MODEL_ID = { cw: 0, voice: 2, lite: 1, v3cw: 0, v3ssb: 1 };
+const HN_WASM = { cw: 'cw', voice: 'voice', lite: 'voice', v3cw: 'v3', v3ssb: 'v3' };
+const HN_LABEL = { cw: 'CW', voice: 'VOICE', lite: 'VOICE LITE', v3cw: 'V3 CW', v3ssb: 'V3 SSB' };
+const HN_HF_MIN = 1800000, HN_HF_MAX = 30000000;   // V3: the HF amateur bands, 160 m to 10 m
 const HN_CACHE = 'hamnoise-v1';
 const HN_PREFS_KEY = 'ftx1.hn';
 const HN_OUTPUT_LATENCY_MS = 45;   // the worklet's output cushion (HamNoise default 90 ms)
@@ -29,7 +34,7 @@ let HN_CDN = 'https://cdn.jsdelivr.net';
 const HN_STRENGTH_START = 70;
 const hnStrengthOk = (v) => Number.isFinite(v) && v >= 0 && v <= 100;
 const hnSettings = { on: [false, false], model: ['auto', 'auto'], strength: [HN_STRENGTH_START, HN_STRENGTH_START] };
-const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite'].includes(m);
+const hnModelOk = (m) => ['auto', 'cw', 'voice', 'lite', 'v3'].includes(m);
 try {
   const saved = JSON.parse(localStorage.getItem(HN_PREFS_KEY) || '{}');
   if (Array.isArray(saved.on)) hnSettings.on = [saved.on[0] === true, saved.on[1] === true];
@@ -45,6 +50,7 @@ const hnChan = [0, 1].map((idx) => ({ idx, node: null, target: null, gen: 0, sta
 const hnBytes = {};                    // target -> Promise<ArrayBuffer> (checked)
 const hnModuleCtx = new WeakMap();     // AudioContext -> Promise (worklet module added)
 let hnMode = ['', ''];                 // the receivers' modes from /cat (FTDX10: the active VFO's)
+let hnFreq = [0, 0];                   // and their frequencies (Hz)
 
 function hnSave() {
   try { localStorage.setItem(HN_PREFS_KEY, JSON.stringify(hnSettings)); } catch (e) {}
@@ -95,10 +101,22 @@ function hnModule(c) {
   return hnModuleCtx.get(c);
 }
 
+// V3 (the owner's choice, 2026-12-09): only in CW and SSB on HF, its CW or voice model; elsewhere it falls back
+// to AUTO
+function hnV3Target(i) {
+  const f = hnFreq[i], m = hnMode[i] || '';
+  if (!(f >= HN_HF_MIN && f < HN_HF_MAX)) return null;
+  if (/^CW/.test(m)) return 'v3cw';
+  return m === 'USB' || m === 'LSB' ? 'v3ssb' : null;
+}
+
 // CW model in CW, the voice model in every other mode (unless chosen by hand); the light voice model when
 // AI NR is on for both receivers, so two of them fit on the one audio thread
 function hnTargetFor(i) {
-  if (hnSettings.model[i] !== 'auto') return hnSettings.model[i];
+  if (hnSettings.model[i] === 'v3') {
+    const v3 = hnV3Target(i);
+    if (v3) return v3;
+  } else if (hnSettings.model[i] !== 'auto') return hnSettings.model[i];
   if (/^CW/.test(hnMode[i] || '')) return 'cw';
   return hnSettings.on[0] && hnSettings.on[1] ? 'lite' : 'voice';
 }
@@ -183,9 +201,12 @@ function hnRebuild() {
 
 function hnApplyCat(d) {
   const single = d.dual_rx === false;
-  const modes = [single && d.rx_vfo === 'sub' ? d.mode_sub : d.mode_main, single ? '' : d.mode_sub];
+  const onSub = single && d.rx_vfo === 'sub';
+  const modes = [onSub ? d.mode_sub : d.mode_main, single ? '' : d.mode_sub];
+  const freqs = [onSub ? d.freq_sub : d.freq_main, single ? 0 : d.freq_sub];
   const before = [hnTargetFor(0), hnTargetFor(1)];
   hnMode = modes.map((m) => m || '');
+  hnFreq = freqs.map((f) => (d.connected !== false && Number.isFinite(f) ? f : 0));
   [0, 1].forEach((i) => { if (hnSettings.on[i] && hnTargetFor(i) !== before[i]) hnRoute(i); });
 }
 
@@ -208,7 +229,8 @@ function hnShow() {
     else if (on && c.state === 'error') text = 'ERROR ' + c.error + ' (downloaded from cdn.jsdelivr.net): original audio.';
     else if (on && c.idle) text = HN_LABEL[c.target || t] + ' model, paused: no audio on this receiver';
     else if (on) text = HN_LABEL[c.target || t] + ' model' +
-      (Number.isFinite(c.load) ? ', CPU ' + c.load + ' %' + (c.load > 70 ? ' (too heavy for this PC: use VOICE LITE)' : '') : '');
+      (Number.isFinite(c.load) ? ', CPU ' + c.load + ' %' + (c.load > 70 ? ' (too heavy for this PC: use ' + (HN_WASM[c.target || t] === 'v3' ? 'AUTO' : 'VOICE LITE') + ')' : '') : '');
+    if (on && hnSettings.model[i] === 'v3' && HN_WASM[t] !== 'v3' && c.state !== 'error') text += ' (V3 only in CW / SSB on HF: AUTO here)';
     // Both receivers share one audio thread: warn when together they need nearly all of it
     const total = hnChan.reduce((sum, ch, k) => sum + (hnSettings.on[k] && ch.state === 'on' && !ch.idle && Number.isFinite(ch.load) ? ch.load : 0), 0);
     if (on && c.state === 'on' && hnChan.every((ch, k) => hnSettings.on[k]) && total > 85) {

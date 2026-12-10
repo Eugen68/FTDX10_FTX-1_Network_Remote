@@ -51,8 +51,9 @@ for (const [from, to, radius] of [[48000, 9600, 128], [16000, 9600, 128], [44100
 }
 
 // 2. AUTO: the CW model in CW only
-const sel = vm.createContext({ hnSettings: { model: ['auto', 'auto'], on: [true, false] }, hnMode: ['', ''] });
-vm.runInContext(section('function hnTargetFor(i) {', 'function hnParams(') + 'this.hnTargetFor = hnTargetFor;', sel);
+const sel = vm.createContext({ hnSettings: { model: ['auto', 'auto'], on: [true, false] }, hnMode: ['', ''], hnFreq: [7030000, 0],
+                              HN_HF_MIN: 1800000, HN_HF_MAX: 30000000 });
+vm.runInContext(section('function hnV3Target(i) {', 'function hnParams(') + 'this.hnTargetFor = hnTargetFor;', sel);
 const pick = (mode, model = 'auto') => { sel.hnSettings.model[0] = model; sel.hnMode[0] = mode; return sel.hnTargetFor(0); };
 assert.equal(pick('CW-U'), 'cw');
 assert.equal(pick('CW-L'), 'cw');
@@ -66,4 +67,21 @@ assert.equal(pick('USB'), 'lite');
 assert.equal(pick('CW-U'), 'cw');
 assert.equal(pick('USB', 'voice'), 'voice');
 
-console.log('AI noise reduction: resampler matches HamNoise (5 rate pairs), AUTO model choice (VOICE LITE with both receivers on)');
+// 3. V3: only in CW and SSB on HF; AUTO anywhere else
+sel.hnSettings.on = [true, false];
+const v3 = (mode, hz) => { sel.hnFreq[0] = hz; return pick(mode, 'v3'); };
+assert.equal(v3('CW-U', 7030000), 'v3cw');
+assert.equal(v3('CW-L', 1830000), 'v3cw');
+assert.equal(v3('USB', 14200000), 'v3ssb');
+assert.equal(v3('LSB', 3700000), 'v3ssb');
+assert.equal(v3('USB', 29999999), 'v3ssb');
+assert.equal(v3('USB', 30000000), 'voice', '30 MHz is not HF');
+assert.equal(v3('USB', 50150000), 'voice', '6 m');
+assert.equal(v3('CW-U', 144050000), 'cw', '2 m');
+assert.equal(v3('CW-U', 1799999), 'cw', 'below 160 m');
+assert.equal(v3('USB', 0), 'voice', 'frequency unknown');
+for (const m of ['AM', 'FM', 'DATA-USB', 'RTTY-LSB', 'PSK', '']) assert.equal(v3(m, 7100000), 'voice', m);
+sel.hnSettings.on = [true, true];
+assert.equal(v3('DATA-USB', 7074000), 'lite', 'the AUTO fallback still takes VOICE LITE with both on');
+
+console.log('AI noise reduction: resampler matches HamNoise (5 rate pairs), AUTO model choice (VOICE LITE with both receivers on), V3 only in CW / SSB on HF');
