@@ -22,6 +22,15 @@
 #include "esp_https_server.h"
 #include "https_identity.h"
 #include "adpcm.h"
+#include "opus_stream.h"
+#include "rx_ring.h"
+#include "psram_alloc.h"
+
+#ifdef CONFIG_RX_OPUS_ENABLE
+#define RX_OPUS_ENABLED 1
+#else
+#define RX_OPUS_ENABLED 0   // built without Opus: ?codec=opus gets ADPCM
+#endif
 #include "http_chunk.h"
 #include "stream_backlog.h"
 #include "tcp_queue.h"
@@ -69,6 +78,9 @@
 // and VPN headers than the compressed audio itself on mobile data. Plain PCM keeps a short pace.
 #define STREAM_PACE_MS       20
 #define STREAM_PACE_ADPCM_MS 40
+// Opus: three 20 ms packets per TLS write. Fewer sends per listener mean less work on core 0 (TLS, lwIP, Wi-Fi),
+// which also evicts the Opus encoder's code and data from the cache both cores share; 20 ms more delay.
+#define STREAM_PACE_OPUS_MS  60
 // Audio allowed to wait in the TCP send buffer (65 KB, about 8 s of compressed audio). After a mobile network
 // stall the whole buffer used to arrive in a burst that the browser could only throw away: the board now skips
 // audio while more than this is waiting, and the stream goes on with fresh audio once the link moves again.
@@ -121,61 +133,118 @@ extern const uint8_t servercert_pem_end[] asm("_binary_servercert_pem_end");
 extern const uint8_t prvtkey_pem_start[] asm("_binary_prvtkey_pem_start");
 extern const uint8_t prvtkey_pem_end[] asm("_binary_prvtkey_pem_end");
 
+// What a listener asked for (start_stream): the format of its stream
 typedef struct {
-    httpd_req_t *req;
     bool wav;
-    usb_audio_format_t fmt;     // what the radio sends
-    uint32_t out_rate;          // what is streamed: fmt.sample_rate / decim
+    uint32_t out_rate;          // what is streamed: the radio's rate / decim
     uint8_t decim;              // 1 = as the radio sends it
-    uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise fmt.channels
+    uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise the radio's channels
     bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
+    bool opus;                  // ?codec=opus: 20 ms Opus packets (opus_packet.h), about 1/20 of 16 kHz PCM
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
-static atomic_bool s_stream_active;
-static bool s_stream_headers_sent;    // stream_task only: the response headers have gone out
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
-static stream_ctx_t s_ctx;
-static uint8_t s_chunk_buf[CHUNK_HEAD + STREAM_CHUNK_BYTES + CHUNK_TAIL] __attribute__((aligned(4)));
-static uint8_t *const s_chunk = s_chunk_buf + CHUNK_HEAD;
-static adpcm_state_t s_adpcm_state[ADPCM_MAX_CHANNELS];
-static uint8_t *s_adpcm_out;           // PSRAM, one encoded chunk (after CHUNK_HEAD); allocated at the first ADPCM stream
 // A chunk of 16-bit samples (any channel count) as one block: 4 bits a sample plus the largest header
 #define ADPCM_OUT_BYTES (ADPCM_HEADER_BYTES(ADPCM_MAX_CHANNELS) + STREAM_CHUNK_BYTES / 4 + 1)
+// Opus records gathered for one send: 40 ms pace, more after a stall (up to about 0.4 s)
+#define OPUS_OUT_RECORDS 20
+#define OPUS_OUT_BYTES   (OPUS_OUT_RECORDS * OPUS_PKT_MAX_RECORD)
+#define OPUS_RATE        16000
+#define OPUS_RING_SLOTS  (STREAM_BUF_MS / OPUS_PKT_FRAME_MS)   // 1.5 s of packets per channel mode
+#define OPUS_KEEPALIVE   0x00   // one byte the page's record parser skips (it resyncs on 'O')
 
-// Stream diagnostics: written only by stream_task, read (racy but harmless) by status_handler
+// ---- Receive audio for several listeners -----------------------------------------------------------------------
+// One USB reader writes the radio's audio, as it comes, into one ring in PSRAM (rx_ring.h). Each listener has its
+// own sender task (its stack in PSRAM), read position, rate conversion, codec state and stuck-link rules: a slow
+// listener skips only its own audio and never holds up the reader or another listener. Opus is encoded once per
+// channel mode by one encoder task, and its listeners share the packets (pkt_ring_t). The count is a guard for
+// the board's resources (CONFIG_RX_STREAM_MAX_LISTENERS), not a feature limit.
+#define MAX_LISTENERS        CONFIG_RX_STREAM_MAX_LISTENERS
+#define LISTENER_STACK       8192    // TLS record encryption runs in the sender, in PSRAM
+#define OPUS_LAG_MAX_MS      300     // the Opus task this far behind the USB audio drops the oldest
+#define OPUS_LAG_KEEP_MS     240     // ... down to this (60 ms, three Opus frames)
+#define OPUS_TASK_CORE       1
+#define OPUS_TASK_PRIO       1
+#define OPUS_TASK_STACK      12288   // SILK keeps some arrays on the stack: in PSRAM (12 KB of the main DRAM heap)
+#define RING_MS_SMALL        100     // without PSRAM (internal RAM)
+#define IDLE_POLL_MS         5
+
 #define SLOW_SEND_US 100000   // a chunk send that blocks this long means TCP/Wi-Fi back-pressure
-static volatile uint32_t s_st_chunks;       // chunks sent
-static volatile uint32_t s_st_usb_timeouts; // 200 ms without USB audio data
-static volatile uint32_t s_st_buf_ms;       // capacity of the stream buffer
-static volatile uint32_t s_st_buf_max_ms;   // most audio held in it (how long the longest stall was, roughly)
-static volatile uint32_t s_st_overflows;    // times it filled up and the oldest audio was dropped
-static volatile uint32_t s_st_backlog_max_ms;   // most audio seen waiting in the TCP send buffer
-static volatile uint32_t s_st_net_drop_ms;      // audio skipped because the network was not taking it
-static volatile uint32_t s_st_stuck_ends;       // streams ended because the link stayed stuck (since boot)
 
-// Single reader (USB, core 0) / single sender (network, core 1) byte FIFO, protected by a mutex.
-// The stream is a byte stream of whole frames; dropping is done in whole frames, so the alignment the
-// client expects is kept.
+// Per listener, kept after its stream ends for /status (written by its sender, read racy but harmless)
 typedef struct {
-    uint8_t *data;
-    size_t size;                 // multiple of frame_bytes
-    size_t head;                 // next write
-    size_t tail;                 // next read
-    size_t fill;
-    uint32_t frame_bytes;
-    uint32_t bytes_per_ms;
-    uint32_t sample_rate;
-    SemaphoreHandle_t lock;
-    TaskHandle_t sender;
-    volatile bool stop;          // set by the sender: the reader must finish
-    volatile bool reader_done;   // set by the reader as its last action
-    volatile bool device_gone;   // the USB audio device went away
-} audio_fifo_t;
+    bool active;
+    uint32_t id;               // stream number since boot (X-Stream-Id): /status?stream=<id>
+    char codec[6];
+    uint32_t rate;
+    uint8_t channels;
+    int64_t started_us;
+    uint32_t chunks, slow_sends, max_send_ms, buf_ms, buf_max_ms, overflows, backlog_max_ms, net_drop_ms;
+} listener_stats_t;
 
-static audio_fifo_t s_fifo;
-static uint8_t s_usb_read_buf[USB_READ_BYTES];
-static volatile uint32_t s_st_rate;         // sample rate of the current / last stream
+typedef struct decimator decimator_t;
+
+typedef struct {
+    atomic_bool used;          // from start_stream until the sender task ends
+    httpd_req_t *req;
+    stream_ctx_t ctx;
+    bool headers_sent;         // the response headers have gone out
+    uint64_t pos;              // PCM ring position (PCM, ADPCM, WAV)
+    uint32_t pkt_idx;          // Opus ring position
+    unsigned opus_mode;
+    decimator_t *dec;          // PSRAM, only with a lower rate
+    adpcm_state_t adpcm[ADPCM_MAX_CHANNELS];
+    uint8_t *chunk_mem;        // PSRAM: CHUNK_HEAD + STREAM_CHUNK_BYTES + CHUNK_TAIL
+    uint8_t *in;               // PSRAM: USB_READ_BYTES of the radio's frames, read from the ring
+    uint8_t *out_mem;          // PSRAM: CHUNK_HEAD + the ADPCM block or the Opus records + CHUNK_TAIL
+    listener_stats_t st;
+} listener_t;
+
+static listener_t s_listeners[MAX_LISTENERS];
+static volatile uint32_t s_st_starts;        // streams started since boot
+static volatile uint32_t s_st_usb_timeouts;  // 200 ms without USB audio data (the reader)
+static volatile uint32_t s_st_last_id;       // the newest stream, shown when /status names none
+static volatile uint32_t s_st_refused;       // streams refused because all listener places were taken
+static volatile uint32_t s_st_low_ram;       // streams refused because internal RAM was low
+static volatile uint32_t s_st_stuck_ends;    // streams ended because the link stayed stuck (since boot)
+// A new stream is refused (503, the page asks again later) while the main DRAM heap has less than this free: a
+// stream itself lives in PSRAM, but its socket, TLS records and Wi-Fi TX buffers need internal RAM, and below about
+// 8 KB TLS and Wi-Fi start to fail for everyone already listening. MALLOC_CAP_RETENTION is only on the DIRAM heaps:
+// the 32 KB pool kept for DMA and the RTC RAM are left out, as they take allocations only once that heap is full
+// (with them counted the guard could never act).
+#define DRAM_MAIN_CAPS           (MALLOC_CAP_INTERNAL | MALLOC_CAP_RETENTION)
+#define STREAM_MIN_DRAM_FREE     (12 * 1024)
+
+static struct {
+    SemaphoreHandle_t lock;    // listeners joining and leaving; starts and stops the reader and the Opus task
+    unsigned listeners;
+    usb_audio_format_t fmt;    // what the radio sends (the ring's frames)
+    uint32_t bytes_per_ms;     // of the radio's audio
+    uint32_t ring_ms;
+    rx_ring_t ring;
+    uint8_t *ring_mem;
+    size_t ring_mem_size;
+    volatile bool reader_stop, reader_done, device_gone;
+    bool reader_running;
+    // Opus: one encoder task for every mode in use
+    unsigned opus_users[OPUS_STREAM_MODES];
+    pkt_ring_t opus_ring[OPUS_STREAM_MODES];
+    uint8_t *opus_ring_mem[OPUS_STREAM_MODES];
+    volatile bool opus_stop, opus_done;
+    bool opus_running;
+} s_hub;
+static uint8_t *s_usb_read_buf;   // [USB_READ_BYTES], allocated with the first USB reader (PSRAM)
+
+/** The link stayed stuck too long (audio skipped all the while, so no send fails): end the stream */
+static bool stream_stuck_end(int64_t *since_us, bool stuck, int64_t now_us)
+{
+    if (!stream_stuck_too_long(since_us, stuck, now_us, STREAM_STUCK_END_US)) return false;
+    s_st_stuck_ends++;
+    ESP_LOGW(TAG, "Stream link stuck for %d s: ending it", STREAM_STUCK_END_US / 1000000);
+    return true;
+}
+
 // Measure between the first and latest data reads. Time spent after playback ends
 // must not lower the reported rate for the completed stream.
 static portMUX_TYPE s_usb_rate_lock = portMUX_INITIALIZER_UNLOCKED;
@@ -199,21 +268,19 @@ static uint64_t usb_input_rate_dhz(void)
     return (bytes / frame_bytes) * 10000000ULL / (uint64_t)elapsed_us;
 }
 
-// Decimator state: only the USB reader task touches it while a stream runs
-typedef struct {
+// Decimator state: one per listener with a lower rate, and one in the Opus task (PSRAM)
+struct decimator {
     uint8_t factor;
     uint8_t channels;
     uint8_t phase;
     uint16_t pos;
     float taps[DECIM_TAPS];
     float hist[DECIM_MAX_CHANNELS][2 * DECIM_TAPS];   // each sample stored twice: a contiguous window
-    uint8_t carry[2 * DECIM_MAX_CHANNELS];             // a frame split between two USB reads
+    uint8_t carry[2 * DECIM_MAX_CHANNELS];             // a frame split between two reads
     uint8_t carry_len;
-} decimator_t;
-
-static decimator_t s_dec;
-static uint8_t s_dec_in[USB_READ_BYTES + sizeof(s_dec.carry)];
-static int16_t s_dec_out[USB_READ_BYTES / 2];
+    uint8_t in[USB_READ_BYTES + 2 * DECIM_MAX_CHANNELS];
+    int16_t out[USB_READ_BYTES / 2];
+};
 
 static void decimator_init(decimator_t *d, uint8_t factor, uint8_t channels, uint32_t in_rate, uint32_t out_rate)
 {
@@ -237,26 +304,30 @@ static void decimator_init(decimator_t *d, uint8_t factor, uint8_t channels, uin
     }
 }
 
-/** 16-bit little-endian frames in, decimated frames out (into s_dec_out). Returns the output byte count. */
+/** 16-bit little-endian frames in, decimated frames out (into d->out). Returns the output byte count.
+ *  O2 although the project builds at -Og: one FIR runs per PCM listener with a lower rate and one in the Opus task,
+ *  64 taps per output sample and channel (2 M multiply-adds a second for 16 kHz stereo). */
+__attribute__((optimize("O2")))
 static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
 {
     const size_t frame_bytes = 2u * d->channels;
-    memcpy(s_dec_in, d->carry, d->carry_len);
-    memcpy(s_dec_in + d->carry_len, in, n);
+    if (n > USB_READ_BYTES) n = USB_READ_BYTES;
+    memcpy(d->in, d->carry, d->carry_len);
+    memcpy(d->in + d->carry_len, in, n);
     const size_t total = d->carry_len + n;
     const size_t frames = total / frame_bytes;
     d->carry_len = (uint8_t)(total - frames * frame_bytes);
-    memcpy(d->carry, s_dec_in + frames * frame_bytes, d->carry_len);
+    memcpy(d->carry, d->in + frames * frame_bytes, d->carry_len);
 
     size_t out = 0;
-    const uint8_t *p = s_dec_in;
+    const uint8_t *p = d->in;
     for (size_t f = 0; f < frames; f++, p += frame_bytes) {
         for (int c = 0; c < d->channels; c++) {
             const float v = (float)(int16_t)(p[2 * c] | (p[2 * c + 1] << 8));
             d->hist[c][d->pos] = v;
             d->hist[c][d->pos + DECIM_TAPS] = v;
         }
-        d->pos = (uint16_t)((d->pos + 1) % DECIM_TAPS);
+        if (++d->pos == DECIM_TAPS) d->pos = 0;
         if (++d->phase < d->factor) {
             continue;
         }
@@ -267,123 +338,55 @@ static size_t decimate(decimator_t *d, const uint8_t *in, size_t n)
             for (int k = 0; k < DECIM_TAPS; k++) {
                 acc += d->taps[k] * h[k];
             }
-            const long r = lroundf(acc);
-            s_dec_out[out++] = (int16_t)(r > 32767 ? 32767 : (r < -32768 ? -32768 : r));
+            const float r = acc >= 0.0f ? acc + 0.5f : acc - 0.5f;
+            d->out[out++] = (int16_t)(r > 32767.0f ? 32767 : (r < -32768.0f ? -32768 : (int32_t)r));
         }
     }
     return out * sizeof(int16_t);
 }
 
-static void fifo_write(audio_fifo_t *f, const uint8_t *src, size_t n)
+static decimator_t *decimator_new(uint8_t factor, uint8_t channels, uint32_t in_rate, uint32_t out_rate)
 {
-    if (n > f->size) {                          // cannot happen with USB_READ_BYTES, but stay safe
-        src += n - f->size;
-        n = f->size;
-    }
-    xSemaphoreTake(f->lock, portMAX_DELAY);
-    const size_t space = f->size - f->fill;
-    if (n > space) {
-        // Full: drop the oldest audio, in whole frames, to keep the latency bounded. Drop a good piece at
-        // once (OVERFLOW_DROP_MS): one short gap is heard as a gap, many tiny ones as crackles.
-        size_t drop = ((n - space + f->frame_bytes - 1) / f->frame_bytes) * f->frame_bytes;
-        const size_t chunk = ((f->bytes_per_ms * OVERFLOW_DROP_MS) / f->frame_bytes) * f->frame_bytes;
-        if (drop < chunk) {
-            drop = chunk;
-        }
-        if (drop > f->fill) {
-            drop = f->fill;
-        }
-        f->tail = (f->tail + drop) % f->size;
-        f->fill -= drop;
-        s_st_overflows++;
-    }
-    const size_t first = (n < f->size - f->head) ? n : f->size - f->head;
-    memcpy(f->data + f->head, src, first);
-    memcpy(f->data, src + first, n - first);
-    f->head = (f->head + n) % f->size;
-    f->fill += n;
-    const uint32_t ms = (uint32_t)(f->fill / f->bytes_per_ms);
-    if (ms > s_st_buf_max_ms) {
-        s_st_buf_max_ms = ms;
-    }
-    xSemaphoreGive(f->lock);
+    decimator_t *d = heap_caps_malloc(sizeof(*d), MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (d == NULL) d = malloc(sizeof(*d));
+    if (d) decimator_init(d, factor, channels, in_rate, out_rate);
+    return d;
 }
 
-static size_t fifo_fill(audio_fifo_t *f)
-{
-    xSemaphoreTake(f->lock, portMAX_DELAY);
-    const size_t n = f->fill;
-    xSemaphoreGive(f->lock);
-    return n;
-}
-
-/** Drops the oldest audio, in whole frames, so that at most `keep` bytes are left. Returns the bytes dropped. */
-static size_t fifo_trim(audio_fifo_t *f, size_t keep)
-{
-    keep = (keep / f->frame_bytes) * f->frame_bytes;
-    xSemaphoreTake(f->lock, portMAX_DELAY);
-    size_t drop = 0;
-    if (f->fill > keep) {
-        drop = ((f->fill - keep) / f->frame_bytes) * f->frame_bytes;
-        f->tail = (f->tail + drop) % f->size;
-        f->fill -= drop;
-    }
-    xSemaphoreGive(f->lock);
-    return drop;
-}
-
-static size_t fifo_read(audio_fifo_t *f, uint8_t *dst, size_t max)
-{
-    xSemaphoreTake(f->lock, portMAX_DELAY);
-    const size_t n = (f->fill < max) ? f->fill : max;
-    const size_t first = (n < f->size - f->tail) ? n : f->size - f->tail;
-    memcpy(dst, f->data + f->tail, first);
-    memcpy(dst + first, f->data, n - first);
-    f->tail = (f->tail + n) % f->size;
-    f->fill -= n;
-    xSemaphoreGive(f->lock);
-    return n;
-}
-
-/** Drains the radio's USB audio into the FIFO, whatever the network is doing */
+/** Drains the radio's USB audio into the shared ring, whatever the network and the listeners are doing */
 static void usb_reader_task(void *arg)
 {
-    audio_fifo_t *f = (audio_fifo_t *)arg;
+    (void)arg;
+    rx_ring_t *r = &s_hub.ring;
+    const uint32_t frame_bytes = r->frame_bytes;
     bool paused = false;
-    while (!f->stop) {
+    while (!s_hub.reader_stop) {
         uint32_t n = 0;
-        const esp_err_t r = usb_audio_read(s_usb_read_buf, sizeof(s_usb_read_buf), &n, STREAM_READ_TIMEOUT);
-        if (r == ESP_ERR_NOT_FINISHED) {
-            if (!paused) {
-                xSemaphoreTake(f->lock, portMAX_DELAY);
-                f->tail = f->head;
-                f->fill = 0;
-                xSemaphoreGive(f->lock);
-                paused = true;
-            }
-            // Keep browser time moving at the output rate, without counting
-            // synthetic silence as USB input or running it through the FIR.
-            const size_t silence_bytes = (f->sample_rate / 100) * f->frame_bytes;
-            const size_t bytes = silence_bytes < sizeof(s_usb_read_buf) ? silence_bytes :
-                                 sizeof(s_usb_read_buf) / f->frame_bytes * f->frame_bytes;
+        const esp_err_t res = usb_audio_read(s_usb_read_buf, USB_READ_BYTES, &n, STREAM_READ_TIMEOUT);
+        if (res == ESP_ERR_NOT_FINISHED) {
+            // RX paused for USB TX: keep the listeners' time moving with silence at the radio's rate, without
+            // counting it as USB input
+            paused = true;
+            const size_t silence_bytes = (s_hub.fmt.sample_rate / 100) * frame_bytes;
+            const size_t bytes = silence_bytes < USB_READ_BYTES ? silence_bytes :
+                                 USB_READ_BYTES / frame_bytes * frame_bytes;
             memset(s_usb_read_buf, 0, bytes);
-            fifo_write(f, s_usb_read_buf, bytes);
-            xTaskNotifyGive(f->sender);
+            rx_ring_write(r, s_usb_read_buf, bytes);
             vTaskDelay(pdMS_TO_TICKS(10));
             continue;
         }
-        if (r == ESP_ERR_TIMEOUT) {
+        if (res == ESP_ERR_TIMEOUT) {
             if (!paused) {
                 s_st_usb_timeouts++;
             }
             continue;
         }
-        if (r != ESP_OK) {
-            f->device_gone = true;
+        if (res != ESP_OK) {
+            s_hub.device_gone = true;
             break;
         }
-        if (n > sizeof(s_usb_read_buf)) {
-            n = sizeof(s_usb_read_buf);
+        if (n > USB_READ_BYTES) {
+            n = USB_READ_BYTES;
         }
         if (n > 0) {
             const int64_t now_us = esp_timer_get_time();
@@ -397,25 +400,131 @@ static void usb_reader_task(void *arg)
             }
             s_usb_rate.last_us = now_us;
             portEXIT_CRITICAL(&s_usb_rate_lock);
-        }
-        if (n > 0 && s_dec.factor > 1) {
-            n = (uint32_t)decimate(&s_dec, s_usb_read_buf, n);
-            if (n > 0) {
-                fifo_write(f, (const uint8_t *)s_dec_out, n);
-            }
-            xTaskNotifyGive(f->sender);
-        } else if (n > 0) {
-            fifo_write(f, s_usb_read_buf, n);
-            xTaskNotifyGive(f->sender);
+            rx_ring_write(r, s_usb_read_buf, n);
         }
     }
-    f->reader_done = true;
-    xTaskNotifyGive(f->sender);
+    s_hub.reader_done = true;
     vTaskDelete(NULL);
 }
-static volatile uint32_t s_st_slow_sends;   // sends slower than SLOW_SEND_US
-static volatile uint32_t s_st_max_send_ms;  // slowest send
-static volatile uint32_t s_st_starts;       // streams started since boot
+
+// The Opus task's own load, for /status: per 10 s window, the time spent decimating and in all its work (read,
+// decimate, encode, packets) per 20 ms of audio, and the catch-ups (more than OPUS_LAG_MAX_MS behind: skipped)
+typedef struct {
+    uint32_t dec_us, busy_us;      // per 20 ms of audio, last window
+    uint32_t skips, skipped_ms;    // since the task started
+} opus_load_t;
+static opus_load_t s_opus_load;
+
+/** Encodes the ring's audio once per Opus channel mode in use, into that mode's packet ring */
+static void opus_task(void *arg)
+{
+    (void)arg;
+    rx_ring_t *r = &s_hub.ring;
+    const usb_audio_format_t fmt = s_hub.fmt;
+    const uint32_t frame_bytes = r->frame_bytes;
+    const uint8_t factor = (uint8_t)(fmt.sample_rate / OPUS_RATE);
+    opus_pkt_t *pk[OPUS_STREAM_MODES] = {0};
+    decimator_t *dec = factor > 1 ? decimator_new(factor, fmt.channels, fmt.sample_rate, OPUS_RATE) : NULL;
+    uint8_t *in = heap_caps_malloc(USB_READ_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    int16_t *mono = heap_caps_malloc(USB_READ_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    uint8_t *out = heap_caps_malloc(OPUS_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if ((factor > 1 && dec == NULL) || in == NULL || mono == NULL || out == NULL) {
+        ESP_LOGE(TAG, "No memory for the Opus encoder task");
+        s_hub.opus_stop = true;
+    }
+    uint64_t pos = rx_ring_head(r);
+    memset(&s_opus_load, 0, sizeof(s_opus_load));
+    int64_t win_start = esp_timer_get_time();
+    uint64_t win_dec_us = 0, win_busy_us = 0, win_bytes = 0;
+    while (!s_hub.opus_stop) {
+        // Open the encoder of a mode when its first listener comes, close it after its last one left
+        for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
+            const bool want = s_hub.opus_users[m] > 0;
+            if (want && pk[m] == NULL) {
+                pk[m] = opus_stream_open(m, OPUS_RATE);
+            } else if (!want && pk[m] != NULL) {
+                opus_stream_close(m);
+                pk[m] = NULL;
+            }
+        }
+        // Behind (the encoder was short of CPU): drop a little early, three frames, rather than 600 ms once it is
+        // far behind; a passing overload then costs a short dropout. The packets' timestamps show the gap.
+        uint64_t lost = 0;
+        if (rx_ring_avail(r, pos) > (size_t)s_hub.bytes_per_ms * OPUS_LAG_MAX_MS) {
+            const size_t skipped = rx_ring_skip(r, &pos, (size_t)s_hub.bytes_per_ms * OPUS_LAG_KEEP_MS);
+            lost += skipped;
+            s_opus_load.skips++;
+            s_opus_load.skipped_ms += (uint32_t)(skipped / s_hub.bytes_per_ms);
+        }
+        const int64_t t_busy = esp_timer_get_time();
+        size_t n = rx_ring_read(r, &pos, in, USB_READ_BYTES, &lost);
+        if (lost > 0) {
+            for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
+                if (pk[m]) opus_pkt_skip(pk[m], (size_t)(lost / frame_bytes / (factor ? factor : 1)));
+            }
+        }
+        if (n == 0) {
+            vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
+            continue;
+        }
+        win_bytes += n;
+        const int16_t *pcm = (const int16_t *)(void *)in;
+        if (dec) {
+            const int64_t t_dec = esp_timer_get_time();
+            n = decimate(dec, in, n);
+            win_dec_us += (uint64_t)(esp_timer_get_time() - t_dec);
+            pcm = dec->out;
+        }
+        const size_t frames = n / (2u * fmt.channels);
+        for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
+            if (pk[m] == NULL) continue;
+            const int16_t *src = pcm;
+            if (m == OPUS_STREAM_MONO && fmt.channels > 1) {
+                for (size_t i = 0; i < frames; i++) mono[i] = pcm[i * fmt.channels];   // MAIN (left)
+                src = mono;
+            }
+            const size_t len = opus_pkt_feed(pk[m], src, frames, out, OPUS_OUT_BYTES);
+            opus_stream_note(m, (uint32_t)len);
+            for (size_t o = 0; o < len;) {
+                const long rec = opus_pkt_parse(out + o, len - o, NULL);
+                if (rec <= 0) break;
+                pkt_ring_put(&s_hub.opus_ring[m], out + o, (size_t)rec);
+                o += (size_t)rec;
+            }
+        }
+        const int64_t now = esp_timer_get_time();
+        win_busy_us += (uint64_t)(now - t_busy);
+        if (now - win_start >= 10 * 1000000LL) {
+            const uint64_t audio_ms = win_bytes / (s_hub.bytes_per_ms ? s_hub.bytes_per_ms : 1);
+            if (audio_ms > 0) {
+                s_opus_load.dec_us = (uint32_t)(win_dec_us * 20 / audio_ms);
+                s_opus_load.busy_us = (uint32_t)(win_busy_us * 20 / audio_ms);
+            }
+            ESP_LOGI(TAG, "Opus task per 20 ms of audio: busy %lu us (decimate %lu us); %lu catch-ups, %lu ms skipped",
+                     (unsigned long)s_opus_load.busy_us, (unsigned long)s_opus_load.dec_us,
+                     (unsigned long)s_opus_load.skips, (unsigned long)s_opus_load.skipped_ms);
+            win_start = now;
+            win_dec_us = win_busy_us = win_bytes = 0;
+        }
+    }
+    for (unsigned m = 0; m < OPUS_STREAM_MODES; m++) {
+        if (pk[m]) opus_stream_close(m);
+    }
+    free(dec);
+    free(in);
+    free(mono);
+    free(out);
+    s_hub.opus_done = true;
+    vTaskDeleteWithCaps(NULL);
+}
+
+static void wait_flag(volatile bool *flag, const char *what)
+{
+    for (int i = 0; i < 30 && !*flag; i++) {
+        vTaskDelay(pdMS_TO_TICKS(100));
+    }
+    if (!*flag) ESP_LOGE(TAG, "%s did not stop", what);
+}
 
 static uint32_t s_boot_id;
 
@@ -462,11 +571,12 @@ static void tcp_nodelay(httpd_req_t *req)
 
 /** One HTTP chunk in one send. `data` has CHUNK_HEAD bytes free before it and CHUNK_TAIL after it. The first
  *  chunk goes through httpd_resp_send_chunk, which sends the response headers first. */
-static esp_err_t send_framed(httpd_req_t *req, uint8_t *data, size_t n)
+static esp_err_t send_framed(listener_t *l, uint8_t *data, size_t n)
 {
+    httpd_req_t *req = l->req;
     if (n == 0) return ESP_OK;
-    if (!s_stream_headers_sent) {
-        s_stream_headers_sent = true;
+    if (!l->headers_sent) {
+        l->headers_sent = true;
         return httpd_resp_send_chunk(req, (const char *)data, n);
     }
     uint8_t *p;
@@ -481,11 +591,12 @@ static esp_err_t send_framed(httpd_req_t *req, uint8_t *data, size_t n)
     return ESP_OK;
 }
 
-/** Send one chunk of 16-bit (or wider) PCM frames as the client asked: all channels or the left one only,
- *  plain or as one ADPCM block. `buf` (s_chunk) may be rewritten in place. */
-static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *buf, size_t n, size_t *wire)
+/** Send one chunk of 16-bit (or wider) PCM frames as the listener asked: all channels or the left one only,
+ *  plain or as one ADPCM block. `buf` (the listener's chunk) may be rewritten in place. */
+static esp_err_t send_audio(listener_t *l, uint8_t *buf, size_t n, size_t *wire)
 {
-    const unsigned in_ch = ctx->fmt.channels, width = ctx->fmt.subframe_size;
+    const stream_ctx_t *ctx = &l->ctx;
+    const unsigned in_ch = s_hub.fmt.channels, width = s_hub.fmt.subframe_size;
     const size_t frames = n / (in_ch * width);
     if (ctx->out_channels < in_ch) {
         // Mono: keep the left channel (MAIN), in place; the FTDX10 has one receiver
@@ -494,124 +605,62 @@ static esp_err_t send_audio(httpd_req_t *req, const stream_ctx_t *ctx, uint8_t *
     }
     if (!ctx->adpcm) {
         if (wire) *wire = n;
-        return send_framed(req, buf, n);
+        return send_framed(l, buf, n);
     }
-    // buf is s_chunk, aligned for 16-bit samples
-    uint8_t *out = s_adpcm_out + CHUNK_HEAD;
-    const size_t block = adpcm_encode_block(s_adpcm_state, ctx->out_channels, (const int16_t *)(void *)buf,
+    // buf is the listener's chunk, aligned for 16-bit samples
+    uint8_t *out = l->out_mem + CHUNK_HEAD;
+    const size_t block = adpcm_encode_block(l->adpcm, ctx->out_channels, (const int16_t *)(void *)buf,
                                             n / (ctx->out_channels * 2), out, ADPCM_OUT_BYTES);
     if (block == 0) return ESP_FAIL;
     if (wire) *wire = block;
-    return send_framed(req, out, block);
+    return send_framed(l, out, block);
 }
 
-static void stream_task(void *arg)
+static void stats_send(listener_stats_t *st, int64_t dt_us)
 {
-    stream_ctx_t *ctx = (stream_ctx_t *)arg;
-    httpd_req_t *req = ctx->req;
-    char rate_s[12], ch_s[4], width_s[4];
-    const uint32_t frame_bytes = ctx->fmt.channels * ctx->fmt.subframe_size;
+    st->chunks++;
+    if (dt_us > SLOW_SEND_US) {
+        st->slow_sends++;
+    }
+    if ((uint32_t)(dt_us / 1000) > st->max_send_ms) {
+        st->max_send_ms = (uint32_t)(dt_us / 1000);
+    }
+}
+
+/** PCM, ADPCM or WAV: this listener's share of the ring, at its rate, paced */
+static esp_err_t stream_pcm(listener_t *l)
+{
+    const stream_ctx_t *ctx = &l->ctx;
+    listener_stats_t *st = &l->st;
+    rx_ring_t *r = &s_hub.ring;
+    const uint32_t frame_bytes = s_hub.fmt.channels * s_hub.fmt.subframe_size;
     const uint32_t chunk_bytes = (STREAM_CHUNK_BYTES / frame_bytes) * frame_bytes;
-
-    httpd_resp_set_type(req, ctx->wav ? "audio/wav" : "application/octet-stream");
-    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
-    web_auth_set_common_headers(req);
-    if (!ctx->wav) {
-        snprintf(rate_s, sizeof(rate_s), "%lu", (unsigned long)ctx->out_rate);
-        snprintf(ch_s, sizeof(ch_s), "%u", ctx->out_channels);
-        snprintf(width_s, sizeof(width_s), "%u", ctx->fmt.subframe_size);
-        httpd_resp_set_hdr(req, "X-Sample-Rate", rate_s);
-        httpd_resp_set_hdr(req, "X-Channels", ch_s);
-        httpd_resp_set_hdr(req, "X-Bytes-Per-Sample", width_s);   // after decoding, for ADPCM
-        if (ctx->adpcm) httpd_resp_set_hdr(req, "X-Codec", "adpcm");
-    }
-
-    // Audio goes out as soon as it is sent: with Nagle, a chunk waited for the ACK of the one before, which tied
-    // the audio's timing to the round trip (worst on mobile data and a VPN)
-    tcp_nodelay(req);
-    s_stream_headers_sent = false;
-    esp_err_t err = ESP_OK;
-    if (ctx->wav) {
-        uint8_t header[WAV_HEADER_SIZE];
-        usb_audio_format_t out_fmt = ctx->fmt;
-        out_fmt.sample_rate = ctx->out_rate;
-        build_wav_header(header, &out_fmt);
-        err = httpd_resp_send_chunk(req, (const char *)header, sizeof(header));
-        s_stream_headers_sent = true;
-    }
-
-    usb_audio_flush();   // start from live audio, not stale buffered data
-    s_st_chunks = s_st_usb_timeouts = s_st_slow_sends = s_st_max_send_ms = 0;
-    s_st_buf_max_ms = s_st_overflows = 0;
-    s_st_backlog_max_ms = s_st_net_drop_ms = 0;
-    s_st_starts++;
-
-    // The FIFO between the USB reader and this task
-    audio_fifo_t *f = &s_fifo;
-    const uint32_t bytes_per_ms = (ctx->out_rate * frame_bytes + 999) / 1000;
-    s_st_rate = ctx->out_rate;
-    portENTER_CRITICAL(&s_usb_rate_lock);
-    s_usb_rate.bytes = 0;
-    s_usb_rate.first_us = 0;
-    s_usb_rate.last_us = 0;
-    s_usb_rate.frame_bytes = frame_bytes;
-    portEXIT_CRITICAL(&s_usb_rate_lock);
-    memset(s_adpcm_state, 0, sizeof(s_adpcm_state));
-    s_dec.factor = 1;
-    if (ctx->decim > 1) {
-        decimator_init(&s_dec, ctx->decim, ctx->fmt.channels, ctx->fmt.sample_rate, ctx->out_rate);
-    }
-    size_t buf_ms = STREAM_BUF_MS;
-    size_t size = ((bytes_per_ms * buf_ms) / frame_bytes) * frame_bytes;
-    uint8_t *data = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    if (data == NULL) {
-        buf_ms = STREAM_BUF_MS_SMALL;
-        size = ((bytes_per_ms * buf_ms) / frame_bytes) * frame_bytes;
-        data = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
-    }
-    if (f->lock == NULL) {
-        f->lock = xSemaphoreCreateMutex();
-    }
-    if (data == NULL || f->lock == NULL) {
-        ESP_LOGE(TAG, "No memory for the stream buffer");
-        err = ESP_ERR_NO_MEM;
-    } else {
-        f->data = data;
-        f->size = size;
-        f->head = f->tail = f->fill = 0;
-        f->frame_bytes = frame_bytes;
-        f->bytes_per_ms = bytes_per_ms;
-        f->sample_rate = ctx->out_rate;
-        f->sender = xTaskGetCurrentTaskHandle();
-        f->stop = false;
-        f->reader_done = false;
-        f->device_gone = false;
-        s_st_buf_ms = (uint32_t)buf_ms;
-        ulTaskNotifyTake(pdTRUE, 0);
-        // Core 1, away from the Wi-Fi driver and LwIP on core 0, at 19: above LwIP (18), the web server and
-        // the stream sender, below the USB host tasks (20). At 6 on core 0 it fell behind while the network
-        // was busy, the UAC driver's buffer filled, and about 1.3 % of the radio's audio was dropped there.
-        if (xTaskCreatePinnedToCore(usb_reader_task, "usb_rd", 3072, f, 19, NULL, 1) != pdPASS) {
-            ESP_LOGE(TAG, "Could not start the USB reader");
-            f->reader_done = true;
-            err = ESP_ERR_NO_MEM;
-        }
-    }
-    ESP_LOGI(TAG, "Stream started (%s, %lu Hz), buffer %u ms in %s", ctx->wav ? "wav" : "pcm",
-             (unsigned long)ctx->out_rate, (unsigned)buf_ms,
-             (data != NULL && esp_ptr_external_ram(data)) ? "PSRAM" : "internal RAM");
-
+    const uint32_t bytes_per_ms = (ctx->out_rate * frame_bytes + 999) / 1000;   // after the rate conversion
+    const uint32_t ring_bpm = s_hub.bytes_per_ms;                                // the radio's audio in the ring
     const uint32_t pace_ms = ctx->adpcm ? STREAM_PACE_ADPCM_MS : STREAM_PACE_MS;
     size_t pace_bytes = (bytes_per_ms * pace_ms / frame_bytes) * frame_bytes;
     if (pace_bytes > chunk_bytes) pace_bytes = chunk_bytes;
-    int64_t last_send_us = 0;
+    uint8_t *chunk = l->chunk_mem + CHUNK_HEAD;
+    int64_t last_send_us = 0, last_audio_us = esp_timer_get_time();
     uint64_t sent_bytes = 0, sent_audio_ms = 0;    // on the wire so far, for the backlog in ms
-    const int fd = httpd_req_to_sockfd(req);
-    uint32_t idle_waits = 0;
     int64_t stuck_since_us = 0;
-    while (err == ESP_OK) {
+    const int fd = httpd_req_to_sockfd(l->req);
+    esp_err_t err = ESP_OK;
+
+    l->pos = rx_ring_head(r);   // start from the live audio
+    while (err == ESP_OK && !s_hub.device_gone) {
+        size_t avail = rx_ring_avail(r, l->pos);
+        const uint32_t lag_ms = (uint32_t)(avail / ring_bpm);
+        if (lag_ms > st->buf_max_ms) {
+            st->buf_max_ms = lag_ms;
+        }
+        if (lag_ms > STREAM_FIFO_MAX_MS) {
+            // Too late to be played in the browser: go on with the latest audio
+            st->net_drop_ms += (uint32_t)(rx_ring_skip(r, &l->pos, (size_t)ring_bpm * STREAM_FIFO_KEEP_MS) / ring_bpm);
+            avail = rx_ring_avail(r, l->pos);
+        }
         // Wait until a paced chunk has gathered (or its time has come), then send what is there
-        if (last_send_us && !f->reader_done && fifo_fill(f) < pace_bytes) {
+        if (last_send_us && avail / ctx->decim < pace_bytes) {
             const int64_t wait_us = last_send_us + (int64_t)pace_ms * 1000 - esp_timer_get_time();
             if (wait_us > 0) {
                 const TickType_t ticks = pdMS_TO_TICKS((uint32_t)((wait_us + 999) / 1000));
@@ -619,88 +668,349 @@ static void stream_task(void *arg)
                 continue;
             }
         }
-        if (fifo_fill(f) > (size_t)bytes_per_ms * STREAM_FIFO_MAX_MS) {
-            // Too late to be played in the browser: go on with the latest audio
-            s_st_net_drop_ms += (uint32_t)(fifo_trim(f, (size_t)bytes_per_ms * STREAM_FIFO_KEEP_MS) / bytes_per_ms);
-        }
-        const size_t n = fifo_read(f, s_chunk, chunk_bytes);
-        if (n == 0) {
-            if (f->reader_done) {
-                break;   // device gone (the FIFO is empty)
+        // Gather up to one chunk at the listener's rate
+        size_t n = 0;
+        uint64_t lost = 0;
+        while (n + 2 * frame_bytes <= chunk_bytes) {
+            // Room for one more output frame than asked for: the decimator's phase may give it
+            size_t want = (chunk_bytes - n - (l->dec ? frame_bytes : 0)) * ctx->decim;
+            if (want > USB_READ_BYTES) want = USB_READ_BYTES;
+            const size_t got = rx_ring_read(r, &l->pos, l->in, want, &lost);
+            if (got == 0) break;
+            if (l->dec) {
+                const size_t dn = decimate(l->dec, l->in, got);
+                memcpy(chunk + n, l->dec->out, dn);
+                n += dn;
+            } else {
+                memcpy(chunk + n, l->in, got);
+                n += got;
             }
-            if (ulTaskNotifyTake(pdTRUE, STREAM_READ_TIMEOUT) == 0) {
-                // Without audio nothing is sent, so a vanished client would never be noticed and
-                // s_stream_active would stay set, rejecting every later stream until reboot. Send a short
-                // block of silence about once a second: the failed send ends the task.
-                if (++idle_waits >= KEEPALIVE_IDLE_READS) {
-                    idle_waits = 0;
-                    const uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
-                                                                                             : chunk_bytes;
-                    memset(s_chunk, 0, silence);
-                    err = send_audio(req, ctx, s_chunk, silence, NULL);
-                }
+        }
+        if (lost > 0) {
+            st->overflows++;   // the reader lapped this listener (it was stalled longer than the ring)
+            st->net_drop_ms += (uint32_t)(lost / ring_bpm);
+        }
+        if (n == 0) {
+            // Without audio nothing is sent, so a vanished client would never be noticed and its place would
+            // stay taken. Send a short block of silence about once a second: the failed send ends the task.
+            if (esp_timer_get_time() - last_audio_us > (int64_t)KEEPALIVE_IDLE_READS * STREAM_READ_TIMEOUT * portTICK_PERIOD_MS * 1000) {
+                last_audio_us = esp_timer_get_time();
+                const uint32_t silence = (KEEPALIVE_FRAMES * frame_bytes < chunk_bytes) ? KEEPALIVE_FRAMES * frame_bytes
+                                                                                         : chunk_bytes;
+                memset(chunk, 0, silence);
+                err = send_audio(l, chunk, silence, NULL);
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(IDLE_POLL_MS));
             }
             continue;
         }
-        idle_waits = 0;
+        last_audio_us = esp_timer_get_time();
         const int64_t t0 = esp_timer_get_time();
         last_send_us = t0;
         const uint32_t chunk_ms = (uint32_t)(n / bytes_per_ms);
         const uint32_t backlog_ms = stream_backlog_ms(tcp_queue_bytes(fd), sent_bytes, sent_audio_ms);
-        if (backlog_ms > s_st_backlog_max_ms) {
-            s_st_backlog_max_ms = backlog_ms;
+        if (backlog_ms > st->backlog_max_ms) {
+            st->backlog_max_ms = backlog_ms;
         }
         if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
-            s_st_net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
-            if (stream_stuck_too_long(&stuck_since_us, true, t0, STREAM_STUCK_END_US)) {
-                s_st_stuck_ends++;
-                ESP_LOGW(TAG, "Stream link stuck for %d s: ending it", STREAM_STUCK_END_US / 1000000);
+            st->net_drop_ms += chunk_ms;   // the link is stuck: this audio would arrive too late to be played
+            if (stream_stuck_end(&stuck_since_us, true, t0)) {
                 err = ESP_ERR_TIMEOUT;
                 break;
             }
             continue;
         }
-        stream_stuck_too_long(&stuck_since_us, false, t0, STREAM_STUCK_END_US);
+        stream_stuck_end(&stuck_since_us, false, t0);
         size_t wire = 0;
-        err = send_audio(req, ctx, s_chunk, n, &wire);
+        err = send_audio(l, chunk, n, &wire);
         sent_bytes += wire + TLS_RECORD_BYTES;
         sent_audio_ms += chunk_ms;
-        const int64_t dt = esp_timer_get_time() - t0;
-        s_st_chunks++;
-        if (dt > SLOW_SEND_US) {
-            s_st_slow_sends++;
+        stats_send(st, esp_timer_get_time() - t0);
+    }
+    return err;
+}
+
+/** Opus: the shared packets of this listener's channel mode, paced */
+static esp_err_t stream_opus(listener_t *l)
+{
+    listener_stats_t *st = &l->st;
+    pkt_ring_t *pr = &s_hub.opus_ring[l->opus_mode];
+    uint8_t *out = l->out_mem + CHUNK_HEAD;
+    int64_t last_send_us = 0, last_audio_us = esp_timer_get_time();
+    uint64_t sent_bytes = 0, sent_audio_ms = 0;
+    int64_t stuck_since_us = 0;
+    const int fd = httpd_req_to_sockfd(l->req);
+    esp_err_t err = ESP_OK;
+
+    l->pkt_idx = pkt_ring_head(pr);
+    while (err == ESP_OK && !s_hub.device_gone) {
+        uint32_t waiting = pkt_ring_head(pr) - l->pkt_idx;
+        if (waiting > pr->count) waiting = pr->count;
+        const uint32_t lag_ms = waiting * OPUS_PKT_FRAME_MS;
+        if (lag_ms > st->buf_max_ms) {
+            st->buf_max_ms = lag_ms;
         }
-        if ((uint32_t)(dt / 1000) > s_st_max_send_ms) {
-            s_st_max_send_ms = (uint32_t)(dt / 1000);
+        if (lag_ms > STREAM_FIFO_MAX_MS) {
+            const uint32_t keep = STREAM_FIFO_KEEP_MS / OPUS_PKT_FRAME_MS;
+            st->net_drop_ms += (waiting - keep) * OPUS_PKT_FRAME_MS;   // the packets' timestamps show the gap
+            l->pkt_idx = pkt_ring_head(pr) - keep;
+            waiting = keep;
         }
+        if (last_send_us && waiting * OPUS_PKT_FRAME_MS < STREAM_PACE_OPUS_MS) {
+            const int64_t wait_us = last_send_us + (int64_t)STREAM_PACE_OPUS_MS * 1000 - esp_timer_get_time();
+            if (wait_us > 0) {
+                const TickType_t ticks = pdMS_TO_TICKS((uint32_t)((wait_us + 999) / 1000));
+                vTaskDelay(ticks ? ticks : 1);
+                continue;
+            }
+        }
+        size_t n = 0;
+        uint32_t packets = 0, lost = 0;
+        while (n + OPUS_PKT_MAX_RECORD <= OPUS_OUT_BYTES) {
+            const long rec = pkt_ring_get(pr, &l->pkt_idx, out + n, OPUS_OUT_BYTES - n, &lost);
+            if (rec == 0) break;
+            if (rec < 0) continue;
+            n += (size_t)rec;
+            packets++;
+        }
+        if (lost > 0) {
+            st->overflows++;
+            st->net_drop_ms += lost * OPUS_PKT_FRAME_MS;
+        }
+        if (n == 0) {
+            // Keep-alive, as for PCM: one byte the page's parser skips
+            if (esp_timer_get_time() - last_audio_us > (int64_t)KEEPALIVE_IDLE_READS * STREAM_READ_TIMEOUT * portTICK_PERIOD_MS * 1000) {
+                last_audio_us = esp_timer_get_time();
+                out[0] = OPUS_KEEPALIVE;
+                err = send_framed(l, out, 1);
+            } else {
+                vTaskDelay(pdMS_TO_TICKS(OPUS_PKT_FRAME_MS));   // the next packet comes in 20 ms at the soonest
+            }
+            continue;
+        }
+        last_audio_us = esp_timer_get_time();
+        const int64_t t0 = esp_timer_get_time();
+        last_send_us = t0;
+        const uint32_t chunk_ms = packets * OPUS_PKT_FRAME_MS;
+        const uint32_t backlog_ms = stream_backlog_ms(tcp_queue_bytes(fd), sent_bytes, sent_audio_ms);
+        if (backlog_ms > st->backlog_max_ms) {
+            st->backlog_max_ms = backlog_ms;
+        }
+        if (backlog_ms > STREAM_MAX_BACKLOG_MS) {
+            st->net_drop_ms += chunk_ms;
+            if (stream_stuck_end(&stuck_since_us, true, t0)) {
+                err = ESP_ERR_TIMEOUT;
+                break;
+            }
+            continue;
+        }
+        stream_stuck_end(&stuck_since_us, false, t0);
+        err = send_framed(l, out, n);
+        sent_bytes += n + TLS_RECORD_BYTES;
+        sent_audio_ms += chunk_ms;
+        stats_send(st, esp_timer_get_time() - t0);
+    }
+    return err;
+}
+
+/** A listener leaves: the last one stops the reader, the last Opus one of a mode lets its encoder go */
+static void hub_leave(listener_t *l)
+{
+    xSemaphoreTake(s_hub.lock, portMAX_DELAY);
+    if (l->ctx.opus && s_hub.opus_users[l->opus_mode] > 0) {
+        s_hub.opus_users[l->opus_mode]--;
+    }
+    if (s_hub.opus_running && s_hub.opus_users[OPUS_STREAM_MONO] == 0 && s_hub.opus_users[OPUS_STREAM_STEREO] == 0) {
+        s_hub.opus_stop = true;
+        wait_flag(&s_hub.opus_done, "Opus encoder");
+        s_hub.opus_running = !s_hub.opus_done;
+    }
+    if (s_hub.listeners > 0) {
+        s_hub.listeners--;
+    }
+    if (s_hub.listeners == 0 && s_hub.reader_running) {
+        s_hub.reader_stop = true;
+        wait_flag(&s_hub.reader_done, "USB reader");
+        s_hub.reader_running = !s_hub.reader_done;
+        s_hub.device_gone = false;
+    }
+    xSemaphoreGive(s_hub.lock);
+}
+
+static void listener_free(listener_t *l)
+{
+    free(l->dec);
+    free(l->chunk_mem);
+    free(l->in);
+    free(l->out_mem);
+    l->dec = NULL;
+    l->chunk_mem = l->in = l->out_mem = NULL;
+}
+
+static void listener_task(void *arg)
+{
+    listener_t *l = (listener_t *)arg;
+    httpd_req_t *req = l->req;
+    const stream_ctx_t *ctx = &l->ctx;
+    char rate_s[12], ch_s[4], width_s[4], id_s[12];
+
+    httpd_resp_set_type(req, ctx->wav ? "audio/wav" : "application/octet-stream");
+    httpd_resp_set_hdr(req, "Cache-Control", "no-store");
+    web_auth_set_common_headers(req);
+    snprintf(id_s, sizeof(id_s), "%lu", (unsigned long)l->st.id);
+    httpd_resp_set_hdr(req, "X-Stream-Id", id_s);
+    if (!ctx->wav) {
+        snprintf(rate_s, sizeof(rate_s), "%lu", (unsigned long)ctx->out_rate);
+        snprintf(ch_s, sizeof(ch_s), "%u", ctx->out_channels);
+        snprintf(width_s, sizeof(width_s), "%u", s_hub.fmt.subframe_size);
+        httpd_resp_set_hdr(req, "X-Sample-Rate", rate_s);
+        httpd_resp_set_hdr(req, "X-Channels", ch_s);
+        httpd_resp_set_hdr(req, "X-Bytes-Per-Sample", width_s);   // after decoding, for ADPCM and Opus
+        if (ctx->adpcm) httpd_resp_set_hdr(req, "X-Codec", "adpcm");
+        if (ctx->opus) httpd_resp_set_hdr(req, "X-Codec", "opus");
     }
 
-    // Stop the reader and wait for it before the buffer is freed (it notices within one read timeout)
-    f->stop = true;
-    for (int i = 0; i < 20 && !f->reader_done; i++) {
-        ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(100));
+    // Audio goes out as soon as it is sent: with Nagle, a chunk waited for the ACK of the one before, which tied
+    // the audio's timing to the round trip (worst on mobile data and a VPN)
+    tcp_nodelay(req);
+    l->headers_sent = false;
+    esp_err_t err = ESP_OK;
+    if (ctx->wav) {
+        uint8_t header[WAV_HEADER_SIZE];
+        usb_audio_format_t out_fmt = s_hub.fmt;
+        out_fmt.sample_rate = ctx->out_rate;
+        build_wav_header(header, &out_fmt);
+        err = httpd_resp_send_chunk(req, (const char *)header, sizeof(header));
+        l->headers_sent = true;
     }
-    if (f->reader_done) {
-        free(f->data);
-    } else {
-        ESP_LOGE(TAG, "USB reader did not stop: keeping its buffer");   // never freed under a running task
+    ESP_LOGI(TAG, "Stream %lu started (%s, %lu Hz, %u ch), %u listener(s)", (unsigned long)l->st.id, l->st.codec,
+             (unsigned long)ctx->out_rate, ctx->out_channels, s_hub.listeners);
+    if (err == ESP_OK) {
+        err = ctx->opus ? stream_opus(l) : stream_pcm(l);
     }
-    f->data = NULL;
+
+    l->st.active = false;
     const uint64_t usb_in_dhz = usb_input_rate_dhz();
-    ESP_LOGI(TAG, "Stream ended (%s), fd=%d, chunks=%lu, usb_in_hz=%lu.%lu, usb_bus_resets=%lu",
-             f->device_gone ? "USB input read failed" : esp_err_to_name(err), httpd_req_to_sockfd(req),
-             (unsigned long)s_st_chunks, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
-             (unsigned long)usb_audio_bus_resets());
-
+    ESP_LOGI(TAG, "Stream %lu ended (%s), fd=%d, chunks=%lu, usb_in_hz=%lu.%lu, usb_bus_resets=%lu, stack left %u",
+             (unsigned long)l->st.id, s_hub.device_gone ? "USB input read failed" : esp_err_to_name(err),
+             httpd_req_to_sockfd(req), (unsigned long)l->st.chunks, (unsigned long)(usb_in_dhz / 10),
+             (unsigned long)(usb_in_dhz % 10), (unsigned long)usb_audio_bus_resets(),
+             (unsigned)uxTaskGetStackHighWaterMark(NULL));
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
-    atomic_store(&s_stream_active, false);
-    vTaskDelete(NULL);
+    hub_leave(l);
+    listener_free(l);
+    atomic_store(&l->used, false);
+    vTaskDeleteWithCaps(NULL);
+}
+
+/** A listener joins (start_stream, under no lock): starts the reader for the first one and the Opus encoder for
+ *  the first Opus one. Returns an HTTP-style reason on failure. */
+static const char *hub_join(listener_t *l, const usb_audio_format_t *fmt)
+{
+    const char *fail = NULL;
+    xSemaphoreTake(s_hub.lock, portMAX_DELAY);
+    if (s_hub.device_gone || (s_hub.listeners == 0 && (s_hub.reader_running || s_hub.opus_running))) {
+        fail = "The radio's audio is restarting";   // the last stream's tasks have not finished yet
+    } else if (s_hub.listeners == 0) {
+        // The first listener: (re)make the ring for the radio's format and start the reader
+        const uint32_t frame_bytes = fmt->channels * fmt->subframe_size;
+        const uint32_t bpm = (fmt->sample_rate * frame_bytes + 999) / 1000;
+        uint32_t ring_ms = STREAM_BUF_MS;
+        size_t size = ((size_t)bpm * ring_ms / frame_bytes) * frame_bytes;
+        if (s_hub.ring_mem == NULL || s_hub.ring_mem_size != size) {
+            free(s_hub.ring_mem);
+            s_hub.ring_mem = heap_caps_malloc(size, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (s_hub.ring_mem == NULL) {
+                ring_ms = RING_MS_SMALL;
+                size = ((size_t)bpm * ring_ms / frame_bytes) * frame_bytes;
+                s_hub.ring_mem = heap_caps_malloc(size, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
+            }
+            s_hub.ring_mem_size = s_hub.ring_mem ? size : 0;
+        } else {
+            ring_ms = (uint32_t)(size / bpm);
+        }
+        if (s_hub.ring_mem == NULL) {
+            fail = "No memory for the audio buffer";
+        } else {
+            s_hub.fmt = *fmt;
+            s_hub.bytes_per_ms = bpm;
+            s_hub.ring_ms = ring_ms;
+            rx_ring_init(&s_hub.ring, s_hub.ring_mem, size, frame_bytes);
+            usb_audio_flush();   // start from live audio, not stale buffered data
+            portENTER_CRITICAL(&s_usb_rate_lock);
+            s_usb_rate.bytes = 0;
+            s_usb_rate.first_us = 0;
+            s_usb_rate.last_us = 0;
+            s_usb_rate.frame_bytes = frame_bytes;
+            portEXIT_CRITICAL(&s_usb_rate_lock);
+            s_st_usb_timeouts = 0;
+            s_hub.reader_stop = false;
+            s_hub.reader_done = false;
+            // Core 1, away from the Wi-Fi driver and LwIP on core 0, at 19: above LwIP (18), the web server and
+            // the senders, below the USB host tasks (20). At 6 on core 0 it fell behind while the network was
+            // busy, the UAC driver's buffer filled, and about 1.3 % of the radio's audio was dropped there.
+            if (!s_usb_read_buf) s_usb_read_buf = psram_calloc(1, USB_READ_BYTES);
+            if (!s_usb_read_buf) {
+                fail = "No memory for the USB reader";
+            } else if (xTaskCreatePinnedToCore(usb_reader_task, "usb_rd", 3072, NULL, 19, NULL, 1) != pdPASS) {
+                fail = "Could not start the USB reader";
+            } else {
+                s_hub.reader_running = true;
+                ESP_LOGI(TAG, "Audio ring: %u ms in %s", (unsigned)ring_ms,
+                         esp_ptr_external_ram(s_hub.ring_mem) ? "PSRAM" : "internal RAM");
+            }
+        }
+    } else if (memcmp(fmt, &s_hub.fmt, sizeof(*fmt)) != 0) {
+        fail = "The radio's audio format changed";   // the listeners already there end soon (device gone)
+    }
+
+    if (fail == NULL && l->ctx.opus) {
+        const unsigned m = l->opus_mode;
+        if (s_hub.opus_ring_mem[m] == NULL) {
+            s_hub.opus_ring_mem[m] = heap_caps_malloc(pkt_ring_bytes(OPUS_PKT_MAX_RECORD, OPUS_RING_SLOTS),
+                                                      MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+            if (s_hub.opus_ring_mem[m]) {
+                pkt_ring_init(&s_hub.opus_ring[m], s_hub.opus_ring_mem[m], OPUS_PKT_MAX_RECORD, OPUS_RING_SLOTS);
+            }
+        }
+        if (s_hub.opus_ring_mem[m] == NULL) {
+            l->ctx.opus = false;   // no memory: this listener gets PCM (no X-Codec), as an older board would send
+        } else {
+            s_hub.opus_users[m]++;
+            if (!s_hub.opus_running) {
+                s_hub.opus_stop = false;
+                s_hub.opus_done = false;
+                // The stack in PSRAM, as the senders': with 4 listeners the main DRAM heap was down to ~8 KB, and
+                // the encoder (no flash writes) was no slower with it there (stereo, 4 listeners: 5.5-9.5 ms a frame).
+                // Core 1, lowest priority: core 0 carries Wi-Fi, lwIP, httpd and the TLS of every listener, which
+                // preempted the encoder there until it ran slower than real time (37 ms per 20 ms frame, stereo,
+                // 4 listeners). On core 1 only the USB audio tasks (short, priority 19-20), the ACC scope and
+                // FT8 TX run; they all stay above the encoder, which takes the time they leave.
+                if (xTaskCreatePinnedToCoreWithCaps(opus_task, "opus", OPUS_TASK_STACK, NULL, OPUS_TASK_PRIO, NULL,
+                                                    OPUS_TASK_CORE, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) == pdPASS) {
+                    s_hub.opus_running = true;
+                } else {
+                    s_hub.opus_users[m]--;
+                    l->ctx.opus = false;
+                }
+            }
+        }
+    }
+    if (fail == NULL) {
+        s_hub.listeners++;
+    } else if (s_hub.listeners == 0 && s_hub.reader_running) {
+        s_hub.reader_stop = true;
+        wait_flag(&s_hub.reader_done, "USB reader");
+        s_hub.reader_running = !s_hub.reader_done;
+    }
+    xSemaphoreGive(s_hub.lock);
+    return fail;
 }
 
 static esp_err_t start_stream(httpd_req_t *req, bool wav)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
 
@@ -729,41 +1039,98 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         }
     }
 
-    // Optional ?ch=1 (left channel only) and ?codec=adpcm, for 16-bit audio on /stream.pcm; an older page sends
-    // neither and gets the plain stream
+    // Optional ?ch=1 (left channel only) and ?codec=adpcm or ?codec=opus, for 16-bit audio on /stream.pcm; an
+    // older page sends neither and gets the plain stream
     uint8_t out_channels = fmt.channels;
-    bool adpcm = false;
+    bool adpcm = false, opus = false;
     if (!wav && fmt.subframe_size == 2 && httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK) {
         if (httpd_query_key_value(query, "ch", value, sizeof(value)) == ESP_OK && strcmp(value, "1") == 0) {
             out_channels = 1;
         }
-        if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK && strcmp(value, "adpcm") == 0 &&
-            out_channels <= ADPCM_MAX_CHANNELS) {
-            // Allocated once and kept; without it the stream is plain PCM (and says so: no X-Codec)
-            if (s_adpcm_out == NULL) s_adpcm_out = heap_caps_malloc(CHUNK_HEAD + ADPCM_OUT_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-            adpcm = s_adpcm_out != NULL;
+        if (httpd_query_key_value(query, "codec", value, sizeof(value)) == ESP_OK) {
+            adpcm = (strcmp(value, "adpcm") == 0 || (!RX_OPUS_ENABLED && strcmp(value, "opus") == 0)) &&
+                    out_channels <= ADPCM_MAX_CHANNELS;
+            // Opus is encoded at 16 kHz from the radio's rate, one or two channels
+            opus = RX_OPUS_ENABLED && strcmp(value, "opus") == 0 && out_channels <= OPUS_PKT_MAX_CHANNELS && fmt.channels <= 2 &&
+                   fmt.sample_rate % OPUS_RATE == 0 && fmt.sample_rate / OPUS_RATE <= DECIM_MAX_FACTOR;
         }
     }
+    if (opus) {
+        // The Opus task converts the rate, once for all its listeners; the decimator below is only used if
+        // this listener has to fall back to PCM (no memory for Opus)
+        out_rate = OPUS_RATE;
+        decim = (uint8_t)(fmt.sample_rate / OPUS_RATE);
+    }
 
-    bool expected = false;
-    if (!atomic_compare_exchange_strong(&s_stream_active, &expected, true)) {
+    if (heap_caps_get_free_size(DRAM_MAIN_CAPS) < STREAM_MIN_DRAM_FREE) {
+        s_st_low_ram++;
+        web_auth_set_common_headers(req);
         httpd_resp_set_status(req, "503 Service Unavailable");
-        return httpd_resp_send(req, "Another client is already streaming", HTTPD_RESP_USE_STRLEN);
+        httpd_resp_set_hdr(req, "X-Reason", "low-memory");
+        return httpd_resp_send(req, "The board is short of internal RAM: no new listener for now", HTTPD_RESP_USE_STRLEN);
+    }
+
+    // A free listener place: the count only guards the board's resources (sockets, TLS, RAM, Wi-Fi time)
+    listener_t *l = NULL;
+    for (int i = 0; i < MAX_LISTENERS && l == NULL; i++) {
+        bool expected = false;
+        if (atomic_compare_exchange_strong(&s_listeners[i].used, &expected, true)) l = &s_listeners[i];
+    }
+    if (l == NULL) {
+        s_st_refused++;
+        char msg[96];
+        snprintf(msg, sizeof(msg), "The board is full: %d listeners already (the most it serves at once)", MAX_LISTENERS);
+        web_auth_set_common_headers(req);
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        httpd_resp_set_hdr(req, "X-Reason", "listeners-full");
+        return httpd_resp_send(req, msg, HTTPD_RESP_USE_STRLEN);
+    }
+    l->ctx = (stream_ctx_t) {.wav = wav, .out_rate = out_rate, .decim = decim, .out_channels = out_channels,
+                             .adpcm = adpcm, .opus = opus};
+    l->opus_mode = out_channels == 1 ? OPUS_STREAM_MONO : OPUS_STREAM_STEREO;
+    memset(l->adpcm, 0, sizeof(l->adpcm));
+    const char *fail = NULL;
+    // This listener's buffers, in PSRAM
+    l->chunk_mem = heap_caps_malloc(CHUNK_HEAD + STREAM_CHUNK_BYTES + CHUNK_TAIL, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    l->in = heap_caps_malloc(USB_READ_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    l->out_mem = (adpcm || opus) ? heap_caps_malloc(CHUNK_HEAD + (opus ? OPUS_OUT_BYTES : ADPCM_OUT_BYTES) + CHUNK_TAIL,
+                                                    MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) : NULL;
+    l->dec = (decim > 1) ? decimator_new(decim, fmt.channels, fmt.sample_rate, out_rate) : NULL;
+    if (l->chunk_mem == NULL || l->in == NULL || ((adpcm || opus) && l->out_mem == NULL) || (decim > 1 && l->dec == NULL)) {
+        fail = "No memory for the stream";
+    } else {
+        fail = hub_join(l, &fmt);
+    }
+    if (fail) {
+        listener_free(l);
+        atomic_store(&l->used, false);
+        web_auth_set_common_headers(req);
+        httpd_resp_set_status(req, "503 Service Unavailable");
+        return httpd_resp_send(req, fail, HTTPD_RESP_USE_STRLEN);
     }
 
     httpd_req_t *async_req = NULL;
     if (httpd_req_async_handler_begin(req, &async_req) != ESP_OK) {
-        atomic_store(&s_stream_active, false);
+        hub_leave(l);
+        listener_free(l);
+        atomic_store(&l->used, false);
         return httpd_resp_send_500(req);
     }
-
-    s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
-                            .out_channels = out_channels, .adpcm = adpcm};
-    // TLS record encryption runs in this task, so it needs more stack than plain HTTP
-    // Core 1: keep TLS encryption and sending away from Wi-Fi / USB, which run on core 0
-    if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE) != pdPASS) {
+    l->req = async_req;
+    l->st = (listener_stats_t) {.active = true, .id = ++s_st_starts, .rate = l->ctx.out_rate,
+                                .channels = l->ctx.out_channels, .started_us = esp_timer_get_time(),
+                                .buf_ms = s_hub.ring_ms};
+    strlcpy(l->st.codec, l->ctx.wav ? "wav" : l->ctx.opus ? "opus" : l->ctx.adpcm ? "adpcm" : "pcm", sizeof(l->st.codec));
+    s_st_last_id = l->st.id;
+    // The stack in PSRAM: the sender only sends (TLS, sockets) and never writes the flash. Core WEB_CORE: keep
+    // TLS encryption and sending together with the web server.
+    if (xTaskCreatePinnedToCoreWithCaps(listener_task, "stream", LISTENER_STACK, l, 5, NULL, WEB_CORE,
+                                        MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT) != pdPASS) {
+        l->st.active = false;
         httpd_req_async_handler_complete(async_req);
-        atomic_store(&s_stream_active, false);
+        hub_leave(l);
+        listener_free(l);
+        atomic_store(&l->used, false);
         return ESP_FAIL;
     }
     return ESP_OK;
@@ -816,7 +1183,7 @@ static esp_err_t send_page(httpd_req_t *req, const char *plain, size_t plain_len
 
 static esp_err_t index_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check_page(req)) {
         return ESP_OK;
     }
     return send_page(req, index_html_start, index_html_end - index_html_start - 1,
@@ -825,7 +1192,7 @@ static esp_err_t index_handler(httpd_req_t *req)
 
 static esp_err_t tx_mic_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     httpd_resp_set_type(req, "text/javascript; charset=utf-8");
     return httpd_resp_send(req, tx_mic_js_start, tx_mic_js_end - tx_mic_js_start - 1);
@@ -835,7 +1202,7 @@ static esp_err_t tx_mic_handler(httpd_req_t *req)
  * runs WebAssembly accepts it); cached like the page, by firmware version and build. */
 static esp_err_t ft8_wasm_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     const char *etag = page_etag();
     httpd_resp_set_hdr(req, "ETag", etag);
@@ -851,7 +1218,7 @@ static esp_err_t ft8_wasm_handler(httpd_req_t *req)
 
 static esp_err_t map_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check_page(req)) {
         return ESP_OK;
     }
     return send_page(req, map_html_start, map_html_end - map_html_start - 1,
@@ -900,6 +1267,34 @@ static char safe_mode_char(char c)
 
 static atomic_uint s_tls_opened, s_tls_closed, s_tls_handshake_errors;
 
+// When the internal heap reached its lowest point, and what ran then (/status int_low): sampled every 100 ms
+// from an esp_timer callback (no task of its own)
+static struct {
+    uint32_t min, at_ms, tls_open, listeners;
+    bool opus;
+} s_int_low = {.min = UINT32_MAX};
+
+static void int_low_sample(void *arg)
+{
+    (void)arg;
+    const uint32_t m = (uint32_t)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL);
+    if (m < s_int_low.min) {
+        s_int_low.min = m;
+        s_int_low.at_ms = (uint32_t)(esp_timer_get_time() / 1000);
+        s_int_low.tls_open = atomic_load(&s_tls_opened) - atomic_load(&s_tls_closed);
+        s_int_low.listeners = s_hub.listeners;
+        s_int_low.opus = s_hub.opus_running;
+    }
+}
+
+static void int_low_start(void)
+{
+    static esp_timer_handle_t timer;
+    if (timer) return;
+    const esp_timer_create_args_t args = {.callback = int_low_sample, .name = "int_low"};
+    if (esp_timer_create(&args, &timer) == ESP_OK) esp_timer_start_periodic(timer, 100 * 1000);
+}
+
 static void count_tls_events(esp_https_server_user_cb_arg_t *event)
 {
     switch (event->user_cb_state) {
@@ -940,24 +1335,48 @@ static unsigned lwip_sockets_used(void)
     return used;
 }
 
+// + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, opus, listeners
+#define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
+                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 224 + 96 + \
+                           MAX_LISTENERS * 112 + 192 + 112 + 32 + 112 + 32 + 24 + 40)   // ... + stuck_ends, dram_*
+
 static esp_err_t status_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     usb_audio_format_t fmt;
-    char json[1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 +
-              2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24];   // + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends
+    // About 5.5 KB: in PSRAM, not on the httpd task's stack, which also carries the TLS work
+    char *json = heap_caps_malloc(STATUS_JSON_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    if (json == NULL) json = malloc(STATUS_JSON_BYTES);
+    if (json == NULL) return httpd_resp_send_err(req, HTTPD_500_INTERNAL_SERVER_ERROR, "No memory");
     int n;
+    // The audio stream shown under "stream": the asking page's own (?stream=<id>, X-Stream-Id), else the newest
+    unsigned long want_id = s_st_last_id;
+    {
+        char query[32], value[12];
+        if (httpd_req_get_url_query_str(req, query, sizeof(query)) == ESP_OK &&
+            httpd_query_key_value(query, "stream", value, sizeof(value)) == ESP_OK) {
+            want_id = strtoul(value, NULL, 10);
+        }
+    }
+    listener_stats_t ls = {0};
+    unsigned ls_opus_mode = OPUS_STREAM_MONO;
+    for (int i = 0; i < MAX_LISTENERS; i++) {
+        if (s_listeners[i].st.id == want_id && want_id != 0) {
+            ls = s_listeners[i].st;
+            ls_opus_mode = s_listeners[i].opus_mode;
+        }
+    }
     if (usb_audio_get_format(&fmt)) {
-        n = snprintf(json, sizeof(json),
+        n = snprintf(json, STATUS_JSON_BYTES,
                      "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":true,\"sample_rate\":%lu,\"channels\":%u,\"bits\":%u,\"bytes_per_sample\":%u,\"version\":\"%s\",\"build\":\"%s\"",
                      (unsigned long)fmt.sample_rate, fmt.channels, fmt.bit_resolution, fmt.subframe_size,
                      FTX1_VERSION, build_info_get());
     } else {
-        n = snprintf(json, sizeof(json), "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":false,\"version\":\"%s\",\"build\":\"%s\"", FTX1_VERSION, build_info_get());
+        n = snprintf(json, STATUS_JSON_BYTES, "{\"name\":\"" NETWORK_REMOTE_NAME "\",\"streaming\":false,\"version\":\"%s\",\"build\":\"%s\"", FTX1_VERSION, build_info_get());
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         acc_scope_stats_t acc;
         acc_scope_get_stats(&acc);
         char acc_reason[2 * sizeof(acc.reason) + 1];
@@ -989,14 +1408,15 @@ static esp_err_t status_handler(httpd_req_t *req)
             }
         }
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
-                      "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
+                      "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"dram_free\":%lu,\"dram_min\":%lu,\"rssi\":%d,\"ip\":\"%s\","
                       "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
                       "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
-                      "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
+                      "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s,"
+                      "\"id\":%lu,\"codec\":\"%s\"},"
                       "\"acc\":{\"enabled\":%s,\"fps\":%lu,\"frames\":%lu,\"accepted\":%lu,\"rejected\":%lu,\"vfo_range_tx\":%lu,"
                       "\"age_ms\":%ld,\"last_len\":%lu,\"last_reject\":\"%s\","
                       "\"rej\":{\"length\":%lu,\"not_ftdx10\":%lu,\"vfo_copies\":%lu,\"vfo_range\":%lu,"
@@ -1011,17 +1431,20 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)heap_caps_get_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned long)heap_caps_get_minimum_free_size(MALLOC_CAP_INTERNAL),
                       (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
+                      (unsigned long)heap_caps_get_free_size(DRAM_MAIN_CAPS),
+                      (unsigned long)heap_caps_get_minimum_free_size(DRAM_MAIN_CAPS),
                       rssi, ip,
                       atomic_load(&s_tls_opened), atomic_load(&s_tls_closed), atomic_load(&s_tls_handshake_errors),
-                      atomic_load(&s_stream_active) ? "true" : "false",
-                      (unsigned long)s_st_starts, (unsigned long)s_st_chunks,
-                      (unsigned long)s_st_usb_timeouts, (unsigned long)s_st_slow_sends,
-                      (unsigned long)s_st_max_send_ms,
-                      (unsigned long)s_st_buf_ms, (unsigned long)s_st_buf_max_ms, (unsigned long)s_st_overflows,
-                      (unsigned long)s_st_backlog_max_ms, (unsigned long)s_st_net_drop_ms,
+                      ls.active ? "true" : "false",
+                      (unsigned long)s_st_starts, (unsigned long)ls.chunks,
+                      (unsigned long)s_st_usb_timeouts, (unsigned long)ls.slow_sends,
+                      (unsigned long)ls.max_send_ms,
+                      (unsigned long)ls.buf_ms, (unsigned long)ls.buf_max_ms, (unsigned long)ls.overflows,
+                      (unsigned long)ls.backlog_max_ms, (unsigned long)ls.net_drop_ms,
                       (unsigned long)s_st_stuck_ends,
-                      (unsigned long)s_st_rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
+                      (unsigned long)ls.rate, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
                       (unsigned long)usb_audio_bus_resets(), usb_loss, usb_reset, usb_audio_rx_paused() ? "true" : "false",
+                      (unsigned long)ls.id, ls.codec,
                       acc.enabled ? "true" : "false", (unsigned long)acc.fps, (unsigned long)acc.frames,
                       (unsigned long)acc.accepted, (unsigned long)acc.rejected, (unsigned long)acc.vfo_range_tx,
                       acc.age_ms == UINT32_MAX ? -1L : (long)acc.age_ms, (unsigned long)acc.last_len, acc_reason,
@@ -1034,7 +1457,66 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)acc.gap_min_ms, (unsigned long)acc.gap_max_ms,
                       (unsigned long)acc.short_run, (unsigned long)acc.resyncs);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The Opus encoder of that stream's channel mode: encode time per 20 ms frame over the last 10 s
+        opus_stream_stats_t op;
+        opus_stream_get_stats(ls_opus_mode, &op);
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"opus\":{\"active\":%s,\"rate\":%lu,\"channels\":%lu,\"bitrate\":%lu,\"complexity\":%lu,"
+                      "\"packets\":%lu,\"errors\":%lu,\"dropped\":%lu,\"bytes\":%lu,"
+                      "\"enc_avg_us\":%lu,\"enc_max_us\":%lu,\"enc_peak_us\":%lu}",
+                      op.active ? "true" : "false", (unsigned long)op.rate, (unsigned long)op.channels,
+                      (unsigned long)op.bitrate, (unsigned long)op.complexity, (unsigned long)op.packets,
+                      (unsigned long)op.errors, (unsigned long)op.dropped, (unsigned long)op.bytes,
+                      (unsigned long)op.enc_avg_us, (unsigned long)op.enc_max_us, (unsigned long)op.enc_peak_us);
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The board's own Opus speed, measured once after boot: [avg, max, min] us per 20 ms frame
+        opus_bench_t b;
+        opus_stream_get_bench(&b);
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"opus_available\":%s,\"opus_bench\":{\"done\":%s",
+                      RX_OPUS_ENABLED ? "true" : "false", b.done ? "true" : "false");
+        for (unsigned i = 0; i < OPUS_BENCH_CASES && b.done && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"%s\":[%lu,%lu,%lu]", opus_stream_bench_name(i),
+                          (unsigned long)b.avg_us[i], (unsigned long)b.max_us[i], (unsigned long)b.min_us[i]);
+        }
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "}");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The internal heap's lowest point: when (ms since boot) and what ran then
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"int_low\":{\"min\":%lu,\"at_ms\":%lu,\"tls_open\":%lu,\"listeners\":%lu,\"opus\":%s}",
+                      (unsigned long)s_int_low.min, (unsigned long)s_int_low.at_ms, (unsigned long)s_int_low.tls_open,
+                      (unsigned long)s_int_low.listeners, s_int_low.opus ? "true" : "false");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // The Opus task as a whole (shared by all Opus listeners): per 20 ms of audio, and its catch-ups
+        const opus_load_t ol = s_opus_load;
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                      ",\"opus_task\":{\"running\":%s,\"busy_us\":%lu,\"dec_us\":%lu,\"skips\":%lu,\"skipped_ms\":%lu}",
+                      s_hub.opus_running ? "true" : "false", (unsigned long)ol.busy_us, (unsigned long)ol.dec_us,
+                      (unsigned long)ol.skips, (unsigned long)ol.skipped_ms);
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+        // Everyone listening now: the count is a resource guard (CONFIG_RX_STREAM_MAX_LISTENERS)
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"listeners\":%u,\"max_listeners\":%d,\"listeners_refused\":%lu,"
+                      "\"listeners_low_ram\":%lu,\"listener_list\":[", s_hub.listeners, MAX_LISTENERS,
+                      (unsigned long)s_st_refused, (unsigned long)s_st_low_ram);
+        bool first = true;
+        for (int i = 0; i < MAX_LISTENERS && n > 0 && (size_t)n < STATUS_JSON_BYTES; i++) {
+            const listener_stats_t st = s_listeners[i].st;
+            if (!st.active) continue;
+            n += snprintf(json + n, STATUS_JSON_BYTES - n,
+                          "%s{\"id\":%lu,\"codec\":\"%s\",\"rate\":%lu,\"ch\":%u,\"age_s\":%lu,\"chunks\":%lu,"
+                          "\"net_drop_ms\":%lu,\"overflows\":%lu}",
+                          first ? "" : ",", (unsigned long)st.id, st.codec, (unsigned long)st.rate, st.channels,
+                          (unsigned long)((esp_timer_get_time() - st.started_us) / 1000000), (unsigned long)st.chunks,
+                          (unsigned long)st.net_drop_ms, (unsigned long)st.overflows);
+            first = false;
+        }
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) n += snprintf(json + n, STATUS_JSON_BYTES - n, "]");
+    }
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         usb_audio_output_format_t output;
         const bool present = usb_audio_get_output_format(&output);
         char rates[11 * CONFIG_UAC_FREQ_NUM_MAX + 1] = {0};
@@ -1048,11 +1530,11 @@ static esp_err_t status_handler(httpd_req_t *req)
             snprintf(range, sizeof(range), ",\"rate_min\":%lu,\"rate_max\":%lu",
                      (unsigned long)output.rate_min, (unsigned long)output.rate_max);
         }
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx_audio\":{\"present\":%s,\"rates\":[%s],\"channels\":%u,\"bits\":%u,\"mps\":%u%s}}",
                       present ? "true" : "false", rates, output.channels, output.bits, output.mps, range);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const tx_state_t tx = tx_get_state();
         const usb_tx_stats_t audio = usb_audio_tx_stats();
         const usb_tx_transfer_stats_t transfers = usb_audio_tx_transfer_stats();
@@ -1069,7 +1551,7 @@ static esp_err_t status_handler(httpd_req_t *req)
             strcpy(po, "null");
         }
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx\":{\"state\":\"%s\",\"owner\":%lu,\"left_s\":%u,\"reason\":\"%s\","
                       "\"stopping\":%s,\"rx_confirmed\":%s,\"off_attempts\":%u,\"off_error\":%d,"
                       "\"audio_rate\":%u,\"underruns\":%u,\"written_bytes\":%u,"
@@ -1082,7 +1564,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       transfers.pcm_peak, transfers.submit_error,
                       swr, tx.swr_raw, po, tx.po_raw);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const cat_write_stats_t cat = cat_get_write_stats();
         char rejected[CAT_LOG_TEXT_LEN], rejected_json[2 * CAT_LOG_TEXT_LEN + 1], rejected_age[12];
         uint32_t age_s;
@@ -1090,7 +1572,7 @@ static esp_err_t status_handler(httpd_req_t *req)
         json_escape(rejected, rejected_json, sizeof(rejected_json));   // bytes we sent, escaped anyway
         snprintf(rejected_age, sizeof(rejected_age), any_rejected ? "%lu" : "null", (unsigned long)age_s);
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cat_last_rejected\":\"%s\",\"cat_last_rejected_age_s\":%s"
                       ",\"cat_rejected_commands\":%u,\"cat_write\":{\"budget_ms\":%u,\"keyed_poll_budget_ms\":%u,"
                       "\"all\":{\"calls\":%u,\"timeouts\":%u,\"over_budget\":%u,\"max_us\":%u},"
@@ -1100,11 +1582,11 @@ static esp_err_t status_handler(httpd_req_t *req)
                       cat.keyed.calls, cat.keyed.timeouts, cat.keyed.over_budget, cat.keyed.max_us,
                       cat.meters.calls, cat.meters.timeouts, cat.meters.over_budget, cat.meters.max_us);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const ft8_tx_status_t ft8 = ft8_tx_status(0);
         const ft8_audio_stats_t audio = usb_audio_ft8_stats();
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"ft8_tx\":{\"armed\":%s,\"sent\":%u,\"clock\":\"%s\","
                       "\"age_ms\":%" PRId64 ",\"offset_ms\":%" PRId64 ",\"rtt_ms\":%u,\"usb_lead_ms\":%u,"
                       "\"preparing\":%s,\"prepare_ms\":%u,\"reason\":\"%s\",\"audio\":{\"max_task_gap_us\":%u,\"late_threshold_us\":%u",
@@ -1116,31 +1598,31 @@ static esp_err_t status_handler(httpd_req_t *req)
             {"write_failed", audio.write_failed}, {"iso_failed", audio.iso_failed},
             {"iso_short", audio.iso_short}, {"queue_empty", audio.queue_empty},
         };
-        for (size_t i = 0; i < sizeof(events) / sizeof(*events) && n > 0 && (size_t)n < sizeof(json); ++i) {
+        for (size_t i = 0; i < sizeof(events) / sizeof(*events) && n > 0 && (size_t)n < STATUS_JSON_BYTES; ++i) {
             const ft8_audio_event_t event = events[i].event;
-            n += snprintf(json + n, sizeof(json) - n,
+            n += snprintf(json + n, STATUS_JSON_BYTES - n,
                           ",\"%s\":{\"count\":%u,\"first_ms\":%d,\"last_ms\":%d}",
                           events[i].name, event.count, event.count ? event.first_ms : -1,
                           event.count ? event.last_ms : -1);
         }
-        if (n > 0 && (size_t)n < sizeof(json)) {
-            n += snprintf(json + n, sizeof(json) - n, "}}}");
+        if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, "}}}");
         }
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const tx_voice_stats_t voice = tx_voice_stats();
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"tx_voice\":{\"level_ms\":%u,\"target_ms\":%u,\"underruns\":%u,"
                       "\"dropped_frames\":%u,\"rate_ppm\":%d}}",
                       voice.level_ms, voice.target_ms, voice.underruns, voice.dropped_frames, voice.rate_ppm);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const rigctld_stats_t rigctl = rigctld_stats();
         char last_rejected[2 * sizeof(rigctl.last_rejected) + 1];
         json_escape(rigctl.last_rejected, last_rejected, sizeof(last_rejected));
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"lwip\":{\"sockets_used\":%u,\"socket_limit\":%u},"
                       "\"rigctld\":{\"enabled\":%s,\"listening\":%s,\"port\":%u,"
                       "\"clients\":%u,\"commands\":%u,\"rejected\":%u,\"debug\":%s,\"last_rejected\":\"%s\","
@@ -1153,12 +1635,12 @@ static esp_err_t status_handler(httpd_req_t *req)
                       rigctl.clients + rigctl.listening, rigctl.opened, rigctl.closed,
                       rigctl.accept_errors, rigctl.send_errors, rigctl.send_timeouts);
     }
-    if (n > 0 && (size_t)n < sizeof(json)) {
+    if (n > 0 && (size_t)n < STATUS_JSON_BYTES) {
         const yaesu_catd_stats_t yaesu = yaesu_catd_stats();
         char last_rejected[2 * sizeof(yaesu.last_rejected) + 1];
         json_escape(yaesu.last_rejected, last_rejected, sizeof(last_rejected));
         n--;
-        n += snprintf(json + n, sizeof(json) - n,
+        n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"yaesu_cat\":{\"enabled\":%s,\"listening\":%s,\"port\":%u,\"clients\":%u,"
                       "\"commands\":%u,\"writes\":%u,\"rejected\":%u,\"debug\":%s,\"last_rejected\":\"%s\","
                       "\"opened\":%u,\"closed\":%u,\"accept_errors\":%u,\"send_errors\":%u}}",
@@ -1167,13 +1649,21 @@ static esp_err_t status_handler(httpd_req_t *req)
                       yaesu.debug ? "true" : "false", last_rejected,
                       yaesu.opened, yaesu.closed, yaesu.accept_errors, yaesu.send_errors);
     }
-    return send_json(req, json, n, sizeof(json));
+    const esp_err_t err = send_json(req, json, n, STATUS_JSON_BYTES);
+    free(json);
+    return err;
 }
 
 static esp_err_t tune_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    web_user_t who;
+    if (!web_auth_check_user(req, USER_ROLE_OPERATOR, true, &who)) return ESP_OK;
     web_auth_set_common_headers(req);
+    if (!who.may_tx) {
+        // TUNE keys the tuner's carrier: only for a user with the TX flag
+        httpd_resp_set_status(req, "403 Forbidden");
+        return httpd_resp_sendstr(req, "{\"ok\":false,\"error\":\"this user may not transmit\"}");
+    }
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     if (!app_config_tx_enabled()) {
         httpd_resp_set_status(req, "403 Forbidden");
@@ -1196,7 +1686,7 @@ static esp_err_t tune_post_handler(httpd_req_t *req)
 
 static esp_err_t antenna_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     char query[24], value[8];
@@ -1227,7 +1717,7 @@ static esp_err_t antenna_post_handler(httpd_req_t *req)
 
 static esp_err_t tuner_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len != 0) return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Empty request required");
     char query[24], value[8];
@@ -1253,7 +1743,7 @@ static esp_err_t tuner_post_handler(httpd_req_t *req)
  *  it 4 times a second between the /cat reads, once a second, so the meter keeps moving on mobile data. */
 static esp_err_t sm_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     cat_state_t st;
@@ -1266,7 +1756,7 @@ static esp_err_t sm_handler(httpd_req_t *req)
 
 static esp_err_t cat_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     cat_state_t st;
@@ -1480,7 +1970,9 @@ static bool parse_token(const char **p, char *out, size_t out_size)
 }
 
 typedef struct {
-    uint32_t owner;
+    uint32_t owner;      // 0 until the TX password is given (tx_auth)
+    uint32_t user_id;    // the logged-in user who opened the socket (handshake)
+    uint32_t user_gen;
 } tx_ws_session_t;
 
 typedef struct {
@@ -1643,14 +2135,26 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
 static void free_tx_session(void *ctx)
 {
     tx_ws_session_t *session = ctx;
-    ft8_tx_halt(session->owner, "Client disconnected");
-    tx_release(session->owner, "Client disconnected");
+    if (session->owner) {
+        ft8_tx_halt(session->owner, "Client disconnected");
+        tx_release(session->owner, "Client disconnected");
+    }
     free(session);
 }
 
+/* The handshake carries the login cookie, the frames do not: the user is kept with the socket from here on */
 static esp_err_t tx_ws_pre_handshake(httpd_req_t *req)
 {
-    return web_auth_ws_check(req) ? ESP_OK : ESP_FAIL;
+    web_user_t who;
+    if (!web_auth_ws_check(req, &who)) return ESP_FAIL;
+    tx_ws_session_t *session = calloc(1, sizeof(*session));
+    if (!session) return ESP_FAIL;
+    session->user_id = who.id;
+    session->user_gen = who.gen;
+    req->sess_ctx = session;
+    req->free_ctx = free_tx_session;
+    ESP_LOGI(TAG, "TX WebSocket opened by \"%s\"", who.name);
+    return ESP_OK;
 }
 
 /** The TX JSON status sent after each control message (and the first frame of each CW burst) */
@@ -1694,7 +2198,10 @@ static esp_err_t send_tx_status(httpd_req_t *req, const tx_ws_session_t *session
 static esp_err_t tx_ws_handler(httpd_req_t *req)
 {
     static uint32_t next_owner;
-    tx_ws_session_t *session = req->free_ctx == free_tx_session ? req->sess_ctx : NULL;
+    tx_ws_session_t *const user = req->free_ctx == free_tx_session ? req->sess_ctx : NULL;
+    if (!user) return ESP_FAIL;   // no handshake of ours
+    // session: TX authorized (the TX password given) on this socket
+    tx_ws_session_t *session = user->owner ? user : NULL;
     httpd_ws_frame_t frame = {0};
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
@@ -1736,24 +2243,26 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         if (session) {
             return ESP_FAIL;  // authenticate once per connection
         }
-        if (!web_auth_tx_check(req, msg.pass)) {
+        if (!web_auth_user_may_tx(user->user_id, user->user_gen)) {
+            error = "This user may not transmit";
+        } else if (!web_auth_tx_check(req, msg.pass)) {
             error = "TX authorization refused";
         } else {
-            session = calloc(1, sizeof(*session));
-            if (!session) {
-                return ESP_ERR_NO_MEM;
-            }
+            session = user;
             if (++next_owner == 0) {
                 ++next_owner;
             }
             session->owner = next_owner;
-            req->sess_ctx = session;
-            req->free_ctx = free_tx_session;
             // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
             tcp_nodelay(req);
             ESP_LOGI(TAG, "TX WebSocket authorized");
         }
     } else if (!session) {
+        return ESP_FAIL;
+    } else if (!web_auth_user_may_tx(session->user_id, session->user_gen)) {
+        // The account was deleted or changed (TX flag, role, password) since the socket opened: stop and close
+        ft8_tx_halt(session->owner, "User may no longer transmit");
+        tx_release(session->owner, "User may no longer transmit");
         return ESP_FAIL;
     } else if (strcmp(msg.type, "hb") == 0) {
         ft8_tx_heartbeat(session->owner);
@@ -2046,7 +2555,7 @@ static esp_err_t prefs_load(ui_prefs_t *settings, char *json, size_t capacity)
 
 static esp_err_t prefs_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     ui_prefs_t settings;
     char json[UI_PREFS_JSON_BYTES];
     const int n = prefs_load(&settings, json, sizeof(json)) == ESP_OK
@@ -2064,6 +2573,11 @@ static bool flash_write_would_disturb_tx(void)
     return tx.phase == TX_KEYED || tx.stopping || ft8_tx_frame_near(2000000);
 }
 
+bool web_server_flash_busy(void)
+{
+    return flash_write_would_disturb_tx();
+}
+
 static esp_err_t send_tx_busy(httpd_req_t *req)
 {
     httpd_resp_set_status(req, "503 Service Unavailable");
@@ -2073,7 +2587,7 @@ static esp_err_t send_tx_busy(httpd_req_t *req)
 
 static esp_err_t prefs_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= UI_PREFS_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2116,7 +2630,7 @@ static esp_err_t prefs_post_handler(httpd_req_t *req)
 /* GET /cwcfg: the CW keyer's settings and macros (main/cw_cfg.h), defaults when none are stored */
 static esp_err_t cwcfg_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, false)) return ESP_OK;   // the CW keyer is an operator's tool
     char *json = malloc(CW_CFG_JSON_BYTES);
     cw_cfg_t *cfg = malloc(sizeof(*cfg));
     int n = -1;
@@ -2140,7 +2654,7 @@ static esp_err_t cwcfg_get_handler(httpd_req_t *req)
 /* POST /cwcfg: the whole settings object, checked, stored normalized in its own NVS entry */
 static esp_err_t cwcfg_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= CW_CFG_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2186,14 +2700,14 @@ static esp_err_t send_log_stats(httpd_req_t *req)
 
 static esp_err_t log_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     return send_log_stats(req);
 }
 
 /* POST /log: one completed FT8 QSO from the page, checked field by field and appended as an ADIF record */
 static esp_err_t log_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= QSO_ADIF_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2227,7 +2741,7 @@ static esp_err_t log_post_handler(httpd_req_t *req)
 /* GET /log.adi: the whole log as an ADIF file (header + stored records) */
 static esp_err_t log_adi_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (flash_write_would_disturb_tx()) return send_tx_busy(req);   // reading the FAT stops the caches too
     char buf[512];
@@ -2273,7 +2787,7 @@ static bool log_json_emit(long offset, const char *line, void *arg)
  * with thousands of QSOs: {"count":total,"records":[{"o":offset,"c":crc,"a":"<CALL:5>..."}, ...]}, oldest first. */
 static esp_err_t log_json_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (flash_write_would_disturb_tx()) return send_tx_busy(req);
     unsigned last = 100;
@@ -2319,7 +2833,7 @@ static esp_err_t log_json_handler(httpd_req_t *req)
  * authorization; the board also refuses it when TX is disabled. */
 static esp_err_t log_edit_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= QSO_ADIF_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2378,7 +2892,7 @@ static esp_err_t log_edit_handler(httpd_req_t *req)
 
 static esp_err_t cat_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, true)) {
         return ESP_OK;
     }
     web_auth_set_common_headers(req);
@@ -2465,7 +2979,7 @@ static esp_err_t cat_post_handler(httpd_req_t *req)
 #define CATLOG_MAX 64
 static esp_err_t catlog_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_OPERATOR, false)) {
         return ESP_OK;
     }
     uint32_t since = 0;
@@ -2506,13 +3020,13 @@ static esp_err_t catlog_handler(httpd_req_t *req)
 /* GET /netcfg: the network settings the page can change, and the serial-menu-only ones for display */
 static esp_err_t netcfg_get_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) return ESP_OK;
     app_config_t cfg;
     app_config_get(&cfg);
-    char *json = heap_caps_malloc(640, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
-    const int n = json ? net_cfg_format(&cfg, json, 640) : -1;
+    char *json = heap_caps_malloc(NET_CFG_OUT_BYTES, MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT);
+    const int n = json ? net_cfg_format(&cfg, json, NET_CFG_OUT_BYTES) : -1;
     mbedtls_platform_zeroize(&cfg, sizeof(cfg));
-    const esp_err_t err = send_json(req, json ? json : "", n, 640);
+    const esp_err_t err = send_json(req, json ? json : "", n, NET_CFG_OUT_BYTES);
     free(json);
     return err;
 }
@@ -2521,7 +3035,7 @@ static esp_err_t netcfg_get_handler(httpd_req_t *req)
  * to NVS and applied at the next restart. Not while transmitting (a flash write would cut the USB audio). */
 static esp_err_t netcfg_post_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (req->content_len >= NET_CFG_JSON_BYTES) {
         httpd_resp_set_hdr(req, "Connection", "close");
@@ -2565,7 +3079,7 @@ static esp_err_t netcfg_post_handler(httpd_req_t *req)
  * 404 while the log is not kept (the page then hides its BOARD LOG panel). */
 static esp_err_t syslog_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, false)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
     uint32_t since = 0;
@@ -2594,7 +3108,7 @@ static esp_err_t syslog_handler(httpd_req_t *req)
  * allow-list, when the CAT console is on), reboot. */
 static esp_err_t syscmd_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) return ESP_OK;
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) return ESP_OK;
     web_auth_set_common_headers(req);
     if (!board_log_enabled()) return httpd_resp_send_err(req, HTTPD_404_NOT_FOUND, "Board log off (serial menu b)");
     char cmd[96];
@@ -2671,7 +3185,7 @@ static esp_err_t syscmd_handler(httpd_req_t *req)
 
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
+    if (!web_auth_check(req, USER_ROLE_ADMIN, true)) {
         return ESP_OK;
     }
     if (!tx_quiesce("Reboot")) {
@@ -2769,7 +3283,7 @@ static void scope_task(void *arg)
 
 static esp_err_t scope_handler(httpd_req_t *req)
 {
-    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+    if (!web_auth_check(req, USER_ROLE_LISTENER, false)) {
         return ESP_OK;
     }
     uint32_t fps = 25;
@@ -2918,9 +3432,20 @@ static void redirect_server_start(void)
     ESP_LOGI(TAG, "HTTP port 80 redirects to HTTPS");
 }
 
+static bool audio_streaming(void)
+{
+    return s_hub.listeners > 0;
+}
+
 esp_err_t web_server_start(void)
 {
     s_boot_id = esp_random();
+    opus_stream_bench_start(audio_streaming);
+    int_low_start();
+    if (s_hub.lock == NULL) {
+        s_hub.lock = xSemaphoreCreateMutex();
+        if (s_hub.lock == NULL) return ESP_ERR_NO_MEM;
+    }
     httpd_ssl_config_t config = HTTPD_SSL_CONFIG_DEFAULT();
     config.user_cb = count_tls_events;
     config.servercert = servercert_pem_start;
@@ -2931,8 +3456,10 @@ esp_err_t web_server_start(void)
 
     // Chrome (mobile/desktop) opens several parallel connections and TLS handshakes occupy
     // sockets until complete. The default of 4 fills up immediately, causing "Too many retries".
-    // 8 is enough for a single browser client (page + /status poll + /cat poll + stream).
-    config.httpd.max_open_sockets = 10;   // + the ACC scope stream (two browsers at most)
+    // 8 is enough for a single browser client (page + /status poll + /cat poll + stream), + the ACC scope stream
+    // (two browsers at most). Each more listener brings its audio stream and its page's polls: two more each.
+    // The stream sockets themselves are never closed to make room (httpd's LRU purge skips async requests).
+    config.httpd.max_open_sockets = 8 + 2 * MAX_LISTENERS;
     // Keep HTTPS and lwIP off the core that services USB audio and ACC.
     config.httpd.core_id = WEB_CORE;
     // The TLS handshake runs synchronously inside the single httpd task. Chrome (especially on Android)
@@ -2945,9 +3472,9 @@ esp_err_t web_server_start(void)
     // When all sockets are taken, drop the least recently used one instead of refusing new clients,
     // so idle or half-open connections cannot starve a legitimate user
     config.httpd.lru_purge_enable = true;
-    // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
-    // and the server does not start
-    config.httpd.max_uri_handlers = 31;   // the list below, OTA and one spare
+    // The routes below (30), /ota, the 6 of web_auth (login, logout, me, users) and one
+    // spare; a route over the limit is not registered and the server does not start
+    config.httpd.max_uri_handlers = 38;
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2992,6 +3519,7 @@ esp_err_t web_server_start(void)
         ESP_RETURN_ON_ERROR(httpd_register_uri_handler(server, &uris[i]), TAG, "register handler");
     }
     ESP_RETURN_ON_ERROR(ota_register(server), TAG, "register ota");
+    ESP_RETURN_ON_ERROR(web_auth_register(server), TAG, "register login");
     ESP_LOGI(TAG, "HTTPS server started on port %d", config.port_secure);
     redirect_server_start();
     web_auth_log_startup();

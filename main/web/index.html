@@ -32,6 +32,10 @@
     <span id="catRecoveryStatus" role="status" hidden></span>
     <span id="uiPrefsFeedback" role="status" hidden></span>
     <div class="header-controls">
+      <span class="auth-box" id="authBox" hidden title="Logged in as">
+        <span class="auth-user" id="authUser"></span> <span class="auth-role" id="authRole"></span>
+        <button type="button" class="pwr-btn" id="authLogout">LOGOUT</button>
+      </span>
       <div class="led-group">
         <div class="led-item"><div class="led" id="ledCat"></div>CAT</div>
         <div class="led-item"><div class="led" id="ledBusy"></div>BUSY</div>
@@ -62,6 +66,7 @@
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="cw">TX / CW</button>
       <button type="button" role="tab" data-tab="network">Network</button>
+      <button type="button" role="tab" data-tab="users">Users</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
     <div class="settings-pane" data-pane="page" role="tabpanel">
@@ -131,14 +136,19 @@
         <fieldset><legend>NET rigctl (Log4OM, WSJT-X)</legend>
           <label><input type="checkbox" name="rigctl_on"> On</label>
           <label>TCP port <input type="number" name="rigctl_port" min="1" max="65535" required></label>
-          <label><input type="checkbox" name="rigctl_trace"> Trace</label></fieldset>
+          <label><input type="checkbox" name="rigctl_trace"> Trace</label>
+          <label title="Reads answered, every write (frequency, mode, VFO, split) refused"><input type="checkbox" name="rigctl_ro"> Read-only</label>
+          <label>Allowed clients <input type="text" name="rigctl_allow" class="net-acl" placeholder="any" maxlength="111"
+                 title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
+                 pattern="^[0-9.\/, ]*$"></label></fieldset>
         <fieldset><legend>Yaesu CAT (OmniRig)</legend>
           <label><input type="checkbox" name="yaesu_on"> On</label>
           <label>TCP port <input type="number" name="yaesu_port" min="1" max="65535" required></label>
-          <label><input type="checkbox" name="yaesu_trace"> Trace</label></fieldset>
-        <fieldset><legend>Allowed client (NET rigctl and Yaesu CAT)</legend>
-          <label>IPv4 <input type="text" name="allowed_ip" placeholder="any" maxlength="15"
-                 pattern="^$|^(\d{1,3}\.){3}\d{1,3}$"></label></fieldset>
+          <label><input type="checkbox" name="yaesu_trace"> Trace</label>
+          <label title="Reads answered, every write refused (TCP clients; the COM port keeps its writes)"><input type="checkbox" name="yaesu_ro"> Read-only</label>
+          <label>Allowed clients <input type="text" name="yaesu_allow" class="net-acl" placeholder="any" maxlength="111"
+                 title="IPv4 addresses or CIDR ranges, comma separated, e.g. 192.168.1.0/24,10.8.0.5. Empty: any"
+                 pattern="^[0-9.\/, ]*$"></label></fieldset>
         <fieldset><legend>Log4OM UDP (logged FT8 QSOs)</legend>
           <label>PC IPv4 <input type="text" name="log_udp_ip" placeholder="off" maxlength="15"
                  pattern="^$|^(\d{1,3}\.){3}\d{1,3}$"></label>
@@ -156,6 +166,35 @@
         <output id="netInfo" class="settings-note" role="status"></output>
       </form>
       <p class="settings-note" id="netSerialOnly"></p>
+    </div>
+    <div class="settings-pane" data-pane="users" role="tabpanel" hidden>
+      <form id="pwForm" class="net-form" autocomplete="off">
+        <fieldset><legend>My password</legend>
+          <label>Current <input type="password" name="old" maxlength="64" autocomplete="current-password" required></label>
+          <label>New <input type="password" name="pass" minlength="6" maxlength="64" autocomplete="new-password" required></label>
+          <label>Again <input type="password" name="pass2" minlength="6" maxlength="64" autocomplete="new-password" required></label>
+          <button type="submit">Change</button></fieldset>
+        <output id="pwInfo" class="settings-note" role="status"></output>
+      </form>
+      <div id="usersAdmin" class="users-admin" hidden>
+        <table class="users-table">
+          <thead><tr><th>User</th><th>Role</th><th>TX</th><th>API token</th><th></th></tr></thead>
+          <tbody id="usersBody"></tbody>
+        </table>
+        <form id="userAddForm" class="net-form" autocomplete="off">
+          <fieldset><legend>Add a user</legend>
+            <label>Name <input name="name" maxlength="24" pattern="[A-Za-z0-9._@\-]{1,24}" required></label>
+            <label>Password <input type="password" name="pass" minlength="6" maxlength="64" autocomplete="new-password" required></label>
+            <label>Role <select name="role"><option value="listener">Listener</option>
+              <option value="operator">Operator</option><option value="admin">Admin</option></select></label>
+            <label><input type="checkbox" name="tx"> TX</label>
+            <button type="submit">Add</button></fieldset>
+        </form>
+        <output id="usersInfo" class="settings-note" role="status"></output>
+        <p class="settings-note">Listener: audio, status and scope. Operator: also CAT control (frequency, mode, filters).
+          Admin: also settings, users, updates and reboot. TX lets an operator or admin transmit (with the TX password).
+          An API token is shown once: use it as <code>Authorization: Bearer &lt;token&gt;</code>.</p>
+      </div>
     </div>
     <div class="settings-pane" data-pane="about" role="tabpanel" hidden>
       <dl id="settingsAbout" class="settings-about"></dl>
@@ -503,9 +542,11 @@
             <option value="24000">24 kHz</option>
             <option value="48000">48 kHz (full)</option>
           </select>
-          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. The FTDX10 (one receiver) also gets one channel instead of two">
+          <select id="streamCodecSel" title="PCM: the radio's audio as it is. Compressed: IMA ADPCM, a quarter of the data (for a VPN or mobile data); the quality is still fine for SSB, CW and FT8. Opus: 16 kHz, 24-32 kbit/s (about 1/20 of the data), MAIN only, for a slow link; Opus stereo: MAIN + SUB, more board CPU; both offered only where the browser can decode it (WebCodecs). The FTDX10 (one receiver) also gets one channel instead of two">
             <option value="pcm">PCM</option>
             <option value="adpcm">Compressed (¼ data)</option>
+            <option value="opus" hidden disabled>Opus (MAIN only)</option>
+            <option value="opus2" hidden disabled>Opus stereo</option>
           </select>
         </label>
         <span id="audioOutPanel" class="audio-device-row">
@@ -1091,6 +1132,7 @@
 </div>
 
 <script>
+<!-- #include js/auth.js -->
 <!-- #include js/audio.js -->
 <!-- #include js/datause.js -->
 <!-- #include js/scope.js -->
@@ -1105,6 +1147,7 @@
 <!-- #include js/decoders.js -->
 <!-- #include js/qsolog.js -->
 <!-- #include js/settings.js -->
+<!-- #include js/users.js -->
 <!-- #include js/boardlog.js -->
 <!-- #include js/hamnoise.js -->
 <!-- #include js/mobile.js -->

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-only
 // Mobile mode (the MOBILE button): less data for mobile networks, remembered in this browser.
-// - Receive audio at 16 kHz, Compressed (ADPCM), LATENCY Auto with a cushion of at least 0.3 s: 8 KB/s on one receiver, the settings that ran 35
+// - Receive audio at 16 kHz, Opus MAIN only where the browser decodes it, else Compressed (ADPCM), LATENCY Auto with a cushion of at least 0.3 s: 8 KB/s on one receiver, the settings that ran 35
 //   minutes without a gap on 4G. The audio settings in use before are kept and come back when it is turned off.
 // - The ACC scope at ACC_MOBILE_FPS frames a second instead of 25 (22 KB/s down to 4.4 KB/s).
 // - /cat read every SM_POLL_MOBILE_MS instead of every SM_POLL_MS (about 3.5 KB/s down to 1.4 KB/s), and the S meter
@@ -38,7 +38,9 @@ function mobileSet(on) {
   if (on) {
     try { localStorage.setItem(MOBILE_PREV_KEY, JSON.stringify(mobileAudioNow())); } catch (e) {}
     mobileMode = true;
-    mobileSetAudio(MOBILE_AUDIO);
+    // This board also encodes Opus (MAIN only): about 3 KB/s instead of 8 KB/s, when the browser can decode it
+    const opus = typeof streamOpusOpt !== 'undefined' && !streamOpusOpt.disabled && !opusFailed;
+    mobileSetAudio(opus ? { ...MOBILE_AUDIO, codec: 'opus' } : MOBILE_AUDIO);
   } else {
     mobileMode = false;
     let prev = null;

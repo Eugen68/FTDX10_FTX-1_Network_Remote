@@ -54,7 +54,7 @@ This project is based on [FTX-1 Network Companion by pizzamax](https://github.co
 
 Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You connect it to a Yaesu FTX-1 or FTDX10 over USB, and it relays the rig's receive audio and status over Wi-Fi to the PC, Mac or phone at hand, and, once enabled, carries your voice and FT8 back for transmit.
 
-- **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, or ADPCM at a quarter of the data for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
+- **Audio**: the ESP32-S3 takes the receive audio from the radio's USB audio and streams it to your browser over Wi-Fi (PCM, ADPCM at a quarter of the data, or Opus at about a twentieth, for a VPN or mobile data). The radio appears to a computer like a "USB microphone", using the standard USB audio class (UAC 1.0).
 - **Control and status**: through the radio's USB serial port, the browser changes frequency and mode and reads the S-meter and other values. This way of controlling and monitoring a radio from a computer is called **CAT** (Computer Aided Transceiver).
 - **FT8**: the received audio is decoded inside the browser; with transmit enabled, FT8 QSOs from a click on a CQ or with Auto seq, logged on the board as ADIF and sent to Log4OM over UDP (see [Automatic FT8 QSO](#automatic-ft8-qso-auto-seq) and [FT8 QSO log](#ft8-qso-log-adif)).
 - **CW**: Morse is decoded inside the browser by the DeepCW neural decoder (see "CW decoder").
@@ -69,7 +69,7 @@ All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). 
 ```
 FTX-1 / FTDX10
  ├─ USB Audio (UAC 1.0) <─────────> ESP32-S3 ──Wi-Fi / HTTPS──> browser / ffplay / VLC
- └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / WAV)
+ └─ USB Serial (CP210x / CAT) <───>            ├─ Audio streaming (PCM / ADPCM / Opus / WAV)
                                                ├─ FT8, CW (DeepCW), RTTY (DeepRTTY) decoders in the browser
                                                ├─ CAT control (frequency, mode, filters, tuner, ...)
                                                ├─ Transmit: browser microphone, FT8, TUNE, CW keyer (when enabled)
@@ -276,6 +276,30 @@ If your module is different, change the following.
 
 > The partition table is [`partitions.csv`](partitions.csv): two 4 MB app slots and an 8 MB data partition for a 16 MB flash. For an 8 MB flash, make both app slots 0x300000 (3 MB) and shrink or drop `storage`; for 4 MB, go back to two 0x1A9000 slots and drop `storage` (the app must stay below that size).
 
+## Several listeners
+
+Several browsers (or external players) can receive the audio at once, each in its own format: PCM, Compressed
+(ADPCM) or Opus, at any rate, mixed freely. One USB reader fills a shared ring in PSRAM (1.5 s); every listener
+has its own place in it and its own sender task, so a slow or stalled client loses only its own audio. Opus is
+encoded once per channel mode (mono, stereo) and the packets are shared by all Opus listeners.
+
+The most listeners at once is a build setting, `CONFIG_RX_STREAM_MAX_LISTENERS` (menuconfig → the project's menu;
+default 6, range 1–8). It is only a resource guard: one more gets **503** with `X-Reason: listeners-full` and the
+page shows "The board is full" and tries again every 5 s. Settings → Audio shows "Board: listeners" (how many and
+their codecs, and how many were refused); `/status` has `listeners`, `max_listeners`, `listeners_refused`,
+`listeners_low_ram` and `listener_list`, and `/status?stream=<id>` (the `X-Stream-Id` the stream answered with)
+gives that listener's statistics under `stream`. TX stays single-user.
+
+A new stream is also refused while the board's main DRAM heap (`dram_free` in `/status`) has less than 12 KB free (**503** with
+`X-Reason: low-memory`, counted in `listeners_low_ram`): the audio buffers are in PSRAM, but each connection's
+socket, TLS and Wi-Fi buffers need internal RAM, and below about 8 KB the listeners already playing would start to
+fail. The page waits and asks again, as when the board is full.
+
+One browser plays in at most **4 tabs** at once; a fifth tab says so and waits. A browser keeps only 6
+connections to one host, shared by all its tabs, and each playing tab holds one for its audio: with 6 playing
+tabs, every other request (CAT, `/status`) and the next stream wait forever. For more listeners use other
+browsers or devices. A tab the board refuses (all places taken) asks again after 5 s, then 10, 20, 40 and 60 s.
+
 ## First-time setup and flashing
 
 ### 1. Build and flash
@@ -298,6 +322,22 @@ idf.py -p PORT flash monitor
 - Unplug and replug the cable: the name that disappears and reappears is the ESP32-S3's port.
 - If no port appears, you may need the driver for the board's USB-UART chip (CP210x).
 - To leave `idf.py monitor`, press `Ctrl` + `]`.
+
+#### Building with PlatformIO (optional)
+
+The same project also builds with PlatformIO (`platformio.ini`), for example from Visual Studio Code with the
+PlatformIO extension. It uses the same `CMakeLists.txt`, `sdkconfig.defaults`, `partitions.csv` and
+`main/idf_component.yml` as `idf.py`.
+
+1. Open this folder in Visual Studio Code with the PlatformIO extension. The first build installs the pioarduino
+   platform with ESP-IDF 6.1.1 (it takes a while and needs `openssl` on the PATH for the HTTPS certificate).
+2. Build: PlatformIO → esp32s3-n16r8 → Build (or `pio run`).
+3. Flash over the board's USB-UART port: Upload (or `pio run -t upload`), then Monitor for the serial menu.
+
+**Hardware note (N16R8 boards):** on ESP32-S3-DevKitC-1-style N16R8 boards the **USB-OTG 5 V solder jumper**
+(often marked `USB-OTG` or `IN-OUT`) must be closed, otherwise the native USB port gives the FTX-1 no VBUS and the
+radio is never detected (the serial log shows no USB device). Plug the FTX-1 into the native USB port and use the
+USB-UART port (CH343 / CP210x) for flashing and the serial menu.
 
 #### Flashing on Windows with a double click
 
@@ -341,8 +381,7 @@ After flashing, or at boot, connect a PC to the USB-UART port and open a serial 
  2) Wi-Fi Password   : (empty / disabled)
  3) OTA User ID      : ota
  4) OTA Password     : (empty / disabled)
- 9) Web User ID      : admin
- 0) Web Password     : (empty / disabled)
+ 9) Users            : none: create the admin (9)
  h) Host name        : trx-remote.local
 ==================================================
 Options:
@@ -350,8 +389,8 @@ Options:
   2: Set Wi-Fi Password
   3: Set OTA User ID
   4: Set OTA Password
-  9: Set Web User ID
-  0: Set Web Password
+  9: Users: list them; create the admin when there is none (saved at once)
+  0: Reset an admin's password (recovery; saved at once)
   h: Set Host name (mDNS / DHCP)
   5: Show passwords in plain text
   6: Save to NVS and Restart device
@@ -361,21 +400,26 @@ Options:
 Enter selection (0-9, h):
 ```
 
-Set at least these three.
+While the board has no user account, the menu first asks for the **admin account** (user name, default `admin`, and a
+password of at least 6 characters). It is saved at once. Press Enter at the password to skip it and create the admin in
+the web page instead (see "User accounts and roles").
+
+Then set at least these two.
 
 1. Enter `1`, then the Wi-Fi SSID.
 2. Enter `2`, then the Wi-Fi password (shown masked).
-3. Enter `0`, then the **web password** (at least 6 characters; this is the password you use to log in from the browser).
 
 Then set the following as needed.
 
-- `9`: the web user ID (default `admin`)
+- `9`: list the user accounts (and create the admin when there is none)
+- `0`: reset an admin's password, if it is lost (recovery)
 - `3` / `4`: the OTA update user ID and password (the password must be at least 12 characters)
 - `h`: the host name (the default is `trx-remote`; see "Host name (mDNS)" below)
 
 Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effect until you save with `6`.**
 
-> **The web password is required.** Without it, the browser shows `Access is disabled (no password configured)` (HTTP 403) and nothing opens. It never opens without authentication.
+> **A login is required.** The page never opens without one. Until the first admin exists, the page shows only the
+> form that creates it: create it right after the first start, before anyone else on the LAN can.
 >
 > The SSID and passwords accept only half-width alphanumerics and symbols (ASCII). Other characters, such as letters with diacritics (ă, î, ș, ț), cannot be entered.
 
@@ -387,7 +431,7 @@ Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effe
 2. Turn on the FTX-1 and connect the ESP32-S3's **USB-OTG port** to a USB port on the FTX-1 (see "How to connect it").
 3. In a browser on a PC / Mac on the same LAN, open `https://trx-remote.local/` (or `https://<the IP shown in the log>/`). Use `https://`, not `http://`.
 4. Because the certificate is self-signed, **a warning appears**. This is your own device on your own LAN, so check the details and continue (accept) (see "Self-signed certificate").
-5. You are asked for a user ID and password. The ID is `admin` (or the ID you set with `9`), and the password is the web password you set with `0`.
+5. The login page opens. Log in with your account (on the first start: create the admin account there, if you did not in the serial menu).
 6. Press **POWER / PLAY** to start playing the received audio. The button changes to `PWR OFF / STOP`; press the same button again to stop.
 
 If it does not work, see "Troubleshooting".
@@ -607,13 +651,14 @@ The FTX-1, with two receivers, keeps its MAIN and SUB panels and SWAP.
 
 ### Endpoints
 
-All of them require Basic authentication (see "Security notes" below).
+All of them require a login (session cookie, API token or HTTP Basic) and a role; see "User accounts and roles"
+below. A request without a login gets 401 (JSON), one whose role is too low 403.
 
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot |
-| `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes; the page's Mobile mode reads it 4 times a second between the `/cat` reads |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`; `int_min` is the lowest since the end of the boot), the main DRAM heap alone (`dram_free` / `dram_min`, without the 32 KB DMA pool and the RTC RAM), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, `stream.stuck_ends`: streams the board ended because their link stayed stuck for 4 s, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot. Listeners: `listeners`, `max_listeners`, `listeners_refused` and `listener_list` (`id`, `codec`, `rate`, `ch`, `age_s`, `chunks`, `net_drop_ms`, `overflows` each); `stream` is the listener given by `?stream=<id>` (default: the newest) |
+| `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes (listener); the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
 | `POST /log` | Store one FT8 QSO (JSON: `call`, `grid`, `sent`, `rcvd`, `freq` in Hz, `on` / `off` as UTC `YYYYMMDDHHMMSS`, `mycall`, `mygrid`; `X-Requested-With: ftx1` required). Every field is checked; see "FT8 QSO log (ADIF)" |
@@ -622,12 +667,16 @@ All of them require Basic authentication (see "Security notes" below).
 | `GET /syslog?since=N` | The board's log from byte N (serial menu `b`), as text; `X-Log-Next` gives the N for next time. 404 while the log is not kept |
 | `POST /syscmd` | One diagnostic command as text (`help`, `status`, `log none\|error\|warn\|info\|debug`, `cat <commands>`, `reboot`; `X-Requested-With: ftx1` required) |
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
-| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `rigctl_ro`, `rigctl_allow`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `yaesu_ro`, `yaesu_allow`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
-| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
+| `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers; `X-Stream-Id` names this listener. 503 with `X-Reason: listeners-full` when the most listeners are already receiving, `X-Reason: low-memory` while internal RAM is short |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
-| `POST /ota` | Firmware update (Basic authentication; see "OTA update" below) |
+| `POST /ota` | Firmware update (admin, or the OTA credentials of the serial menu; see "OTA update" below) |
+| `GET /login`, `POST /login` | The login page; log in with JSON `{"user":…,"pass":…}` (sets the session cookie). While there is no account at all, `{"user":…,"pass":…,"setup":true}` creates the first admin |
+| `POST /logout` | End the session |
+| `GET /me` | Who is logged in: `user` (`id`, `name`, `role`, `tx`, `may_tx`, `token`), `via` (`session`, `token`, `basic`); 401 with `"setup":true` while the first admin has to be created |
+| `GET /users`, `POST /users` | User administration (admin): JSON `op` = `add` (`name`, `pass`, `role`, `tx`), `edit` (`id`, any of `role`, `tx`, `pass`), `delete` (`id`), `token` (`id`; answers the new token once), `untoken` (`id`). Any user: `password` (`old`, `pass`) for their own password |
 | `http://…` (port 80) | Redirects every request to the same host over `https://` (so typing just the IP or `trx-remote.local` works). Serves nothing else and asks for no login |
 
 Example with an external player (48 kHz / 16 bit / mono):
@@ -639,8 +688,10 @@ ffplay -nodisp -tls_verify 0 https://trx-remote.local/stream.wav
 ### Log4OM and WSJT-X over Wi-Fi (Hamlib NET rigctl)
 
 In the USB serial menu, use **n** to enable NET rigctl, **r** to change its TCP port
-(default **4532**) and **i** to optionally allow a single client IPv4 address. Use **6** to
-save and restart. The server is off by default and accepts up to two clients.
+(default **4532**), **i** for the allowed clients (IPv4 addresses or CIDR ranges, comma separated, e.g.
+`192.168.1.0/24,10.8.0.5`; empty = any) and **e** for read-only (reads answered, every frequency, mode, VFO or
+split change refused). Use **6** to save and restart. The server is off by default and accepts up to two clients.
+Settings → Network in the page (admin, with the TX password) changes the same settings.
 
 - **Log4OM** — open the CAT settings, choose **Hamlib** as the CAT engine and
   **NET rigctl** as the rig model. Set the connection to the board's IPv4 address
@@ -691,8 +742,9 @@ Program → OmniRig (FTDX10 or FTX-1 profile) → COM10 (virtual) → Wi-Fi → 
 ```
 
 1. In the USB serial menu, use **y** to enable the Yaesu CAT server, **u** to change its TCP
-   port (default **4533**) and **i** for the optional allowed client IPv4 address (shared with
-   NET rigctl). Save with **6**. The server is off by default and accepts up to two clients.
+   port (default **4533**), **j** for its allowed clients (IPv4 / CIDR list, its own) and **w** for read-only
+   (TCP clients: every write refused, and no full access; the COM port keeps its writes). Save with **6**. The
+   server is off by default and accepts up to two clients.
 2. On the PC, create a virtual COM port mapped to TCP, for example with
    **HW Virtual Serial Port** (HW group): a new port such as **COM10**, connected to the board's
    IPv4 address and port `4533`. com0com with hub4com works as well.
@@ -737,8 +789,8 @@ always go to the radio in this mode (a program that keys with `TX1;` unkeys with
 stops for such a transmission: it sends `TX0;` when the serial menu's TX time limit has passed and when the
 program that keyed the radio disconnects. While the web TX panel itself transmits, these commands are refused
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
-counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed client IPv4 set
-(`i`) on a trusted network.
+counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed clients set
+(`j`) on a trusted network.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.
@@ -1077,6 +1129,7 @@ unset PW
 The `X-Requested-With: ftx1` header is required as CSRF protection (without it the request gets 403).
 
 - Set the password with `4` in the serial menu (stored in NVS, at least 12 characters). Reading it with `read -rs` as above keeps it out of the command history. Keep `ota:` plus the password to 95 characters or fewer.
+- An admin account (HTTP Basic with its name and password, an admin's API token, or a logged-in admin) can update too.
 - Authentication is HTTP Basic and is sent over HTTPS only. The comparison is constant-time, and a failure is delayed by 1 second.
 - The received image is validated by `esp_ota_end()` (magic, chip, checksum, SHA-256). A broken image is rejected with 400 and does not affect the running version.
 - There are two 4 MB OTA slots (`ota_0` / `ota_1`, no factory app; see [`partitions.csv`](partitions.csv)). The update is written to the other slot, then the device switches to it and restarts.
@@ -1136,13 +1189,44 @@ After regenerating, remove the old trusted certificate, export the new one and i
 
 ### Authentication
 
-All endpoints (`/`, `/map`, `/status`, `/cat`, `POST /reboot`, `/stream.*`, `POST /ota`) are protected by HTTP Basic authentication. Use them over HTTPS only.
+Every endpoint except the login page needs a login. Use them over HTTPS only.
 
-- Set the web ID and password with `9` (Web User ID, default `admin`) and `0` (Web Password) in the serial menu. They are stored in NVS.
-- The web password must be at least 6 characters, the OTA password at least 12 (it can replace the firmware). IDs cannot contain `:` or spaces.
-- If no web password is set, the OTA ID / password is used instead. If neither is set, access is refused with 403 (it never opens without authentication).
-- Five failures from the same client IP lock it out for 60 seconds and return 429.
-- Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`) require the `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection.
+#### User accounts and roles
+
+Up to 8 user accounts are stored on the board (NVS). Each has a role and a TX flag:
+
+| Role | May |
+| --- | --- |
+| Listener | receive audio, status, scope, the QSO log (read) |
+| Operator | also CAT control (frequency, mode, filters, tuner, antenna), FT8 / QSO log writes, the CAT LOG and its console |
+| Admin | also Settings → Network, the users, OTA, reboot, the board log |
+
+**TX** lets an operator or admin transmit: the TX panel (PTT, voice, tones, FT8) and TUNE. Transmitting still needs
+the TX password, the time limit, the heartbeat and the SWR protection, as before. Users without TX do not see the TX
+panel, and the board refuses their TX WebSocket.
+
+- **First start**: while there is no account, the page shows only the form that creates the admin, and the serial
+  menu asks for it too. Create it at once. If the stored accounts become unreadable, only the serial menu can create
+  the admin (the page does not offer it then).
+- **Upgrade**: a board that had the single web password turns it into the first admin account (the same user name and
+  password, with TX) at the first start of this firmware, and removes the old password from the settings.
+- **Recovery**: serial menu `0` sets a new password for an admin (with no account at all it creates `admin`).
+- **Administration**: Settings → Users (admin) lists, adds, edits and deletes users and makes API tokens. The last
+  admin cannot be deleted or demoted. Every user changes their own password there.
+- Passwords: 6 to 64 characters, stored as salted PBKDF2-HMAC-SHA256 (10 000 iterations, about 0.3 s per login check).
+  User names: 1 to 24 of `a-z A-Z 0-9 . _ - @`.
+- **Sessions**: the login sets a cookie (`HttpOnly`, `Secure`, `SameSite=Strict`), kept in RAM: 30 minutes without
+  a request or 24 hours end it, as do logout, a restart, and any change to the account (role, TX, password, delete).
+- **API tokens**: `Authorization: Bearer <token>`, with that user's role. A token is shown once; the board keeps only
+  its SHA-256. A new token replaces the old one.
+- **HTTP Basic** with an account's name and password also works (curl, ffplay, scripts). A checked header is trusted
+  for 5 minutes, so the slow password check is not repeated for each request. A browser that still remembers the old
+  Basic login stays logged in that way (logout then only ends the cookie).
+- Five failed logins (password, token or Basic) from one address lock it out for 30 seconds (429); each further
+  failure locks it again. The TX password keeps its own lock-out (60 s).
+- Requests that change state (`POST /cat`, `POST /reboot`, `POST /ota`, `POST /users` …) require the
+  `X-Requested-With: ftx1` header and a same-origin `Origin` / `Sec-Fetch-Site` as CSRF protection (not with a Bearer
+  token, which a browser never sends on its own).
 - Responses carry `nosniff`, `X-Frame-Options: DENY`, `Referrer-Policy: no-referrer`, and a CSP.
 
 ### CAT command restrictions
@@ -1346,7 +1430,7 @@ The UAC driver allocates USB transfer buffers when the output stream starts.
 `/status.cat_write` reports write counts, timeouts, maximum elapsed microseconds and calls exceeding the
 200 ms driver budget. It reports these since boot for all writes, writes while keyed, and RM5/RM6 batches.
 Failed queued commands are visible in the page and CAT LOG. Compare `int_min` after identical runs with
-ACC enabled, because it tracks the lowest free internal memory since boot.
+ACC enabled, because it tracks the lowest free internal memory since the end of the boot.
 
 ### USB audio discovery
 
@@ -1584,7 +1668,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 
 ## Limitations
 
-- Only one client can receive the stream at a time.
+- At most `CONFIG_RX_STREAM_MAX_LISTENERS` clients (default 6) receive the stream at once; see "Several listeners".
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.
@@ -1601,8 +1685,9 @@ A macro button's tooltip shows its text with these filled in where they are know
 
 ### Browser
 
-- `Access is disabled (no password configured)` (HTTP 403) is shown: the web password is not set. Set it with `0` in the serial menu.
-- You cannot log in (401), or `Too many failed attempts` (429) is shown: check the ID and password. After 5 failures in a row from the same device (IP address), requests are refused for 60 seconds.
+- The page asks to create the admin: the board has no user account yet. Create it there or with `9` in the serial menu.
+- You cannot log in, or `Too many failed attempts` (429) is shown: check the user name and password. After 5 failures in a row from the same device (IP address), logins are refused for 30 seconds. A forgotten admin password: `0` in the serial menu.
+- A control is greyed out or missing (TX panel, Settings → Network, reboot): your account's role or TX flag does not allow it; an admin changes it in Settings → Users.
 
 ### Audio / TX panel
 
@@ -1635,8 +1720,23 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   a quarter of the data, for a VPN or mobile data; on the FTDX10 (one receiver) also one channel instead of two,
   an eighth in all (16 kHz: 8 KB/s instead of 64 KB/s). The quality stays fine for SSB, CW, RTTY and FT8 (the
   quantisation noise is far below the band noise). **PCM** sends the audio as it is. Saved in this browser.
+- **AUDIO → Opus (MAIN only)** (16 kHz, ~1/20 of the data) and **Opus stereo** (MAIN + SUB): the board encodes the
+  receive audio with Opus (speech mode, 20 ms packets): 16 kHz, 24 kbit/s for MAIN alone, 32 kbit/s for two
+  channels (MAIN left, SUB right), about 3-4 KB/s instead of 64 KB/s of 16 kHz stereo PCM. The stereo encoder
+  runs on the second core (away from Wi-Fi and TLS) at the lowest priority, at complexity 0. A minute after boot
+  (later, once no audio streams) the board measures its own Opus speed once (SILK and CELT, mono and stereo,
+  1 s of a test signal each) and shows it in Settings → Audio ("Board: Opus bench") and in `/status` under `opus_bench`; it has to stay well
+  under 20 ms per frame. Opus is a build option, `CONFIG_RX_OPUS_ENABLE`
+  (menuconfig → the project's menu, on by default): off, the firmware is about 160 KB smaller, a page that asks
+  for Opus gets Compressed and the page offers no Opus choice (it reads `opus_available` from `/status`). The
+  larger CPU caches in `sdkconfig.defaults` are there for the encoder; a build without Opus can drop those three
+  lines and keep 48 KB more internal RAM. The browser decodes it itself (WebCodecs), so the choice appears only in
+  browsers that can (current Chrome, Edge, Firefox and Safari); if decoding fails, the page goes on with
+  Compressed until it is reloaded. The stream rate is always 16 kHz with Opus. The encoder runs once per channel
+  mode however many listeners use Opus, and takes several ms of the board's CPU per 20 ms (Settings → Audio shows it, and `/status` under `opus`). Opus is lossy: check FT8,
+  RTTY and CW decoding on your band before relying on it.
 - **MOBILE MODE** (header button, off by default, remembered in this browser): less data for a phone on mobile data.
-  It sets the receive audio to 16 kHz, Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
+  It sets the receive audio to 16 kHz, Opus (MAIN only, about 3 KB/s) where the browser decodes it, else Compressed, LATENCY Auto with a cushion of at least 0.3 s instead of 0.15 s
   (on 4G single chunks came up to 0.25 s late; 8 KB/s on one receiver), asks the ACC scope for
   5 frames a second instead of 25 (about 4.4 KB/s instead of 22 KB/s) and reads the radio's state (`/cat`) once a
   second instead of every 0.4 s, with the S meter alone (`GET /sm`, about 60 bytes) 4 times a second between, so
@@ -1650,7 +1750,7 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   reloads a page it closed while the screen was off) for at most an hour after the last update.
 
 - The receive audio leaves the board in one TLS record per chunk, without Nagle's wait for an ACK
-  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM and every 40 ms for Compressed. About
+  (`TCP_NODELAY`, also on the TX WebSocket), a chunk every 20 ms for PCM, every 40 ms for Compressed and every 60 ms for Opus. About
   90 small chunks a second used to cost more in TLS, TCP and VPN headers than the compressed audio itself, and
   Nagle tied the audio's timing to the network's round trip (worst on mobile data and a VPN).
 - After a network stall (mobile data often stops for several seconds) the board no longer lets up to 8 s of
