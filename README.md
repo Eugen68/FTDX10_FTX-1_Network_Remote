@@ -538,6 +538,9 @@ link) and are kept in that browser:
   memory across the restart, since the crash text on the COM port is lost when that port speaks Yaesu CAT); send
   them with the firmware version to find the cause. The same line is written to the log at boot (BOARD LOG) and
   is in `/status` as `restart`.
+  Below it, **Downloaded in this browser** lists the files the page keeps in this browser's cache storage
+  (the AI NR models, the CW decoder, the RTTY callsign lists), each with its size, or `not downloaded`; **Delete the
+  downloaded files** removes them (they are downloaded again at their next use).
 
 The TX password, TX limit, SWR limit and Wi-Fi stay in the serial menu. On a phone the
 header is compact, upright or on its side: the title (upright, only "FTDX10 / FTX-1") and the CAT / BUSY / RX
@@ -990,7 +993,7 @@ and a model (narrow 1.2 MB, wide 15 MB): too large for the firmware. On first us
 from `cdn.jsdelivr.net`, at fixed versions (onnxruntime-web 1.24.3 and the models of
 [e04/deepcw-engine](https://github.com/e04/deepcw-engine) at a fixed commit), checks each file against its
 SHA-256 written in the page, and refuses a file that does not match (the panel shows `ERROR`, the reason is in
-the tooltip). The files are kept in the browser's cache storage, so later visits work without downloading
+the tooltip). The files are kept in the browser's cache storage (listed in Settings → About), so later visits work without downloading
 them again. Only the browser goes to the Internet; the board opens nothing. For this the page's CSP allows
 connections to `https://cdn.jsdelivr.net`, `blob:` scripts (the checked runtime is imported from memory) and
 `'wasm-unsafe-eval'` (compiling the runtime's WebAssembly).
@@ -1070,7 +1073,7 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
 **Download from the Internet.** Like the CW decoder, the models are too large for the firmware (CW 1.7 MB,
 voice 4.3 MB, v3 4.8 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
 [e04/HamNoise](https://github.com/e04/HamNoise) at a fixed commit), checks each against its SHA-256 written in
-the page and refuses a file that does not match. They are kept in the browser's cache storage. Only the
+the page and refuses a file that does not match. They are kept in the browser's cache storage (listed in Settings → About). Only the
 browser goes to the Internet; the board opens nothing.
 
 ## OTA update
