@@ -1049,6 +1049,11 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
     first voice model) costs about 1/45 of it. With AI NR on for both receivers, `AUTO` uses `VOICE LITE` for voice:
     all of the page's audio processing runs on one audio thread of the browser, and two `VOICE` models can need more
     than all of it on a slower PC, which stops the audio (it sounds like a mute).
+  - `V3 (CW / SSB, HF)`: HamNoise's v3 model (2026-12), one model for CW and voice that removes much more of the
+    noise than the others. It is used only in CW and SSB (USB / LSB) between 1.8 and 30 MHz; in any other mode or
+    band the receiver falls back to `AUTO` (the box says so). It is the heaviest: about half of one CPU core per
+    receiver. For listening only, as all of AI NR: tests on recorded and generated CW showed that it makes the CW
+    decoder worse, so the decoders keep the original audio. e04 publishes v3 compiled only (no source).
   - **Strength**: how much of the cleaned audio is heard, the rest being the original (100 % = fully cleaned).
     It starts at 70 %; the value you choose is kept in this browser.
 - The button is green while it works, amber while the model loads, red on an error (the original audio is
@@ -1063,7 +1068,7 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
 - The settings are kept in this browser.
 
 **Download from the Internet.** Like the CW decoder, the models are too large for the firmware (CW 1.7 MB,
-voice 4.3 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
+voice 4.3 MB, v3 4.8 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
 [e04/HamNoise](https://github.com/e04/HamNoise) at a fixed commit), checks each against its SHA-256 written in
 the page and refuses a file that does not match. They are kept in the browser's cache storage. Only the
 browser goes to the Internet; the board opens nothing.
