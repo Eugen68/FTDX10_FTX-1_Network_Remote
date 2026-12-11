@@ -204,11 +204,12 @@ typedef enum {
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
 } cat_auth_t;
 
-// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent twice about 1.2 s apart (the first wakes its
+// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent twice 1.2 s apart (the first wakes its
 // CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
 // that worked, only for a radio that answered as an FTDX10 since this board started.
-#define POWER_ON_WINDOW_US  25000000
+#define POWER_ON_WINDOW_US  35000000
 #define POWER_ON_WAKE_MS    1200
+#define POWER_ON_QUIET_MS   2000    // no CAT bytes before the wake-up PS1 and after the second one
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
 #define POWER_ON_TRIES      3
@@ -2608,22 +2609,23 @@ static bool power_on_active(void)
     return s_power_on_until && esp_timer_get_time() < s_power_on_until;
 }
 
-/** RIG ON, before the ID probe at the last baud that worked: PS1 wakes the radio, the PS1 1.2 s later (and one
- *  more 0.5 s after, inside the radio's 1 - 2 s window) turns it on. Repeated 8 s later, up to 3 times, while
- *  the radio does not answer. */
+/** RIG ON, before the ID probe at the last baud that worked, as the CAT manual asks: nothing for 2 s (so the
+ *  last ID probe does not count as the dummy), PS1 to wake the radio, PS1 again 1.2 s later (inside its
+ *  1 - 2 s window), then nothing for 2 s while it starts. Repeated 8 s later, up to 3 times, while the radio
+ *  does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
 {
     const int64_t now = esp_timer_get_time();
     if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES || s_last_rig != CAT_RIG_FTDX10 ||
         baud != s_last_baud || (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
     ++s_power_on_tries;
-    s_power_on_last_us = now;
     ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
+    vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
     esp_err_t err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_WAKE_MS));
     if (err == ESP_OK) err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
-    vTaskDelay(pdMS_TO_TICKS(500));
-    if (err == ESP_OK) err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
+    s_power_on_last_us = esp_timer_get_time();
     if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));
 }
 

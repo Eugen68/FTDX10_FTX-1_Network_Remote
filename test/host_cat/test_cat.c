@@ -554,13 +554,15 @@ static void test_rig_on(void)
     CHECK(st.powering_on, "RIG ON shown as active");
     const unsigned resets = mock_resets;
     s_cat_missing_since = g_now_us - 400000000LL;     // long missing: a USB power cycle would be due
-    CHECK(!find_cat_port() && rig_on_ps1 == 3, "RIG ON sends PS1 three times");
+    const int64_t before_ps1 = g_now_us;
+    CHECK(!find_cat_port() && rig_on_ps1 == 2, "RIG ON sends PS1 twice");
+    CHECK(g_now_us - before_ps1 >= (2 * POWER_ON_QUIET_MS + POWER_ON_WAKE_MS) * 1000LL, "quiet before and after PS1");
     for (unsigned i = 0; i < 2; ++i) {
         g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
-        CHECK(!find_cat_port() && rig_on_ps1 == 3, "no new PS1 within 8 s while the radio boots");
+        CHECK(!find_cat_port() && rig_on_ps1 == 2, "no new PS1 within 8 s while the radio boots");
     }
     g_now_us += POWER_ON_RETRY_US;
-    CHECK(!find_cat_port() && rig_on_ps1 == 6, "the PS1 sequence again after 8 s without an answer");
+    CHECK(!find_cat_port() && rig_on_ps1 == 4, "the PS1 sequence again after 8 s without an answer");
     CHECK(mock_resets == resets, "no USB power cycle while the radio boots");
     g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
     cdc_acm_dev_hdl_t dev = find_cat_port();
