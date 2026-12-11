@@ -552,7 +552,7 @@ dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again o
 **RIG OFF / RIG ON** (header): RIG OFF turns the radio off (CAT `PS0;`, after a question). The FTX-1 cannot be
 turned on again by CAT. The FTDX10 can: when CAT is down and the last radio the board found since it started was an
 FTDX10, the button turns green and reads **RIG ON**. After a question, the board does what the CAT manual asks, at
-the last CAT speed that worked: 2 s with nothing sent, `PS1;` (it wakes the radio), `PS1;` again 1.2 s later (inside
+the last CAT speed that worked: 2 s with nothing sent, `PS1;` (it wakes the radio), `PS1;` again 1 s later (inside
 the radio's 1 – 2 s window), then 2 s with nothing sent while the radio starts. It waits up to 35 s for the radio to
 answer, repeating that sequence 8 s later while it does not (at most 3 times), without power-cycling the USB port. Like RIG OFF, it needs no TX password. Only this button can send it: the CAT console, rigctld and
 Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).

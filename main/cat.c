@@ -204,11 +204,11 @@ typedef enum {
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
 } cat_auth_t;
 
-// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent twice 1.2 s apart (the first wakes its
+// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent twice 1 s apart (the first wakes its
 // CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
 // that worked, only for a radio that answered as an FTDX10 since this board started.
 #define POWER_ON_WINDOW_US  35000000
-#define POWER_ON_WAKE_MS    1200
+#define POWER_ON_WAKE_MS    1000    // the owner's working sequence by hand: PS1, 1 s, PS1
 #define POWER_ON_QUIET_MS   2000    // no CAT bytes before the wake-up PS1 and after the second one
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
@@ -2610,7 +2610,7 @@ static bool power_on_active(void)
 }
 
 /** RIG ON, before the ID probe at the last baud that worked, as the CAT manual asks: nothing for 2 s (so the
- *  last ID probe does not count as the dummy), PS1 to wake the radio, PS1 again 1.2 s later (inside its
+ *  last ID probe does not count as the dummy), PS1 to wake the radio, PS1 again 1 s later (inside its
  *  1 - 2 s window), then nothing for 2 s while it starts. Repeated 8 s later, up to 3 times, while the radio
  *  does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
