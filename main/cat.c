@@ -209,6 +209,7 @@ typedef enum {
 // that worked, only for a radio that answered as an FTDX10 since this board started.
 #define POWER_ON_WINDOW_US  35000000
 #define POWER_ON_WAKE_MS    1000    // the owner's working sequence by hand: PS1, 1 s, PS1
+#define POWER_ON_CMDS       "ID;PS1;"
 #define POWER_ON_QUIET_MS   2000    // no CAT bytes before the wake-up PS1 and after the second one
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
@@ -2610,7 +2611,7 @@ static bool power_on_active(void)
 }
 
 /** RIG ON, before the ID probe at the last baud that worked, as the CAT manual asks: nothing for 2 s (so the
- *  last ID probe does not count as the dummy), PS1 to wake the radio, PS1 again 1 s later (inside its
+ *  last ID probe does not count as the dummy), ID;PS1; to wake the radio, ID;PS1; again 1 s later (inside its
  *  1 - 2 s window), then nothing for 2 s while it starts. Repeated 8 s later, up to 3 times, while the radio
  *  does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
@@ -2621,9 +2622,10 @@ static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
     ++s_power_on_tries;
     ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
-    esp_err_t err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    // ID;PS1; in one write, twice: the sequence that turned the owner's FTDX10 on by hand
+    esp_err_t err = cat_tx_kind(dev, POWER_ON_CMDS, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_WAKE_MS));
-    if (err == ESP_OK) err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    if (err == ESP_OK) err = cat_tx_kind(dev, POWER_ON_CMDS, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
     s_power_on_last_us = esp_timer_get_time();
     if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));

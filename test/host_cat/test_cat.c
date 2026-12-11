@@ -490,7 +490,8 @@ static void test_slow_radio_power_on(void)
 static unsigned rig_on_ps1, rig_on_boot;
 static void rig_on_reply(const char *cmd, size_t length)
 {
-    if (length == 4 && memcmp(cmd, "PS1;", 4) == 0) {
+    CHECK(!(length == 4 && memcmp(cmd, "PS1;", 4) == 0), "PS1 goes out after ID; in the same write");
+    if (length == 7 && memcmp(cmd, "ID;PS1;", 7) == 0) {
         if (++rig_on_ps1 == 2) rig_on_boot = 4;   // the probe right after PS1, then two more
         return;
     }
@@ -512,7 +513,8 @@ static void test_rig_on(void)
     CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON PS1 needs an active request");
     s_power_on_until = g_now_us + 1000;
     CHECK(cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON) &&
-          !cat_cmds_allowed("TX1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS1;", 1, CAT_AUTH_NONE),
+          !cat_cmds_allowed("TX1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS1;", 1, CAT_AUTH_NONE) &&
+          cat_cmds_allowed("ID;PS1;", 2, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("ID;PS0;", 2, CAT_AUTH_POWER_ON),
           "RIG ON allows PS1 alone");
     s_last_rig = CAT_RIG_FTX1;
     CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON never for the FTX-1");
