@@ -84,7 +84,7 @@
 #define STREAM_FIFO_KEEP_MS  200
 #define TLS_RECORD_BYTES     29      // header, explicit nonce and tag of one AES-GCM record (for the wire rate)
 #define CAT_POST_MAX_BYTES   192     // largest accepted POST /cat body, including the NUL
-#define CAT_JSON_BYTES       2048    // measured worst-case GET /cat JSON after adding FTX-1 state
+#define CAT_JSON_BYTES       2112    // measured worst-case GET /cat JSON after adding FTX-1 state, + RIG ON fields
 #define STREAM_READ_TIMEOUT  pdMS_TO_TICKS(200)
 #define KEEPALIVE_IDLE_READS 5       // idle waits (about 1 s) before a keep-alive silence block is sent
 #define KEEPALIVE_FRAMES     64      // length of that block in audio frames
@@ -1310,7 +1310,7 @@ static esp_err_t cat_handler(httpd_req_t *req)
              "\"vol_main\":%u,\"vol_sub\":%u,"
              "\"sq_main\":%u,\"sq_sub\":%u,"
              "\"notch_main\":%s,\"notch_sub\":%s,\"notch_hz_main\":%u,\"notch_hz_sub\":%u,"
-             "\"age_ms\":%lu,\"devices\":%u,\"cp210x\":%u,\"answered\":%u,\"waiting_for_cat\":%s,\"cat_usb_resets\":%u,\"note\":\"%s\"}",
+             "\"age_ms\":%lu,\"devices\":%u,\"cp210x\":%u,\"answered\":%u,\"waiting_for_cat\":%s,\"power_on_ok\":%s,\"powering_on\":%s,\"cat_usb_resets\":%u,\"note\":\"%s\"}",
              st.connected ? "true" : "false", rig_name, rig_id,
              st.dual_rx ? "true" : "false", st.can_control ? "true" : "false", st.c4fm ? "true" : "false",
              st.sq_max, (unsigned long)st.freq_min, (unsigned long)st.freq_max,
@@ -1330,7 +1330,8 @@ static esp_err_t cat_handler(httpd_req_t *req)
              st.notch_main ? "true" : "false", st.notch_sub ? "true" : "false",
              st.notch_hz_main, st.notch_hz_sub,
              (unsigned long)st.age_ms, st.devices, st.cp210x, st.answered,
-             st.waiting_for_cat ? "true" : "false", st.cat_usb_resets, note);
+             st.waiting_for_cat ? "true" : "false", st.power_on_ok ? "true" : "false",
+             st.powering_on ? "true" : "false", st.cat_usb_resets, note);
     if (n > 0 && (size_t)n < sizeof(json)) {
         const char *rx_vfo = st.connected && st.rx_vfo_known
                            ? (st.rx_vfo_sub ? "\"sub\"" : "\"main\"") : "null";
@@ -2445,7 +2446,7 @@ static esp_err_t cat_post_handler(httpd_req_t *req)
     if (r.has_sq) APPLY(cat_set_squelch(r.sub, r.sq));
     if (r.has_notch) APPLY(cat_set_notch(r.sub, r.notch));
     if (r.has_notch_hz) APPLY(cat_set_notch_freq(r.sub, r.notch_hz));
-    if (r.has_power) APPLY(cat_set_power(r.power));
+    if (r.has_power) APPLY(r.power ? cat_power_on() : cat_set_power(false));   // power 1: RIG ON
     if (r.has_pa_band && !r.has_preamp) err = ESP_ERR_INVALID_ARG, ops++;
     if (r.has_preamp) APPLY(cat_set_preamp(r.has_pa_band ? r.pa_band : 0, r.preamp));
     if (r.has_att) APPLY(cat_set_att(r.att));
