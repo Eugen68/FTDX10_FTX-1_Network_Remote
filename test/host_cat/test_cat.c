@@ -491,7 +491,7 @@ static unsigned rig_on_ps1, rig_on_boot;
 static void rig_on_reply(const char *cmd, size_t length)
 {
     if (length == 4 && memcmp(cmd, "PS1;", 4) == 0) {
-        if (++rig_on_ps1 == 2) rig_on_boot = 3;   // the probe right after PS1, then two more
+        if (++rig_on_ps1 == 2) rig_on_boot = 4;   // the probe right after PS1, then two more
         return;
     }
     assert(length == 3 && memcmp(cmd, "ID;", 3) == 0);
@@ -554,11 +554,13 @@ static void test_rig_on(void)
     CHECK(st.powering_on, "RIG ON shown as active");
     const unsigned resets = mock_resets;
     s_cat_missing_since = g_now_us - 400000000LL;     // long missing: a USB power cycle would be due
-    CHECK(!find_cat_port() && rig_on_ps1 == 2, "RIG ON sends PS1 twice");
+    CHECK(!find_cat_port() && rig_on_ps1 == 3, "RIG ON sends PS1 three times");
     for (unsigned i = 0; i < 2; ++i) {
         g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
-        CHECK(!find_cat_port() && rig_on_ps1 == 2, "PS1 once per request while the radio boots");
+        CHECK(!find_cat_port() && rig_on_ps1 == 3, "no new PS1 within 8 s while the radio boots");
     }
+    g_now_us += POWER_ON_RETRY_US;
+    CHECK(!find_cat_port() && rig_on_ps1 == 6, "the PS1 sequence again after 8 s without an answer");
     CHECK(mock_resets == resets, "no USB power cycle while the radio boots");
     g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
     cdc_acm_dev_hdl_t dev = find_cat_port();

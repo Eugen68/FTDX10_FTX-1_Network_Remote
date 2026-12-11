@@ -211,7 +211,10 @@ typedef enum {
 #define POWER_ON_WAKE_MS    1200
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
-static volatile bool s_power_on_sent;                   // its PS1 went out (once per request)
+#define POWER_ON_TRIES      3
+#define POWER_ON_RETRY_US   8000000
+static volatile unsigned s_power_on_tries;              // PS1 sequences sent for this request
+static volatile int64_t s_power_on_last_us;             // when the last one was sent
 static volatile bool s_power_on_wake;                   // the search starts at once for a new request
 
 typedef struct {
@@ -2605,15 +2608,23 @@ static bool power_on_active(void)
     return s_power_on_until && esp_timer_get_time() < s_power_on_until;
 }
 
-/** RIG ON: PS1 twice, 1.2 s apart, once per request, at the last baud that worked (before the ID probe) */
+/** RIG ON, before the ID probe at the last baud that worked: PS1 wakes the radio, the PS1 1.2 s later (and one
+ *  more 0.5 s after, inside the radio's 1 - 2 s window) turns it on. Repeated 8 s later, up to 3 times, while
+ *  the radio does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
 {
-    if (!power_on_active() || s_power_on_sent || s_last_rig != CAT_RIG_FTDX10 || baud != s_last_baud) return;
-    s_power_on_sent = true;
-    ESP_LOGI(TAG, "RIG ON: PS1 to USB address %u at %lu bps", addr, (unsigned long)baud);
-    if (cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON) != ESP_OK) return;
+    const int64_t now = esp_timer_get_time();
+    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES || s_last_rig != CAT_RIG_FTDX10 ||
+        baud != s_last_baud || (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
+    ++s_power_on_tries;
+    s_power_on_last_us = now;
+    ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
+    esp_err_t err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_WAKE_MS));
-    cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    if (err == ESP_OK) err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    vTaskDelay(pdMS_TO_TICKS(500));
+    if (err == ESP_OK) err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));
 }
 
 /** Open the CP210x at USB address addr and return true if it answers ID; as a CAT port */
@@ -3823,7 +3834,7 @@ esp_err_t cat_power_on(void)
     cat_get_state(&st);
     if (st.connected) return cat_set_power(true);
     if (!st.power_on_ok) return ESP_ERR_NOT_SUPPORTED;    // only an FTDX10 seen since this board started
-    s_power_on_sent = false;
+    s_power_on_tries = 0;
     s_power_on_until = esp_timer_get_time() + POWER_ON_WINDOW_US;
     s_power_on_wake = true;
     if (s_task) xTaskNotifyGive(s_task);
