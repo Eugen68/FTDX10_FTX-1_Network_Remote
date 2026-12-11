@@ -1543,6 +1543,7 @@ async function smPoll() {
         feedback.hidden = false;
       }
     }
+    rigPowerUpdate(d);
     if (d.connected) {
       ledCat.classList.add('on-green');
       radioBusy = !!d.busy;

@@ -549,6 +549,13 @@ PC window the buttons go under the title. On a PC the buttons sit on the right, 
 under the title), and stay on the right when a narrow window puts them under it. On a phone the
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
+**RIG OFF / RIG ON** (header): RIG OFF turns the radio off (CAT `PS0;`, after a question). The FTX-1 cannot be
+turned on again by CAT. The FTDX10 can: when CAT is down and the last radio the board found since it started was an
+FTDX10, the button turns green and reads **RIG ON**. After a question, the board sends `PS1;` twice, about 1.2 s
+apart, at the last CAT speed that worked; then it waits up to 25 s for the radio to answer, without power-cycling
+the USB port. Like RIG OFF, it needs no TX password. Only this button can send it: the CAT console, rigctld and
+Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).
+
 ### Front end: pre-amp, attenuator, RF gain, AGC
 
 The receiver boxes **AF GAIN / SQL**, **MANUAL NOTCH**, **FRONT END**, **NOISE / DNR / DNF** and **WIDTH / IF SHIFT**
