@@ -164,6 +164,18 @@
     border-color: #ef4444;
     box-shadow: 0 0 8px rgba(239, 68, 68, 0.4);
   }
+  .rig-off-btn.rig-on {
+    background: linear-gradient(180deg, #14532d 0%, #0b2e19 100%);
+    color: #86efac;
+    border-color: #166534;
+  }
+  .rig-off-btn.rig-on:hover {
+    background: linear-gradient(180deg, #166534 0%, #14532d 100%);
+    color: #dcfce7;
+    border-color: #22c55e;
+    box-shadow: 0 0 8px rgba(34, 197, 94, 0.4);
+  }
+  .rig-off-btn:disabled { opacity: 0.6; cursor: wait; }
   .hdr-break { display: none; }
   /* Settings: the gear alone, large */
   .header-controls #btnSettings { font-size: 1.45rem; line-height: 1; padding-top: .1rem; padding-bottom: .1rem; min-width: 2.8rem; }

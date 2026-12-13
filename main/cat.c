@@ -201,7 +201,28 @@ typedef enum {
     CAT_AUTH_ANT,       // FTX-1 OPTIMA HF ANT SELECT (EX030704 0/1)
     CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
     CAT_AUTH_PASSTHROUGH,   // Yaesu CAT full access (serial menu f): any command, as the network program sent it
+    CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
 } cat_auth_t;
+
+// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
+// CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
+// that worked. Offered whenever CAT is down, whatever the model: the FTX-1 just ignores PS1 (owner, 2026-12-13).
+#define POWER_ON_WINDOW_US  35000000
+#define POWER_ON_BURST_MS   200     // PS1 every 200 ms ...
+#define POWER_ON_BURST      11      // ... for 2 s: the first wakes the radio, a later one falls in its window
+#define POWER_ON_QUIET_MS   2000    // no CAT bytes after the burst while the radio starts
+
+static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
+#define POWER_ON_TRIES      3
+#define POWER_ON_RETRY_US   8000000
+static volatile unsigned s_power_on_tries;              // PS1 sequences sent for this request
+static volatile int64_t s_power_on_last_us;             // when the last one was sent
+static volatile bool s_power_on_wake;                   // the search starts at once for a new request
+// RIG ON by hand (owner, 2026-12-13): the CAT console may send ID; and PS1; by hand to an FTDX10 that is off. The
+// port search then keeps the port open, without ID probes, for 8 s after each console line, as a PC terminal.
+#define POWER_ON_HOLD_US    8000000
+static char s_po_console[64];                            // a console line waiting for the open port
+static volatile int64_t s_po_hold_until;
 
 typedef struct {
     char cmd[32];
@@ -769,6 +790,11 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return pl == 4 && (p[0] == '1' || p[0] == '2') && all_digits(p + 1, 3) && digits_value(p + 1, 3) >= 5 &&
                digits_value(p + 1, 3) <= (p[0] == '1' ? 10u : 100u);
     case CAT_TWO('P', 'S'):         // power
+        if (auth == CAT_AUTH_POWER_ON) {
+            // RIG ON: PS1 alone, to a radio that is off (not identified), only while the page's request is active
+            return pl == 1 && p[0] == '1' && rig->rig == CAT_RIG_NONE &&
+                   esp_timer_get_time() < s_power_on_until;
+        }
         return ctl && pl == 1 && is_side(p[0]);
     case CAT_TWO('F', 'A'):         // frequency, read or set within the radio's range
     case CAT_TWO('F', 'B'): {
@@ -2584,6 +2610,50 @@ static bool is_cp210x(uint8_t addr)
     return true;
 }
 
+static bool power_on_active(void)
+{
+    return s_power_on_until && esp_timer_get_time() < s_power_on_until;
+}
+
+/** RIG ON, before the ID probe at the first speed tried (the last that worked): PS1 every 200 ms for 2 s, then nothing for 2 s
+ *  while the radio starts. The FTDX10 wakes on the first PS1 and turns on with one that comes in its window
+ *  (about 1 - 2 s after an isolated wake-up; at once while CAT traffic keeps it awake, as a PC program's polls
+ *  did in the owner's tests). Repeated 8 s later, up to 3 times, while the radio does not answer. */
+static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
+{
+    const int64_t now = esp_timer_get_time();
+    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES ||
+        (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
+    ++s_power_on_tries;
+    ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
+    esp_err_t err = ESP_OK;
+    for (unsigned i = 0; i < POWER_ON_BURST && err == ESP_OK; ++i) {
+        err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+        vTaskDelay(pdMS_TO_TICKS(POWER_ON_BURST_MS));
+    }
+    vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
+    s_power_on_last_us = esp_timer_get_time();
+    if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));
+}
+
+/** RIG ON by hand: keep the port open while the console sends ID; / PS1; by hand (see cat_send_console) */
+static void power_on_hold(cdc_acm_dev_hdl_t dev)
+{
+    if (esp_timer_get_time() >= s_po_hold_until) return;
+    ESP_LOGI(TAG, "RIG ON by hand: port held open");
+    while (esp_timer_get_time() < s_po_hold_until && power_on_active() && !s_disconnected && cat_usb_ready()) {
+        char cmds[sizeof(s_po_console)];
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        strlcpy(cmds, s_po_console, sizeof(cmds));
+        s_po_console[0] = '\0';
+        xSemaphoreGive(s_lock);
+        if (cmds[0] && cat_tx_kind(dev, cmds, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON) != ESP_OK) {
+            ESP_LOGW(TAG, "RIG ON by hand: %s not sent", cmds);
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 /** Open the CP210x at USB address addr and return true if it answers ID; as a CAT port */
 static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool *no_id, bool cached_only)
 {
@@ -2642,6 +2712,9 @@ static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool
         vTaskDelay(pdMS_TO_TICKS(CAT_BAUD_SETTLE_MS));
         observe_usb_events();
         if (s_disconnected || !cat_usb_ready()) break;
+        // RIG ON at the first speed tried: the last one that worked, else the first default
+        if (b == 0) power_on_hold(*dev);
+        if (b == 0) send_power_on(*dev, addr, bauds[b]);
         char answer[RX_BUF_BYTES];
         atomic_store(&s_rx_restart, true);
         s_rx_bytes = 0;
@@ -2663,6 +2736,7 @@ static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool
             memcpy(s_rig_id, answer + 2, 4);
             s_rig_id[4] = '\0';
             s_rig = profile_for_id(s_rig_id);
+            s_power_on_until = 0;   // the radio is on: the RIG ON request is done
             cache_baud(bauds[b]);
             ESP_LOGI(TAG, "CAT port at USB address %u, interface %u, %lu bps: %s -> %s", addr, intf,
                      (unsigned long)bauds[b], answer, s_rig->name);
@@ -2775,7 +2849,9 @@ static cdc_acm_dev_hdl_t find_cat_port(void)
         diag_counts((uint8_t)count, opened, 0);
     }
     s_scan_after_addr = first_unanswered;
-    if (cp210x_ready) recover_missing_cat(esp_timer_get_time());
+    // While the radio boots after RIG ON it does not answer: no USB power cycle then, and its timer restarts
+    if (power_on_active()) s_cat_missing_since = 0;
+    else if (cp210x_ready) recover_missing_cat(esp_timer_get_time());
     if (!cp210x_present) {
         s_cat_missing_since = 0;
         if (cat_usb_address_ready(0)) atomic_store(&s_cat_waiting, false);
@@ -2829,7 +2905,13 @@ static void cat_task(void *arg)
         const int64_t wait_ms = cached_only
             ? CAT_CACHED_SCAN_MS - (esp_timer_get_time() - scan_start) / 1000
             : atomic_load(&s_cat_recoveries) >= 4 && s_cat_missing_since ? CAT_RECOVER_SCAN_MS : SCAN_PERIOD_MS;
-        vTaskDelay(pdMS_TO_TICKS(wait_ms > 1 ? wait_ms : 1));
+        // A RIG ON request (cat_power_on) wakes the search early; any other notification keeps waiting
+        const int64_t wake_at = esp_timer_get_time() + (wait_ms > 1 ? wait_ms : 1) * 1000;
+        for (int64_t left = wake_at - esp_timer_get_time(); left > 0 && !s_power_on_wake;
+             left = wake_at - esp_timer_get_time()) {
+            ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(left / 1000 > 0 ? left / 1000 : 1));
+        }
+        s_power_on_wake = false;
     }
 }
 
@@ -2930,6 +3012,8 @@ void cat_get_state(cat_state_t *state)
     }
     state->voice_source = voice_source();
     const int64_t now = esp_timer_get_time();
+    state->power_on_ok = !state->connected;   // any model: the FTX-1 just ignores PS1 (owner, 2026-12-13)
+    state->powering_on = state->power_on_ok && s_power_on_until && now < s_power_on_until;
     state->tx_radio_known = s_state.connected && !s_disconnected && s_last_tx_status_us > 0 &&
                             now - s_last_tx_status_us <= RADIO_STATUS_MAX_AGE_US;
     state->tx_radio = state->tx_radio_known && s_state.tx;
@@ -3291,6 +3375,35 @@ int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
     return state;
 }
 
+/** RIG ON by hand: a console line of only ID; and PS1; while an FTDX10 is off goes to the port search, which keeps
+ *  the port open and sends it at once. ESP_ERR_NOT_FOUND: not such a line, the normal console path decides. */
+static esp_err_t power_on_console(const char *line, size_t len, char *why, size_t why_size)
+{
+    cat_state_t st;
+    cat_get_state(&st);
+    if (st.connected || !st.power_on_ok || len >= sizeof(s_po_console)) return ESP_ERR_NOT_FOUND;
+    for (size_t i = 0; i < len;) {
+        if (strncmp(line + i, "ID;", 3) == 0) i += 3;
+        else if (strncmp(line + i, "PS1;", 4) == 0) i += 4;
+        else return ESP_ERR_NOT_FOUND;
+    }
+    const int64_t now = esp_timer_get_time();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool waiting = s_po_console[0] != '\0';
+    if (!waiting) strlcpy(s_po_console, line, sizeof(s_po_console));
+    xSemaphoreGive(s_lock);
+    if (waiting) {
+        snprintf(why, why_size, "the previous line is not sent yet");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!power_on_active()) s_power_on_tries = POWER_ON_TRIES;   // by hand only: no automatic RIG ON sequence
+    if (s_power_on_until < now + POWER_ON_WINDOW_US) s_power_on_until = now + POWER_ON_WINDOW_US;
+    s_po_hold_until = now + POWER_ON_HOLD_US;
+    s_power_on_wake = true;
+    if (s_task) xTaskNotifyGive(s_task);
+    return ESP_OK;
+}
+
 esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
 {
     // A line typed in the page's CAT LOG console: one or more complete commands. Each must pass the same
@@ -3305,6 +3418,8 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
         snprintf(why, why_size, "End each command with ;");
         return ESP_ERR_INVALID_ARG;
     }
+    const esp_err_t by_hand = power_on_console(line, len, why, why_size);
+    if (by_hand != ESP_ERR_NOT_FOUND) return by_hand;
     char cmds[CAT_CONSOLE_MAX_CMDS][CAT_CMD_MAX_BYTES + 1];
     size_t count = 0;
     for (size_t start = 0, i = 0; i < len; i++) {
@@ -3770,6 +3885,19 @@ esp_err_t cat_set_notch_freq(bool sub, uint16_t hz)
         xSemaphoreGive(s_lock);
     }
     return err;
+}
+
+esp_err_t cat_power_on(void)
+{
+    cat_state_t st;
+    cat_get_state(&st);
+    if (st.connected) return cat_set_power(true);
+    if (!st.power_on_ok) return ESP_ERR_INVALID_STATE;
+    s_power_on_tries = 0;
+    s_power_on_until = esp_timer_get_time() + POWER_ON_WINDOW_US;
+    s_power_on_wake = true;
+    if (s_task) xTaskNotifyGive(s_task);
+    return ESP_OK;
 }
 
 esp_err_t cat_set_power(bool on)

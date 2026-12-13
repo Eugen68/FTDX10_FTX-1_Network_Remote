@@ -730,19 +730,44 @@ if (btnReboot) {
 }
 
 const btnRigOff = document.getElementById('btnRigOff');
+// RIG ON: the FTDX10 turns on by CAT (PS1, sent by the board while it searches for the radio); the FTX-1
+// cannot (it ignores PS1). The board offers it (power_on_ok) whenever CAT is down; the radio identifies itself once on.
+let rigPowerOn = false;
+let rigLastName = '';
+function rigPowerUpdate(d) {
+  if (!btnRigOff || !d) return;
+  if (d.connected && d.rig) rigLastName = d.rig;
+  const on = !d.connected && d.power_on_ok === true;
+  const busy = on && d.powering_on === true;
+  rigPowerOn = on;
+  const text = busy ? 'RIG ON\u2026' : on ? 'RIG ON' : 'RIG OFF';
+  if (btnRigOff.textContent !== text) btnRigOff.textContent = text;
+  btnRigOff.classList.toggle('rig-on', on);
+  btnRigOff.disabled = busy;
+  btnRigOff.title = busy ? 'Turning the radio on: waiting for it to answer CAT'
+    : on ? 'Turn the radio power ON (CAT: PS1;, FTDX10 only)' : 'Turn the radio power OFF (CAT: PS0;)';
+}
 if (btnRigOff) {
   btnRigOff.addEventListener('click', async () => {
-    const rigName = rigProfileKey ? rigProfileKey.split('|')[0] : 'radio';
-    if (confirm("Turn the " + rigName + " power OFF?\n(It cannot be turned back on via CAT. Use the power button on the rig.)")) {
+    const turnOn = rigPowerOn;
+    const rigName = rigProfileKey ? rigProfileKey.split('|')[0] : rigLastName || 'radio';
+    const ask = turnOn ? 'Turn the radio power ON?\n(The FTDX10 turns on; the FTX-1 cannot be turned on via CAT.)'
+      : 'Turn the ' + rigName + ' power OFF?\n' + (rigName === 'FTDX10'
+        ? '(RIG ON on this page can turn it back on.)'
+        : '(It cannot be turned back on via CAT. Use the power button on the rig.)');
+    if (confirm(ask)) {
       try {
-        await fetch('/cat', {
+        const r = await fetch('/cat', {
           method: 'POST',
           headers: CAT_POST_HEADERS,
-          body: JSON.stringify({ power: 0 })
+          body: JSON.stringify({ power: turnOn ? 1 : 0 })
         });
-        if (abort) stop();
+        if (turnOn) {
+          if (r.ok) rigPowerUpdate({ connected: false, power_on_ok: true, powering_on: true });
+          else alert('RIG ON refused by the board');
+        } else if (abort) stop();
       } catch (e) {
-        console.error('Failed to send power off command:', e);
+        console.error('Failed to send the power command:', e);
       }
     }
   });

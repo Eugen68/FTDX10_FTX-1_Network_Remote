@@ -486,6 +486,140 @@ static void test_slow_radio_power_on(void)
     atomic_store(&s_link_starting, false);
 }
 
+// RIG ON: an FTDX10 that is off answers nothing; two PS1 turn it on and it answers ID a few probes later
+static unsigned rig_on_ps1, rig_on_boot;
+static void rig_on_reply(const char *cmd, size_t length)
+{
+    if (length == 4 && memcmp(cmd, "PS1;", 4) == 0) {
+        if (++rig_on_ps1 == 2) rig_on_boot = 4;   // the probe right after PS1, then two more
+        return;
+    }
+    assert(length == 3 && memcmp(cmd, "ID;", 3) == 0);
+    if (mock_baud != 115200) return;
+    if (rig_on_ps1 < 2 || rig_on_boot) {
+        if (rig_on_boot) --rig_on_boot;
+        return;
+    }
+    inject("ID0761;");
+}
+
+static void test_rig_on(void)
+{
+    // The allow-list: PS1 with CAT_AUTH_POWER_ON only while a request is active, for an FTDX10, radio not found
+    use(NULL);
+    s_power_on_until = 0;
+    CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON PS1 needs an active request");
+    s_power_on_until = g_now_us + 1000;
+    CHECK(cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON) &&
+          !cat_cmds_allowed("TX1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS1;", 1, CAT_AUTH_NONE) &&
+          !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON),
+          "RIG ON allows PS1 alone");
+    use("0761");
+    CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON only while the radio is not identified");
+    use(NULL);
+    s_power_on_until = 0;
+
+    // cat_power_on: whenever CAT is down, whatever the model (off at the board's start too)
+    atomic_store(&s_link_starting, true);   // CAT is searching for the radio
+    CHECK(cat_power_on() == ESP_OK && cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON while CAT is down");
+    s_power_on_until = 0;
+    cat_state_t st;
+    cat_get_state(&st);
+    CHECK(st.power_on_ok && !st.powering_on, "RIG ON offered while CAT is down");
+
+    // The port search sends PS1 twice at the cached baud, no USB power cycle while it boots, then finds it
+    atomic_store(&s_link_starting, true);
+    g_cdc_open_hook = swap_open;
+    g_cdc_close_hook = swap_close;
+    g_cdc_request_hook = swap_request;
+    g_cdc_send_hook = rig_on_reply;
+    s_scan_after_addr = 0;
+    g_usb_addrs[0] = 2;
+    g_usb_count = 1;
+    s_last_baud = 115200;
+    rig_on_ps1 = rig_on_boot = 0;
+    usb_added(2);
+    g_now_us += CAT_SETTLE_US;
+    s_usb_reset_until = 0;
+    s_cat_missing_since = 0;
+    CHECK(!find_cat_port() && rig_on_ps1 == 0, "no PS1 without a request");
+    CHECK(cat_power_on() == ESP_OK && s_power_on_wake, "RIG ON accepted");
+    cat_get_state(&st);
+    CHECK(st.powering_on, "RIG ON shown as active");
+    const unsigned resets = mock_resets;
+    s_cat_missing_since = g_now_us - 400000000LL;     // long missing: a USB power cycle would be due
+    const int64_t before_ps1 = g_now_us;
+    CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "RIG ON sends a burst of PS1");
+    CHECK(g_now_us - before_ps1 >= (POWER_ON_BURST * POWER_ON_BURST_MS + POWER_ON_QUIET_MS) * 1000LL,
+          "PS1 every 200 ms, then quiet");
+    for (unsigned i = 0; i < 2; ++i) {
+        g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
+        CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "no new PS1 within 8 s while the radio boots");
+    }
+    g_now_us += POWER_ON_RETRY_US;
+    CHECK(!find_cat_port() && rig_on_ps1 == 2 * POWER_ON_BURST, "the PS1 burst again after 8 s without an answer");
+    CHECK(mock_resets == resets, "no USB power cycle while the radio boots");
+    g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
+    cdc_acm_dev_hdl_t dev = find_cat_port();
+    CHECK(dev && s_rig->rig == CAT_RIG_FTDX10 && !power_on_active(), "the FTDX10 answers and the request ends");
+    close_cat_port(&dev);
+    usb_removed(2);
+    g_usb_count = 0;
+    g_cdc_open_hook = NULL;
+    g_cdc_close_hook = NULL;
+    g_cdc_request_hook = NULL;
+    g_cdc_send_hook = NULL;
+    s_power_on_wake = false;
+    atomic_store(&s_link_starting, false);
+    use(NULL);
+}
+
+// RIG ON by hand: the CAT console sends ID; / PS1; while the FTDX10 is off; the port stays open meanwhile
+static unsigned hand_sends, hand_ids;
+static char hand_last[32];
+static void hand_reply(const char *cmd, size_t length)
+{
+    if (length == 3 && memcmp(cmd, "ID;", 3) == 0) { ++hand_ids; return; }
+    ++hand_sends;
+    snprintf(hand_last, sizeof(hand_last), "%.*s", (int)length, cmd);
+}
+
+static void test_rig_on_console(void)
+{
+    char why[96] = "";
+    use(NULL);
+    atomic_store(&s_link_starting, true);
+    s_power_on_until = 0;
+    CHECK(cat_send_console("PS0;", why, sizeof(why)) != ESP_OK, "console PS0 refused while the radio is off");
+    CHECK(cat_send_console("ID;PS1;", why, sizeof(why)) == ESP_OK && power_on_active() && s_power_on_wake,
+          "console ID;PS1; accepted for an FTDX10 that is off");
+    g_cdc_open_hook = swap_open;
+    g_cdc_close_hook = swap_close;
+    g_cdc_request_hook = swap_request;
+    g_cdc_send_hook = hand_reply;
+    s_scan_after_addr = 0;
+    g_usb_addrs[0] = 2;
+    g_usb_count = 1;
+    s_last_baud = 115200;
+    usb_added(2);
+    g_now_us += CAT_SETTLE_US;
+    s_usb_reset_until = 0;
+    s_cat_missing_since = 0;
+    hand_sends = hand_ids = 0;
+    CHECK(!find_cat_port(), "radio still off");
+    CHECK(hand_sends == 1 && strcmp(hand_last, "ID;PS1;") == 0, "the console line went out once, as typed");
+    CHECK(g_now_us >= s_po_hold_until && hand_ids == 1, "the port stayed open 8 s, then one ID probe");
+    usb_removed(2);
+    g_usb_count = 0;
+    g_cdc_open_hook = NULL;
+    g_cdc_close_hook = NULL;
+    g_cdc_request_hook = NULL;
+    g_cdc_send_hook = NULL;
+    s_power_on_until = 0;
+    s_power_on_wake = false;
+    atomic_store(&s_link_starting, false);
+}
+
 static cat_cmd_item_t queued_rigctl;
 
 static void capture_cat_item(const void *item)
@@ -1815,6 +1949,8 @@ int main(void) {
     test_rejected_tx_read_after_unkey();
     test_hot_swap();
     test_slow_radio_power_on();
+    test_rig_on();
+    test_rig_on_console();
     test_rigctl_cat_writes();
     printf(fails ? "%d FAILED\n" : "all tests passed\n", fails);
     return fails != 0;
