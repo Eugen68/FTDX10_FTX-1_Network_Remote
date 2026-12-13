@@ -212,6 +212,13 @@ typedef enum {
 #define POWER_ON_BURST      11      // ... for 2 s: the first wakes the radio, a later one falls in its window
 #define POWER_ON_QUIET_MS   2000    // no CAT bytes after the burst while the radio starts
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
+
+/** RIG ON is offered unless the radio found since the board started is not an FTDX10: with the radio off at the
+ *  board's start nothing is known yet, and the radio that turns on identifies itself (owner, 2026-12-13) */
+static bool power_on_rig_ok(void)
+{
+    return s_last_rig == CAT_RIG_NONE || s_last_rig == CAT_RIG_FTDX10;
+}
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
 #define POWER_ON_TRIES      3
 #define POWER_ON_RETRY_US   8000000
@@ -792,7 +799,7 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
     case CAT_TWO('P', 'S'):         // power
         if (auth == CAT_AUTH_POWER_ON) {
             // RIG ON: PS1 alone, to an FTDX10 that is off, only while the page's request is active
-            return pl == 1 && p[0] == '1' && s_last_rig == CAT_RIG_FTDX10 && rig->rig == CAT_RIG_NONE &&
+            return pl == 1 && p[0] == '1' && power_on_rig_ok() && rig->rig == CAT_RIG_NONE &&
                    esp_timer_get_time() < s_power_on_until;
         }
         return ctl && pl == 1 && is_side(p[0]);
@@ -2615,15 +2622,15 @@ static bool power_on_active(void)
     return s_power_on_until && esp_timer_get_time() < s_power_on_until;
 }
 
-/** RIG ON, before the ID probe at the last baud that worked: PS1 every 200 ms for 2 s, then nothing for 2 s
+/** RIG ON, before the ID probe at the first speed tried (the last that worked): PS1 every 200 ms for 2 s, then nothing for 2 s
  *  while the radio starts. The FTDX10 wakes on the first PS1 and turns on with one that comes in its window
  *  (about 1 - 2 s after an isolated wake-up; at once while CAT traffic keeps it awake, as a PC program's polls
  *  did in the owner's tests). Repeated 8 s later, up to 3 times, while the radio does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
 {
     const int64_t now = esp_timer_get_time();
-    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES || s_last_rig != CAT_RIG_FTDX10 ||
-        baud != s_last_baud || (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
+    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES || !power_on_rig_ok() ||
+        (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
     ++s_power_on_tries;
     ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
     esp_err_t err = ESP_OK;
@@ -2712,7 +2719,8 @@ static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool
         vTaskDelay(pdMS_TO_TICKS(CAT_BAUD_SETTLE_MS));
         observe_usb_events();
         if (s_disconnected || !cat_usb_ready()) break;
-        if (b == 0 && bauds[b] == s_last_baud) power_on_hold(*dev);
+        // RIG ON at the first speed tried: the last one that worked, else the first default
+        if (b == 0) power_on_hold(*dev);
         if (b == 0) send_power_on(*dev, addr, bauds[b]);
         char answer[RX_BUF_BYTES];
         atomic_store(&s_rx_restart, true);
@@ -3012,7 +3020,7 @@ void cat_get_state(cat_state_t *state)
     }
     state->voice_source = voice_source();
     const int64_t now = esp_timer_get_time();
-    state->power_on_ok = !state->connected && s_last_rig == CAT_RIG_FTDX10;
+    state->power_on_ok = !state->connected && power_on_rig_ok();
     state->powering_on = state->power_on_ok && s_power_on_until && now < s_power_on_until;
     state->tx_radio_known = s_state.connected && !s_disconnected && s_last_tx_status_us > 0 &&
                             now - s_last_tx_status_us <= RADIO_STATUS_MAX_AGE_US;

@@ -523,10 +523,14 @@ static void test_rig_on(void)
     use(NULL);
     s_power_on_until = 0;
 
-    // cat_power_on: refused for an FTX-1 or no radio seen, accepted for an FTDX10 that is off
+    // cat_power_on: refused after an FTX-1, accepted with no radio seen yet (off at the board's start) or an FTDX10
     atomic_store(&s_link_starting, true);   // CAT is searching for the radio
     s_last_rig = CAT_RIG_NONE;
-    CHECK(cat_power_on() == ESP_ERR_NOT_SUPPORTED, "RIG ON without a radio seen");
+    CHECK(cat_power_on() == ESP_OK && cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON),
+          "RIG ON with no radio seen since start");
+    s_power_on_until = 0;
+    s_last_rig = CAT_RIG_UNKNOWN;
+    CHECK(cat_power_on() == ESP_ERR_NOT_SUPPORTED, "RIG ON refused after an unknown radio");
     s_last_rig = CAT_RIG_FTX1;
     CHECK(cat_power_on() == ESP_ERR_NOT_SUPPORTED, "RIG ON refused after an FTX-1");
     s_last_rig = CAT_RIG_FTDX10;

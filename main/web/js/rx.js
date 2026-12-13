@@ -731,7 +731,8 @@ if (btnReboot) {
 
 const btnRigOff = document.getElementById('btnRigOff');
 // RIG ON: the FTDX10 turns on by CAT (PS1, sent by the board while it searches for the radio); the FTX-1
-// cannot. The board offers it (power_on_ok) only when CAT is down and the last radio it found was an FTDX10.
+// cannot. The board offers it (power_on_ok) when CAT is down, unless the radio it found since it started is not an
+// FTDX10 (with the radio off at the board's start, RIG ON is offered and the radio identifies itself once on).
 let rigPowerOn = false;
 let rigLastName = '';
 function rigPowerUpdate(d) {

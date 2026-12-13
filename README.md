@@ -550,13 +550,14 @@ under the title), and stay on the right when a narrow window puts them under it.
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 **RIG OFF / RIG ON** (header): RIG OFF turns the radio off (CAT `PS0;`, after a question). The FTX-1 cannot be
-turned on again by CAT. The FTDX10 can: when CAT is down and the last radio the board found since it started was an
-FTDX10, the button turns green and reads **RIG ON**. After a question, the board sends
-`PS1;` every 200 ms for 2 s at the last CAT speed that worked, then nothing for 2 s while the radio starts. The
+turned on again by CAT. The FTDX10 can: when CAT is down the button turns green and reads **RIG ON**, also when the
+radio was already off when the board started (the radio identifies itself once it is on). Only after an FTX-1 answered
+since the board started does it stay RIG OFF. After a question, the board sends
+`PS1;` every 200 ms for 2 s at the last CAT speed that worked (or the first one it tries), then nothing for 2 s while the radio starts. The
 first `PS1;` wakes the radio and a later one turns it on; in tests, two `PS1;` 1 s apart after a pause did not always
 work, while a PC program that kept polling turned it on at once. It waits up to 35 s for the radio to
 answer, repeating that sequence 8 s later while it does not (at most 3 times), without power-cycling the USB port. Like RIG OFF, it needs no TX password.
-In that same state (CAT down, last radio an FTDX10) the CAT console (serial menu `k`) also accepts lines made only of
+In that same state (CAT down, RIG ON shown) the CAT console (serial menu `k`) also accepts lines made only of
 `ID;` and `PS1;`, to turn the radio on by hand: the board keeps the port open, without ID probes, for 8 s after each
 line and sends it at once, as a terminal on a PC would. Nothing else can send `PS1;` to a radio that is off: rigctld
 and Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).

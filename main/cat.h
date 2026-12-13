@@ -44,7 +44,7 @@ typedef enum { CAT_VOICE_SOURCE_UNKNOWN, CAT_VOICE_SOURCE_OTHER, CAT_VOICE_SOURC
 typedef struct {
     cat_voice_source_t voice_source;
     bool connected;         /*!< A CAT port is open and answering */
-    bool power_on_ok;       /*!< Not connected, and the last radio was an FTDX10: RIG ON (PS1) can turn it on */
+    bool power_on_ok;       /*!< Not connected, and no radio other than an FTDX10 seen since start: RIG ON (PS1) */
     bool powering_on;       /*!< A RIG ON request is active (the board sends PS1 and waits for the radio) */
     cat_rig_t rig;          /*!< Detected radio model */
     char rig_name[12];      /*!< "FTX-1", "FTDX10", "UNKNOWN" or "" */
@@ -400,8 +400,9 @@ esp_err_t cat_set_power(bool on);
 
 /**
  * @brief RIG ON: turn an FTDX10 on with PS1 while CAT is disconnected (the page's button, no TX password,
- *        as RIG OFF). Only for a radio that answered as an FTDX10 since the board started; the FTX-1 cannot
- *        be turned on by CAT. When connected it sends PS1 as cat_set_power(true).
+ *        as RIG OFF). Offered while no radio other than an FTDX10 answered since the board started (with the
+ *        radio off at start nothing is known; the radio that turns on identifies itself); the FTX-1 cannot be
+ *        turned on by CAT. When connected it sends PS1 as cat_set_power(true).
  */
 esp_err_t cat_power_on(void);
 
