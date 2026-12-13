@@ -208,8 +208,8 @@ typedef enum {
 // CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
 // that worked, only for a radio that answered as an FTDX10 since this board started.
 #define POWER_ON_WINDOW_US  35000000
-#define POWER_ON_BURST_MS   100     // PS1 every 100 ms ...
-#define POWER_ON_BURST      30      // ... for 3 s: the first wakes the radio, a later one falls in its window
+#define POWER_ON_BURST_MS   200     // PS1 every 200 ms ...
+#define POWER_ON_BURST      11      // ... for 2 s: the first wakes the radio, a later one falls in its window
 #define POWER_ON_QUIET_MS   2000    // no CAT bytes after the burst while the radio starts
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
@@ -2615,7 +2615,7 @@ static bool power_on_active(void)
     return s_power_on_until && esp_timer_get_time() < s_power_on_until;
 }
 
-/** RIG ON, before the ID probe at the last baud that worked: PS1 every 100 ms for 3 s, then nothing for 2 s
+/** RIG ON, before the ID probe at the last baud that worked: PS1 every 200 ms for 2 s, then nothing for 2 s
  *  while the radio starts. The FTDX10 wakes on the first PS1 and turns on with one that comes in its window
  *  (about 1 - 2 s after an isolated wake-up; at once while CAT traffic keeps it awake, as a PC program's polls
  *  did in the owner's tests). Repeated 8 s later, up to 3 times, while the radio does not answer. */

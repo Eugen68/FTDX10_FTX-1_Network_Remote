@@ -558,7 +558,7 @@ static void test_rig_on(void)
     const int64_t before_ps1 = g_now_us;
     CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "RIG ON sends a burst of PS1");
     CHECK(g_now_us - before_ps1 >= (POWER_ON_BURST * POWER_ON_BURST_MS + POWER_ON_QUIET_MS) * 1000LL,
-          "PS1 every 100 ms, then quiet");
+          "PS1 every 200 ms, then quiet");
     for (unsigned i = 0; i < 2; ++i) {
         g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
         CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "no new PS1 within 8 s while the radio boots");
