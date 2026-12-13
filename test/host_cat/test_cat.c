@@ -582,6 +582,56 @@ static void test_rig_on(void)
     use(NULL);
 }
 
+// RIG ON by hand: the CAT console sends ID; / PS1; while the FTDX10 is off; the port stays open meanwhile
+static unsigned hand_sends, hand_ids;
+static char hand_last[32];
+static void hand_reply(const char *cmd, size_t length)
+{
+    if (length == 3 && memcmp(cmd, "ID;", 3) == 0) { ++hand_ids; return; }
+    ++hand_sends;
+    snprintf(hand_last, sizeof(hand_last), "%.*s", (int)length, cmd);
+}
+
+static void test_rig_on_console(void)
+{
+    char why[96] = "";
+    use(NULL);
+    atomic_store(&s_link_starting, true);
+    s_last_rig = CAT_RIG_FTX1;
+    CHECK(cat_send_console("PS1;", why, sizeof(why)) != ESP_OK, "console PS1 refused after an FTX-1");
+    s_last_rig = CAT_RIG_FTDX10;
+    s_power_on_until = 0;
+    CHECK(cat_send_console("PS0;", why, sizeof(why)) != ESP_OK, "console PS0 refused while the radio is off");
+    CHECK(cat_send_console("ID;PS1;", why, sizeof(why)) == ESP_OK && power_on_active() && s_power_on_wake,
+          "console ID;PS1; accepted for an FTDX10 that is off");
+    g_cdc_open_hook = swap_open;
+    g_cdc_close_hook = swap_close;
+    g_cdc_request_hook = swap_request;
+    g_cdc_send_hook = hand_reply;
+    s_scan_after_addr = 0;
+    g_usb_addrs[0] = 2;
+    g_usb_count = 1;
+    s_last_baud = 115200;
+    usb_added(2);
+    g_now_us += CAT_SETTLE_US;
+    s_usb_reset_until = 0;
+    s_cat_missing_since = 0;
+    hand_sends = hand_ids = 0;
+    CHECK(!find_cat_port(), "radio still off");
+    CHECK(hand_sends == 1 && strcmp(hand_last, "ID;PS1;") == 0, "the console line went out once, as typed");
+    CHECK(g_now_us >= s_po_hold_until && hand_ids == 1, "the port stayed open 8 s, then one ID probe");
+    usb_removed(2);
+    g_usb_count = 0;
+    g_cdc_open_hook = NULL;
+    g_cdc_close_hook = NULL;
+    g_cdc_request_hook = NULL;
+    g_cdc_send_hook = NULL;
+    s_power_on_until = 0;
+    s_power_on_wake = false;
+    s_last_rig = CAT_RIG_NONE;
+    atomic_store(&s_link_starting, false);
+}
+
 static cat_cmd_item_t queued_rigctl;
 
 static void capture_cat_item(const void *item)
@@ -1912,6 +1962,7 @@ int main(void) {
     test_hot_swap();
     test_slow_radio_power_on();
     test_rig_on();
+    test_rig_on_console();
     test_rigctl_cat_writes();
     printf(fails ? "%d FAILED\n" : "all tests passed\n", fails);
     return fails != 0;

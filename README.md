@@ -555,8 +555,11 @@ FTDX10, the button turns green and reads **RIG ON**. After a question, the board
 `PS1;` every 100 ms for 3 s at the last CAT speed that worked, then nothing for 2 s while the radio starts. The
 first `PS1;` wakes the radio and a later one turns it on; in tests, two `PS1;` 1 s apart after a pause did not always
 work, while a PC program that kept polling turned it on at once. It waits up to 35 s for the radio to
-answer, repeating that sequence 8 s later while it does not (at most 3 times), without power-cycling the USB port. Like RIG OFF, it needs no TX password. Only this button can send it: the CAT console, rigctld and
-Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).
+answer, repeating that sequence 8 s later while it does not (at most 3 times), without power-cycling the USB port. Like RIG OFF, it needs no TX password.
+In that same state (CAT down, last radio an FTDX10) the CAT console (serial menu `k`) also accepts lines made only of
+`ID;` and `PS1;`, to turn the radio on by hand: the board keeps the port open, without ID probes, for 8 s after each
+line and sends it at once, as a terminal on a PC would. Nothing else can send `PS1;` to a radio that is off: rigctld
+and Yaesu CAT cannot (except with Yaesu CAT full access, which passes everything).
 
 ### Front end: pre-amp, attenuator, RF gain, AGC
 

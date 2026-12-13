@@ -218,6 +218,11 @@ static volatile int64_t s_power_on_until;               // a RIG ON request is a
 static volatile unsigned s_power_on_tries;              // PS1 sequences sent for this request
 static volatile int64_t s_power_on_last_us;             // when the last one was sent
 static volatile bool s_power_on_wake;                   // the search starts at once for a new request
+// RIG ON by hand (owner, 2026-12-13): the CAT console may send ID; and PS1; by hand to an FTDX10 that is off. The
+// port search then keeps the port open, without ID probes, for 8 s after each console line, as a PC terminal.
+#define POWER_ON_HOLD_US    8000000
+static char s_po_console[64];                            // a console line waiting for the open port
+static volatile int64_t s_po_hold_until;
 
 typedef struct {
     char cmd[32];
@@ -2631,6 +2636,24 @@ static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
     if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));
 }
 
+/** RIG ON by hand: keep the port open while the console sends ID; / PS1; by hand (see cat_send_console) */
+static void power_on_hold(cdc_acm_dev_hdl_t dev)
+{
+    if (esp_timer_get_time() >= s_po_hold_until) return;
+    ESP_LOGI(TAG, "RIG ON by hand: port held open");
+    while (esp_timer_get_time() < s_po_hold_until && power_on_active() && !s_disconnected && cat_usb_ready()) {
+        char cmds[sizeof(s_po_console)];
+        xSemaphoreTake(s_lock, portMAX_DELAY);
+        strlcpy(cmds, s_po_console, sizeof(cmds));
+        s_po_console[0] = '\0';
+        xSemaphoreGive(s_lock);
+        if (cmds[0] && cat_tx_kind(dev, cmds, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON) != ESP_OK) {
+            ESP_LOGW(TAG, "RIG ON by hand: %s not sent", cmds);
+        }
+        vTaskDelay(pdMS_TO_TICKS(20));
+    }
+}
+
 /** Open the CP210x at USB address addr and return true if it answers ID; as a CAT port */
 static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool *no_id, bool cached_only)
 {
@@ -2689,6 +2712,7 @@ static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool
         vTaskDelay(pdMS_TO_TICKS(CAT_BAUD_SETTLE_MS));
         observe_usb_events();
         if (s_disconnected || !cat_usb_ready()) break;
+        if (b == 0 && bauds[b] == s_last_baud) power_on_hold(*dev);
         if (b == 0) send_power_on(*dev, addr, bauds[b]);
         char answer[RX_BUF_BYTES];
         atomic_store(&s_rx_restart, true);
@@ -3351,6 +3375,35 @@ int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
     return state;
 }
 
+/** RIG ON by hand: a console line of only ID; and PS1; while an FTDX10 is off goes to the port search, which keeps
+ *  the port open and sends it at once. ESP_ERR_NOT_FOUND: not such a line, the normal console path decides. */
+static esp_err_t power_on_console(const char *line, size_t len, char *why, size_t why_size)
+{
+    cat_state_t st;
+    cat_get_state(&st);
+    if (st.connected || !st.power_on_ok || len >= sizeof(s_po_console)) return ESP_ERR_NOT_FOUND;
+    for (size_t i = 0; i < len;) {
+        if (strncmp(line + i, "ID;", 3) == 0) i += 3;
+        else if (strncmp(line + i, "PS1;", 4) == 0) i += 4;
+        else return ESP_ERR_NOT_FOUND;
+    }
+    const int64_t now = esp_timer_get_time();
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool waiting = s_po_console[0] != '\0';
+    if (!waiting) strlcpy(s_po_console, line, sizeof(s_po_console));
+    xSemaphoreGive(s_lock);
+    if (waiting) {
+        snprintf(why, why_size, "the previous line is not sent yet");
+        return ESP_ERR_INVALID_STATE;
+    }
+    if (!power_on_active()) s_power_on_tries = POWER_ON_TRIES;   // by hand only: no automatic RIG ON sequence
+    if (s_power_on_until < now + POWER_ON_WINDOW_US) s_power_on_until = now + POWER_ON_WINDOW_US;
+    s_po_hold_until = now + POWER_ON_HOLD_US;
+    s_power_on_wake = true;
+    if (s_task) xTaskNotifyGive(s_task);
+    return ESP_OK;
+}
+
 esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
 {
     // A line typed in the page's CAT LOG console: one or more complete commands. Each must pass the same
@@ -3365,6 +3418,8 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size)
         snprintf(why, why_size, "End each command with ;");
         return ESP_ERR_INVALID_ARG;
     }
+    const esp_err_t by_hand = power_on_console(line, len, why, why_size);
+    if (by_hand != ESP_ERR_NOT_FOUND) return by_hand;
     char cmds[CAT_CONSOLE_MAX_CMDS][CAT_CMD_MAX_BYTES + 1];
     size_t count = 0;
     for (size_t start = 0, i = 0; i < len; i++) {
