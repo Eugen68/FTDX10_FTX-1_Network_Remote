@@ -26,8 +26,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception: allow FTX-1 OPTIMA HF ANT SELECT (`EX0307040;` / `EX0307041;`) only through its authenticated web action.
    Exception: allow FTX-1 tuner ON/OFF (`AC100;` / `AC101;`) only through its authenticated web action; all other EX/AC writes remain refused.
    Exception (owner, 2026-12-11): RIG ON may send `PS1;` to an FTDX10 that is off (`CAT_AUTH_POWER_ON`), only from the
-   page's RIG ON button (no TX password, as RIG OFF), only while CAT is down and no radio other than an FTDX10 was
-   found since the board started (owner, 2026-12-13: with the radio off at start, RIG ON is offered too).
+   page's RIG ON button (no TX password, as RIG OFF), only while CAT is down (no radio identified); any model, the FTX-1
+   ignores it (owner, 2026-12-13).
    The page's CAT console may send `ID;` / `PS1;` by hand in that same state (owner, 2026-12-13); nothing else changes.
    Exception (owner, 2026-12-03): with Yaesu CAT full access on, that server's commands bypass the allow-list
    (`CAT_AUTH_PASSTHROUGH`); every other path keeps it.

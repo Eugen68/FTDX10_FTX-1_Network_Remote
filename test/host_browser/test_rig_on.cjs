@@ -1,7 +1,7 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
-// Browser regression test: the header's RIG OFF button becomes RIG ON (green) when CAT is down and the board
-// says the last radio was an FTDX10 (power_on_ok); it then posts {power:1}. The FTX-1 keeps RIG OFF and its
-// "cannot be turned back on" warning; the FTDX10's power-off question says RIG ON can turn it back on.
+// Browser regression test: the header's RIG OFF button becomes RIG ON (green) when CAT is down (the board's
+// power_on_ok, any model); it then posts {power:1}. The FTX-1's power-off question keeps its "cannot be turned
+// back on" warning; the FTDX10's says RIG ON can turn it back on.
 // Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -58,7 +58,7 @@ const base = (rig) => ({
   accept = true;
   cat.powering_on = true;
   await page.click(btn);
-  assert.match(dialogs.pop(), /Turn the FTDX10 power ON\?/);
+  assert.match(dialogs.pop(), /Turn the radio power ON\?\n\(The FTDX10 turns on/);
   await page.waitForFunction(() => document.getElementById('btnRigOff').disabled);
   assert.deepEqual(posts, [{ power: 1 }]);
   assert.match(await page.textContent(btn), /^RIG ON…$/);
@@ -68,11 +68,7 @@ const base = (rig) => ({
   await textIs('RIG OFF');
   assert.equal(await page.evaluate(() => document.getElementById('btnRigOff').disabled), false);
 
-  // FTX-1: never RIG ON (the board sends power_on_ok false), and the warning stays
-  cat = base('FTX-1');
-  cat = { ...base(''), connected: false, rig_id: '', waiting_for_cat: true };
-  await page.waitForTimeout(1500);
-  assert.equal(await page.textContent(btn), 'RIG OFF');
+  // FTX-1: its power-off warning stays (RIG ON is offered when CAT is down, as for any model)
   cat = base('FTX-1');
   await page.waitForFunction(() => document.getElementById('ledCat').classList.contains('on-green'));
   await page.waitForTimeout(800);

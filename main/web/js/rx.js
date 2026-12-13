@@ -731,8 +731,7 @@ if (btnReboot) {
 
 const btnRigOff = document.getElementById('btnRigOff');
 // RIG ON: the FTDX10 turns on by CAT (PS1, sent by the board while it searches for the radio); the FTX-1
-// cannot. The board offers it (power_on_ok) when CAT is down, unless the radio it found since it started is not an
-// FTDX10 (with the radio off at the board's start, RIG ON is offered and the radio identifies itself once on).
+// cannot (it ignores PS1). The board offers it (power_on_ok) whenever CAT is down; the radio identifies itself once on.
 let rigPowerOn = false;
 let rigLastName = '';
 function rigPowerUpdate(d) {
@@ -746,13 +745,13 @@ function rigPowerUpdate(d) {
   btnRigOff.classList.toggle('rig-on', on);
   btnRigOff.disabled = busy;
   btnRigOff.title = busy ? 'Turning the radio on: waiting for it to answer CAT'
-    : on ? 'Turn the FTDX10 power ON (CAT: PS1;)' : 'Turn the radio power OFF (CAT: PS0;)';
+    : on ? 'Turn the radio power ON (CAT: PS1;, FTDX10 only)' : 'Turn the radio power OFF (CAT: PS0;)';
 }
 if (btnRigOff) {
   btnRigOff.addEventListener('click', async () => {
     const turnOn = rigPowerOn;
-    const rigName = turnOn ? 'FTDX10' : rigProfileKey ? rigProfileKey.split('|')[0] : rigLastName || 'radio';
-    const ask = turnOn ? 'Turn the FTDX10 power ON?'
+    const rigName = rigProfileKey ? rigProfileKey.split('|')[0] : rigLastName || 'radio';
+    const ask = turnOn ? 'Turn the radio power ON?\n(The FTDX10 turns on; the FTX-1 cannot be turned on via CAT.)'
       : 'Turn the ' + rigName + ' power OFF?\n' + (rigName === 'FTDX10'
         ? '(RIG ON on this page can turn it back on.)'
         : '(It cannot be turned back on via CAT. Use the power button on the rig.)');

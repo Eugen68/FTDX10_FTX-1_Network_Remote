@@ -550,9 +550,9 @@ under the title), and stay on the right when a narrow window puts them under it.
 dialog fills the screen. Esc, ✕ or a click outside closes it; it opens again on the last tab.
 
 **RIG OFF / RIG ON** (header): RIG OFF turns the radio off (CAT `PS0;`, after a question). The FTX-1 cannot be
-turned on again by CAT. The FTDX10 can: when CAT is down the button turns green and reads **RIG ON**, also when the
-radio was already off when the board started (the radio identifies itself once it is on). Only after an FTX-1 answered
-since the board started does it stay RIG OFF. After a question, the board sends
+turned on again by CAT (it ignores RIG ON). The FTDX10 can: whenever CAT is down the button turns green and reads
+**RIG ON**, also when the radio was already off when the board started (the radio identifies itself once it is on).
+After a question, the board sends
 `PS1;` every 200 ms for 2 s at the last CAT speed that worked (or the first one it tries), then nothing for 2 s while the radio starts. The
 first `PS1;` wakes the radio and a later one turns it on; in tests, two `PS1;` 1 s apart after a pause did not always
 work, while a PC program that kept polling turned it on at once. It waits up to 35 s for the radio to

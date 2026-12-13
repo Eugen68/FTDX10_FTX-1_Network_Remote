@@ -507,7 +507,6 @@ static void test_rig_on(void)
 {
     // The allow-list: PS1 with CAT_AUTH_POWER_ON only while a request is active, for an FTDX10, radio not found
     use(NULL);
-    s_last_rig = CAT_RIG_FTDX10;
     s_power_on_until = 0;
     CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON PS1 needs an active request");
     s_power_on_until = g_now_us + 1000;
@@ -515,28 +514,18 @@ static void test_rig_on(void)
           !cat_cmds_allowed("TX1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS1;", 1, CAT_AUTH_NONE) &&
           !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON),
           "RIG ON allows PS1 alone");
-    s_last_rig = CAT_RIG_FTX1;
-    CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON never for the FTX-1");
-    s_last_rig = CAT_RIG_FTDX10;
     use("0761");
     CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON only while the radio is not identified");
     use(NULL);
     s_power_on_until = 0;
 
-    // cat_power_on: refused after an FTX-1, accepted with no radio seen yet (off at the board's start) or an FTDX10
+    // cat_power_on: whenever CAT is down, whatever the model (off at the board's start too)
     atomic_store(&s_link_starting, true);   // CAT is searching for the radio
-    s_last_rig = CAT_RIG_NONE;
-    CHECK(cat_power_on() == ESP_OK && cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON),
-          "RIG ON with no radio seen since start");
+    CHECK(cat_power_on() == ESP_OK && cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON while CAT is down");
     s_power_on_until = 0;
-    s_last_rig = CAT_RIG_UNKNOWN;
-    CHECK(cat_power_on() == ESP_ERR_NOT_SUPPORTED, "RIG ON refused after an unknown radio");
-    s_last_rig = CAT_RIG_FTX1;
-    CHECK(cat_power_on() == ESP_ERR_NOT_SUPPORTED, "RIG ON refused after an FTX-1");
-    s_last_rig = CAT_RIG_FTDX10;
     cat_state_t st;
     cat_get_state(&st);
-    CHECK(st.power_on_ok && !st.powering_on, "RIG ON offered after an FTDX10");
+    CHECK(st.power_on_ok && !st.powering_on, "RIG ON offered while CAT is down");
 
     // The port search sends PS1 twice at the cached baud, no USB power cycle while it boots, then finds it
     atomic_store(&s_link_starting, true);
@@ -581,7 +570,6 @@ static void test_rig_on(void)
     g_cdc_request_hook = NULL;
     g_cdc_send_hook = NULL;
     s_power_on_wake = false;
-    s_last_rig = CAT_RIG_NONE;
     atomic_store(&s_link_starting, false);
     use(NULL);
 }
@@ -601,9 +589,6 @@ static void test_rig_on_console(void)
     char why[96] = "";
     use(NULL);
     atomic_store(&s_link_starting, true);
-    s_last_rig = CAT_RIG_FTX1;
-    CHECK(cat_send_console("PS1;", why, sizeof(why)) != ESP_OK, "console PS1 refused after an FTX-1");
-    s_last_rig = CAT_RIG_FTDX10;
     s_power_on_until = 0;
     CHECK(cat_send_console("PS0;", why, sizeof(why)) != ESP_OK, "console PS0 refused while the radio is off");
     CHECK(cat_send_console("ID;PS1;", why, sizeof(why)) == ESP_OK && power_on_active() && s_power_on_wake,
@@ -632,7 +617,6 @@ static void test_rig_on_console(void)
     g_cdc_send_hook = NULL;
     s_power_on_until = 0;
     s_power_on_wake = false;
-    s_last_rig = CAT_RIG_NONE;
     atomic_store(&s_link_starting, false);
 }
 

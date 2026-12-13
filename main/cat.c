@@ -206,19 +206,12 @@ typedef enum {
 
 // RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
 // CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
-// that worked, only for a radio that answered as an FTDX10 since this board started.
+// that worked. Offered whenever CAT is down, whatever the model: the FTX-1 just ignores PS1 (owner, 2026-12-13).
 #define POWER_ON_WINDOW_US  35000000
 #define POWER_ON_BURST_MS   200     // PS1 every 200 ms ...
 #define POWER_ON_BURST      11      // ... for 2 s: the first wakes the radio, a later one falls in its window
 #define POWER_ON_QUIET_MS   2000    // no CAT bytes after the burst while the radio starts
-static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 
-/** RIG ON is offered unless the radio found since the board started is not an FTDX10: with the radio off at the
- *  board's start nothing is known yet, and the radio that turns on identifies itself (owner, 2026-12-13) */
-static bool power_on_rig_ok(void)
-{
-    return s_last_rig == CAT_RIG_NONE || s_last_rig == CAT_RIG_FTDX10;
-}
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
 #define POWER_ON_TRIES      3
 #define POWER_ON_RETRY_US   8000000
@@ -798,8 +791,8 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
                digits_value(p + 1, 3) <= (p[0] == '1' ? 10u : 100u);
     case CAT_TWO('P', 'S'):         // power
         if (auth == CAT_AUTH_POWER_ON) {
-            // RIG ON: PS1 alone, to an FTDX10 that is off, only while the page's request is active
-            return pl == 1 && p[0] == '1' && power_on_rig_ok() && rig->rig == CAT_RIG_NONE &&
+            // RIG ON: PS1 alone, to a radio that is off (not identified), only while the page's request is active
+            return pl == 1 && p[0] == '1' && rig->rig == CAT_RIG_NONE &&
                    esp_timer_get_time() < s_power_on_until;
         }
         return ctl && pl == 1 && is_side(p[0]);
@@ -2629,7 +2622,7 @@ static bool power_on_active(void)
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
 {
     const int64_t now = esp_timer_get_time();
-    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES || !power_on_rig_ok() ||
+    if (!power_on_active() || s_power_on_tries >= POWER_ON_TRIES ||
         (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
     ++s_power_on_tries;
     ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
@@ -2743,7 +2736,6 @@ static bool try_port(uint8_t addr, cdc_acm_dev_hdl_t *dev, uint8_t *opened, bool
             memcpy(s_rig_id, answer + 2, 4);
             s_rig_id[4] = '\0';
             s_rig = profile_for_id(s_rig_id);
-            s_last_rig = s_rig->rig;
             s_power_on_until = 0;   // the radio is on: the RIG ON request is done
             cache_baud(bauds[b]);
             ESP_LOGI(TAG, "CAT port at USB address %u, interface %u, %lu bps: %s -> %s", addr, intf,
@@ -3020,7 +3012,7 @@ void cat_get_state(cat_state_t *state)
     }
     state->voice_source = voice_source();
     const int64_t now = esp_timer_get_time();
-    state->power_on_ok = !state->connected && power_on_rig_ok();
+    state->power_on_ok = !state->connected;   // any model: the FTX-1 just ignores PS1 (owner, 2026-12-13)
     state->powering_on = state->power_on_ok && s_power_on_until && now < s_power_on_until;
     state->tx_radio_known = s_state.connected && !s_disconnected && s_last_tx_status_us > 0 &&
                             now - s_last_tx_status_us <= RADIO_STATUS_MAX_AGE_US;
@@ -3900,7 +3892,7 @@ esp_err_t cat_power_on(void)
     cat_state_t st;
     cat_get_state(&st);
     if (st.connected) return cat_set_power(true);
-    if (!st.power_on_ok) return ESP_ERR_NOT_SUPPORTED;    // only an FTDX10 seen since this board started
+    if (!st.power_on_ok) return ESP_ERR_INVALID_STATE;
     s_power_on_tries = 0;
     s_power_on_until = esp_timer_get_time() + POWER_ON_WINDOW_US;
     s_power_on_wake = true;
