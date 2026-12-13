@@ -5,6 +5,12 @@
 
 *Built for hams by a lazy ham*
 
+**The goal: a low-cost alternative to Yaesu's SCU-LAN10 network remote unit.** One small ESP32-S3 board on the
+radio's USB port puts the FTDX10 or FTX-1 on your network: receive audio, control, the FTDX10's own scope, FT8 /
+CW / RTTY decoding, transmit, power off and (on the FTDX10) power on, all from a browser. There is no PC at the radio and no dedicated
+software on the other end. It is not a copy of the SCU-LAN10 and does not work with Yaesu's remote software; it
+is its own project, open source (GPL-3.0).
+
 ![FTDX10 / FTX-1 Network Remote in a PC browser with an FTDX10: VFO controls, the S-meter, VFO-A and VFO-B, and the radio's own spectrum and waterfall from the ACC socket](docs/network-remote-screenshot.jpg)
 
 Propagation never sits still, and sometimes you just can't stop wondering what the bands are doing right now. Is 20 m open? Is that station still coming through?
@@ -62,6 +68,7 @@ Firmware for the ESP32-S3, a small Wi-Fi-capable microcontroller board. You conn
 - **AI noise reduction**: the HamNoise neural denoiser cleans the audio you hear, in the browser (see "AI noise reduction").
 - **Transmit** (off until enabled in the serial menu): voice from the browser microphone, FT8, TUNE and a CW keyer (on-screen paddles, Ctrl keys or a USB paddle adapter, and macros M1–M8), behind a TX password, a time limit, a heartbeat and SWR protection (see [Transmit](#transmit) and [CW keyer panel](#cw-keyer-panel-paddles-and-macros)).
 - **Other programs**: Log4OM / WSJT-X (Hamlib rigctl) and OmniRig (SDRuno, CW Skimmer) over Wi-Fi, read and tune only; Yaesu CAT **full access** (serial menu `f`, off by default) passes every command, TX included (see [OmniRig](#omnirig-sdruno-cw-skimmer--over-wi-fi-yaesu-cat-over-tcp)).
+- **Power**: **RIG OFF** turns the radio off; with CAT down, **RIG ON** turns the FTDX10 back on, also when it was off when the board started (the FTX-1 cannot be turned on via CAT). See [RIG OFF / RIG ON](#usage).
 - **Phone and tablet**: a one-column layout, the audio kept playing with the screen off, and **Mobile mode** for mobile data (about 15 KB/s instead of 35).
 
 All the PC, Mac or phone needs is a browser on the same LAN (or a VPN into it). No dedicated software is required.
