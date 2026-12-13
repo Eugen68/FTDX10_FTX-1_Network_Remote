@@ -490,8 +490,7 @@ static void test_slow_radio_power_on(void)
 static unsigned rig_on_ps1, rig_on_boot;
 static void rig_on_reply(const char *cmd, size_t length)
 {
-    CHECK(!(length == 4 && memcmp(cmd, "PS1;", 4) == 0), "PS1 goes out after ID; in the same write");
-    if (length == 7 && memcmp(cmd, "ID;PS1;", 7) == 0) {
+    if (length == 4 && memcmp(cmd, "PS1;", 4) == 0) {
         if (++rig_on_ps1 == 2) rig_on_boot = 4;   // the probe right after PS1, then two more
         return;
     }
@@ -514,7 +513,7 @@ static void test_rig_on(void)
     s_power_on_until = g_now_us + 1000;
     CHECK(cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON) &&
           !cat_cmds_allowed("TX1;", 1, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("PS1;", 1, CAT_AUTH_NONE) &&
-          cat_cmds_allowed("ID;PS1;", 2, CAT_AUTH_POWER_ON) && !cat_cmds_allowed("ID;PS0;", 2, CAT_AUTH_POWER_ON),
+          !cat_cmds_allowed("PS0;", 1, CAT_AUTH_POWER_ON),
           "RIG ON allows PS1 alone");
     s_last_rig = CAT_RIG_FTX1;
     CHECK(!cat_cmds_allowed("PS1;", 1, CAT_AUTH_POWER_ON), "RIG ON never for the FTX-1");
@@ -557,14 +556,15 @@ static void test_rig_on(void)
     const unsigned resets = mock_resets;
     s_cat_missing_since = g_now_us - 400000000LL;     // long missing: a USB power cycle would be due
     const int64_t before_ps1 = g_now_us;
-    CHECK(!find_cat_port() && rig_on_ps1 == 2, "RIG ON sends PS1 twice");
-    CHECK(g_now_us - before_ps1 >= (2 * POWER_ON_QUIET_MS + POWER_ON_WAKE_MS) * 1000LL, "quiet before and after PS1");
+    CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "RIG ON sends a burst of PS1");
+    CHECK(g_now_us - before_ps1 >= (POWER_ON_BURST * POWER_ON_BURST_MS + POWER_ON_QUIET_MS) * 1000LL,
+          "PS1 every 100 ms, then quiet");
     for (unsigned i = 0; i < 2; ++i) {
         g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
-        CHECK(!find_cat_port() && rig_on_ps1 == 2, "no new PS1 within 8 s while the radio boots");
+        CHECK(!find_cat_port() && rig_on_ps1 == POWER_ON_BURST, "no new PS1 within 8 s while the radio boots");
     }
     g_now_us += POWER_ON_RETRY_US;
-    CHECK(!find_cat_port() && rig_on_ps1 == 4, "the PS1 sequence again after 8 s without an answer");
+    CHECK(!find_cat_port() && rig_on_ps1 == 2 * POWER_ON_BURST, "the PS1 burst again after 8 s without an answer");
     CHECK(mock_resets == resets, "no USB power cycle while the radio boots");
     g_now_us += CAT_CACHED_SCAN_MS * 1000LL;
     cdc_acm_dev_hdl_t dev = find_cat_port();

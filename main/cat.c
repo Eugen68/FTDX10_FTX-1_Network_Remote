@@ -204,13 +204,13 @@ typedef enum {
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
 } cat_auth_t;
 
-// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent twice 1 s apart (the first wakes its
+// RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
 // CPU). Its CP210x stays on the USB bus while the radio is off, so the port search sends it, at the last baud
 // that worked, only for a radio that answered as an FTDX10 since this board started.
 #define POWER_ON_WINDOW_US  35000000
-#define POWER_ON_WAKE_MS    1000    // the owner's working sequence by hand: PS1, 1 s, PS1
-#define POWER_ON_CMDS       "ID;PS1;"
-#define POWER_ON_QUIET_MS   2000    // no CAT bytes before the wake-up PS1 and after the second one
+#define POWER_ON_BURST_MS   100     // PS1 every 100 ms ...
+#define POWER_ON_BURST      30      // ... for 3 s: the first wakes the radio, a later one falls in its window
+#define POWER_ON_QUIET_MS   2000    // no CAT bytes after the burst while the radio starts
 static volatile cat_rig_t s_last_rig = CAT_RIG_NONE;    // the last radio that answered ID;
 static volatile int64_t s_power_on_until;               // a RIG ON request is active until then
 #define POWER_ON_TRIES      3
@@ -2610,10 +2610,10 @@ static bool power_on_active(void)
     return s_power_on_until && esp_timer_get_time() < s_power_on_until;
 }
 
-/** RIG ON, before the ID probe at the last baud that worked, as the CAT manual asks: nothing for 2 s (so the
- *  last ID probe does not count as the dummy), ID;PS1; to wake the radio, ID;PS1; again 1 s later (inside its
- *  1 - 2 s window), then nothing for 2 s while it starts. Repeated 8 s later, up to 3 times, while the radio
- *  does not answer. */
+/** RIG ON, before the ID probe at the last baud that worked: PS1 every 100 ms for 3 s, then nothing for 2 s
+ *  while the radio starts. The FTDX10 wakes on the first PS1 and turns on with one that comes in its window
+ *  (about 1 - 2 s after an isolated wake-up; at once while CAT traffic keeps it awake, as a PC program's polls
+ *  did in the owner's tests). Repeated 8 s later, up to 3 times, while the radio does not answer. */
 static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
 {
     const int64_t now = esp_timer_get_time();
@@ -2621,11 +2621,11 @@ static void send_power_on(cdc_acm_dev_hdl_t dev, uint8_t addr, uint32_t baud)
         baud != s_last_baud || (s_power_on_tries && now - s_power_on_last_us < POWER_ON_RETRY_US)) return;
     ++s_power_on_tries;
     ESP_LOGI(TAG, "RIG ON %u: PS1 to USB address %u at %lu bps", s_power_on_tries, addr, (unsigned long)baud);
-    vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
-    // ID;PS1; in one write, twice: the sequence that turned the owner's FTDX10 on by hand
-    esp_err_t err = cat_tx_kind(dev, POWER_ON_CMDS, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
-    vTaskDelay(pdMS_TO_TICKS(POWER_ON_WAKE_MS));
-    if (err == ESP_OK) err = cat_tx_kind(dev, POWER_ON_CMDS, CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+    esp_err_t err = ESP_OK;
+    for (unsigned i = 0; i < POWER_ON_BURST && err == ESP_OK; ++i) {
+        err = cat_tx_kind(dev, "PS1;", CAT_LOG_CMD, false, CAT_AUTH_POWER_ON);
+        vTaskDelay(pdMS_TO_TICKS(POWER_ON_BURST_MS));
+    }
     vTaskDelay(pdMS_TO_TICKS(POWER_ON_QUIET_MS));
     s_power_on_last_us = esp_timer_get_time();
     if (err != ESP_OK) ESP_LOGW(TAG, "RIG ON: PS1 not sent: %s", esp_err_to_name(err));
