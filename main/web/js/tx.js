@@ -1475,6 +1475,7 @@ function applyRigProfile(d) {
 
   const single = d.dual_rx === false;
   document.body.classList.toggle('single-rx', single);
+  speakerGains.forEach((_, i) => applySpeakerMute(i));   // MAIN's mute and volume drive both speakers when single
   layoutRightColumn(single);
   document.getElementById('vfoLabelSub').textContent = single ? 'VFO-B' : 'SUB (VFO-B)';
   document.getElementById('cardTitleSub').textContent = single ? 'VFO-B' : 'SUB VFO-B';

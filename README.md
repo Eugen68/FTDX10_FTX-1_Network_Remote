@@ -396,6 +396,8 @@ Finally, enter `6` to run "Save to NVS and Restart device". **Nothing takes effe
 4. Because the certificate is self-signed, **a warning appears**. This is your own device on your own LAN, so check the details and continue (accept) (see "Self-signed certificate").
 5. You are asked for a user ID and password. The ID is `admin` (or the ID you set with `9`), and the password is the web password you set with `0`.
 6. Press **PLAY ON** to start playing the received audio. The button changes to `PLAY OFF`; press the same button again to stop.
+   **MUTE** and the volume slider above each receiver's scope act on this PC only; on the FTDX10 (one receiver)
+   MAIN's MUTE and volume act on both speakers, also with the one-channel Compressed stream.
 
 If it does not work, see "Troubleshooting".
 

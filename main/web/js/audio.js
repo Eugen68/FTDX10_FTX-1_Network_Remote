@@ -144,8 +144,12 @@ let remoteTxMuted = false;
 const speakerVolume = [1, 1];        // PC playback volume per channel, 0 - 4 (the sliders; a limiter stops clipping)
 const SPEAKER_VOL_KEYS = ['ftx1.volMain', 'ftx1.volSub'];
 
+// On a one-receiver radio (FTDX10) the SUB controls are hidden and MAIN's mute and volume drive both speakers:
+// a mono stream (Compressed) feeds both, and MUTE must silence both, not only the left one.
 function applySpeakerMute(i) {
-  if (speakerGains[i]) speakerGains[i].gain.value = remoteTxMuted || speakerMuted[i] ? 0 : speakerVolume[i];
+  const c = i === 1 && document.body.classList.contains('single-rx') ? 0 : i;
+  if (speakerGains[i]) speakerGains[i].gain.value = remoteTxMuted || speakerMuted[c] ? 0 : speakerVolume[c];
+  if (i === 0 && c === 0 && speakerGains[1] && document.body.classList.contains('single-rx')) applySpeakerMute(1);
 }
 
 ['Main', 'Sub'].forEach((name, i) => {
