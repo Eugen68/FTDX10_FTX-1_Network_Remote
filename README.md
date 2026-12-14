@@ -1096,7 +1096,9 @@ the scope, the FT8 and CW decoders, recordings, the radio and the board get the 
 **Download from the Internet.** Like the CW decoder, the models are too large for the firmware (CW 1.7 MB,
 voice 4.3 MB, v3 4.8 MB of WebAssembly). On first use the browser downloads them from `cdn.jsdelivr.net` (the files of
 [e04/HamNoise](https://github.com/e04/HamNoise) at a fixed commit), checks each against its SHA-256 written in
-the page and refuses a file that does not match. They are kept in the browser's cache storage (listed in Settings → About). Only the
+the page and refuses a file that does not match. If that download fails or does not match, the page takes the
+same files from this repository's copy ([`models/hamnoise/`](models/hamnoise/), unchanged, MIT License, also through
+jsDelivr) with the same check. They are kept in the browser's cache storage (listed in Settings → About). Only the
 browser goes to the Internet; the board opens nothing.
 
 ## OTA update
