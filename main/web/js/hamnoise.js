@@ -9,14 +9,14 @@
 // ============================================================================
 const HN_COMMIT = '67ba309e4fef7e1438bce1a6de246d5907bed4c8';
 const HN_ASSETS = {
-  cw:    { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-cw.wasm',
+  cw:    { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-cw.wasm', mirror: '67ba309/denoise-cw.wasm',
            sha: '7e39fbba322dc9aa88135cf4eb1b27dc2f278997e1ef7a734d2159ae9435535b', mb: 1.7 },
-  voice: { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-voice.wasm',
+  voice: { path: '/gh/e04/HamNoise@' + HN_COMMIT + '/web/public/denoise-voice.wasm', mirror: '67ba309/denoise-voice.wasm',
            sha: 'd032f7cf2c36df685a253772eb4ea50c6a19d0e9b54e27c409a72aa0d9dacd97', mb: 4.3 },
   // HamNoise v3 (one INT8 model file for CW and voice, published compiled only): the stronger cleaning but
   // about half of one CPU core, so the page uses it only in CW and SSB on HF (see hnTargetFor)
   v3:    { path: '/gh/e04/HamNoise@dba16b86ce9b573f52a4d328d47d02db6d6c038a/web/public/denoise.wasm',
-           sha: 'e21a6c46918caa725961107a27dd872ac043348b216fc60b136ad580243589c8', mb: 4.8 },
+           mirror: 'dba16b8/denoise.wasm', sha: 'e21a6c46918caa725961107a27dd872ac043348b216fc60b136ad580243589c8', mb: 4.8 },
 };
 // HamNoise's models: CW and Voice (v2) are its own choices; Voice lite (its v1 voice model, in the same file
 // as v2) costs about 1/45 of v2. All the page's AudioWorklets share one audio thread, so two v2 voice models
@@ -29,6 +29,9 @@ const HN_CACHE = 'hamnoise-v1';
 const HN_PREFS_KEY = 'ftx1.hn';
 const HN_OUTPUT_LATENCY_MS = 45;   // the worklet's output cushion (HamNoise default 90 ms)
 let HN_CDN = 'https://cdn.jsdelivr.net';
+// A copy of the same files in this project's repository (models/hamnoise/, MIT, see NOTICE), served by jsDelivr too:
+// used only when HamNoise's own repository no longer serves them. Same SHA-256 check, same cache entry.
+const HN_MIRROR = '/gh/Eugen68/FTDX10_FTX-1_Network_Remote@main/models/hamnoise/';
 // Per receiver: [MAIN, SUB]
 // The strength starts at HN_STRENGTH_START until one is chosen; the chosen one is kept in this browser
 const HN_STRENGTH_START = 70;
@@ -78,10 +81,18 @@ function hnFetch(target) {
         }
       } catch (e) { /* fall back to the network */ }
     }
-    const r = await fetch(url, { mode: 'cors', credentials: 'omit' });
-    if (!r.ok) throw new Error('download failed (' + r.status + ')');
-    const buf = await r.arrayBuffer();
-    if (await hnSha256(buf) !== a.sha) throw new Error(target + ' model: checksum mismatch, file refused');
+    let buf = null, err = null;
+    for (const src of [url, HN_CDN + HN_MIRROR + a.mirror]) {
+      try {
+        const r = await fetch(src, { mode: 'cors', credentials: 'omit' });
+        if (!r.ok) throw new Error('download failed (' + r.status + ')');
+        const got = await r.arrayBuffer();
+        if (await hnSha256(got) !== a.sha) throw new Error(target + ' model: checksum mismatch, file refused');
+        buf = got;
+        break;
+      } catch (e) { if (!err) err = e; }   // HamNoise's own copy first; report its error if the mirror fails too
+    }
+    if (!buf) throw err;
     if (cache) {
       try { await cache.put(url, new Response(buf.slice(0), { headers: { 'Content-Type': 'application/wasm' } })); }
       catch (e) { /* cache full: still usable now */ }

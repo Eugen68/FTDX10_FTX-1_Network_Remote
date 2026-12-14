@@ -118,7 +118,9 @@ is not included in this repository either.
 
 The AI noise reduction in main/index.html (the script "hn-worklet-src") is the AudioWorklet of
 HamNoise, with small changes noted in it, and the browser downloads HamNoise's WebAssembly (with its
-noise reduction models) at run time; it is not included in this repository.
+noise reduction models) at run time from HamNoise's repository. Unchanged copies of those model files
+(denoise-cw.wasm, denoise-voice.wasm, denoise.wasm) are kept in models/hamnoise/ as a fallback, used
+only when HamNoise's repository no longer serves them; they are not part of the firmware.
 
   Project   : https://github.com/e04/HamNoise (commit 67ba309e4fef7e1438bce1a6de246d5907bed4c8;
               the v3 model, web/public/denoise.wasm, at commit dba16b86ce9b573f52a4d328d47d02db6d6c038a)
