@@ -40,7 +40,7 @@ function enterBackground() {
   if (!BG_AUDIO || bgMode || !abort) return;   // only while the page is playing
   stop();                                       // closes the page's stream and its AudioContext
   bgMode = true;
-  btnPlay.textContent = 'PWR OFF / STOP';       // still on air, from the <audio> element
+  btnPlay.textContent = 'PLAY OFF';       // still on air, from the <audio> element
   btnPlay.classList.add('running');
   setTimeout(bgPlay, 300);                      // let the device notice the closed stream
 }
@@ -65,7 +65,7 @@ if ('mediaSession' in navigator) {
       if (bgMode) {
         bgMode = false;
         bgAudio.pause(); bgAudio.removeAttribute('src'); bgAudio.load();
-        btnPlay.textContent = 'POWER / PLAY'; btnPlay.classList.remove('running');
+        btnPlay.textContent = 'PLAY ON'; btnPlay.classList.remove('running');
         mediaSessionUpdate(false);
       } else if (abort) stop();
     };
@@ -399,7 +399,7 @@ async function start() {
       myAbort.abort();
     }
   }, 500);
-  btnPlay.textContent = 'PWR OFF / STOP';
+  btnPlay.textContent = 'PLAY OFF';
   btnPlay.classList.add('running');
   try {
     // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
@@ -664,7 +664,7 @@ function stop() {
   hnRebuild();
   playLead = null;
   mediaSessionUpdate(false);
-  btnPlay.textContent = 'POWER / PLAY';
+  btnPlay.textContent = 'PLAY ON';
   btnPlay.classList.remove('running');
   ledRx.classList.remove('on-green');
   scopeRateIdle();
