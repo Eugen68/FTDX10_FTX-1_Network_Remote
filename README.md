@@ -548,6 +548,10 @@ link) and are kept in that browser:
   Yaesu CAT client with full access that keyed the radio gets TX0. Nothing is blocked: a page or program may
   connect again on its own. To keep someone out, change the web password, or the allowed client IPv4 for NET
   rigctl / Yaesu CAT.
+  The board streams audio to one browser at a time. When the address that has the stream asks for it again (the
+  browser reloaded, or gave up a stalled stream and reconnects while the board still feeds the old one), the
+  board closes the old stream and the page's next try, half a second later, gets the audio. Another address
+  still gets "Another client is already streaming".
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial

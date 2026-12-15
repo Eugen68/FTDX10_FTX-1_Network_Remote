@@ -137,6 +137,7 @@ typedef struct {
 
 static const char *TAG = "web_server";
 static atomic_bool s_stream_active;
+static char s_stream_ip[16];          // httpd task only: the address of the current / last audio stream
 static bool s_stream_headers_sent;    // stream_task only: the response headers have gone out
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 static stream_ctx_t s_ctx;
@@ -750,9 +751,17 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         }
     }
 
+    char ip[16];
+    conn_list_peer(httpd_req_to_sockfd(req), ip);
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_stream_active, &expected, true)) {
         httpd_resp_set_status(req, "503 Service Unavailable");
+        // The same address asks again: its browser gave up the old stream (a reload, a stall it reconnects from)
+        // while the board still feeds it. End that one; the page's next try, 0.5 s later, gets the audio.
+        if (strcmp(ip, "?") != 0 && strcmp(ip, s_stream_ip) == 0 && conn_list_kick(s_ctx.conn)) {
+            ESP_LOGI(TAG, "Audio stream asked again by %s: the previous one is closed", ip);
+            return httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
+        }
         return httpd_resp_send(req, "Another client is already streaming", HTTPD_RESP_USE_STRLEN);
     }
 
@@ -762,6 +771,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         return httpd_resp_send_500(req);
     }
 
+    memcpy(s_stream_ip, ip, sizeof(ip));
     s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
                             .out_channels = out_channels, .adpcm = adpcm,
                             .conn = conn_list_add(CONN_AUDIO, httpd_req_to_sockfd(async_req))};
