@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include "conn_list.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -354,6 +355,7 @@ bool web_auth_check(httpd_req_t *req, web_auth_realm_t realm, bool state_changin
         return reject(req, "401 Unauthorized", "Unauthorized");
     }
     clear_failures(s_locks, key, now);
+    if (realm == WEB_AUTH_REALM_WEB && label[0] >= '0' && label[0] <= '9') conn_list_seen(label);   // Clients list
 
     if (state_changing && !csrf_ok(req)) {
         ESP_LOGW(TAG, "Rejected a cross-site or incomplete state changing request from %s", label);

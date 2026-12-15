@@ -5,6 +5,7 @@
 const settingsDlg = document.getElementById('settingsDlg');
 const settingsAbout = document.getElementById('settingsAbout');
 let settingsAboutTimer = null;
+let clientsTimer = null;   // Clients tab refresh
 
 // Each tab: the elements moved in (the label around a control, or a whole group)
 const SETTINGS_ITEMS = {
@@ -202,6 +203,12 @@ function settingsShowTab(tab) {
     audioDiagTimer = setInterval(audioDiagLoad, 2000);
   }
   if (tab === 'network') netLoad();
+  clearInterval(clientsTimer);
+  clientsTimer = null;
+  if (tab === 'clients') {
+    clientsLoad();
+    clientsTimer = setInterval(clientsLoad, 3000);
+  }
   if (tab === 'about') {
     settingsModelsLoad();
     settingsAboutLoad();
@@ -329,6 +336,8 @@ settingsDlg.addEventListener('close', () => {
   settingsAboutTimer = null;
   clearInterval(audioDiagTimer);
   audioDiagTimer = null;
+  clearInterval(clientsTimer);
+  clientsTimer = null;
 });
 // A click on the backdrop (outside the dialog box) closes it
 settingsDlg.addEventListener('click', (e) => { if (e.target === settingsDlg) settingsDlg.close(); });
@@ -399,3 +408,74 @@ netForm.addEventListener('submit', async (e) => {
   }
 });
 netRestart.addEventListener('click', () => document.getElementById('btnReboot').click());
+
+// ---- Clients: who is connected to the board (GET /clients), and disconnecting one (POST /clients). Anyone logged
+// in to the page may disconnect (the owner's decision, 2026-12-15); nothing is blocked, a client may come back.
+const clientsBody = document.querySelector('#clientsTable tbody');
+const clientsInfo = document.getElementById('clientsInfo');
+const CLIENT_KINDS = {
+  audio: 'Audio stream', tx: 'TX session', scope: 'ACC scope (this page)', rigctl: 'NET rigctl',
+  yaesu: 'Yaesu CAT', accpage: 'ACC Scope page (http)',
+};
+
+function clientsDuration(s) {
+  if (s < 60) return s + ' s';
+  const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60);
+  return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
+}
+
+function clientsRow(label, ip, time, you, kick) {
+  const tr = document.createElement('tr');
+  if (you) tr.classList.add('clients-you');
+  [label, ip + (you ? ' (you)' : ''), time].forEach((t) => {
+    const td = document.createElement('td');
+    td.textContent = t;
+    tr.append(td);
+  });
+  const td = document.createElement('td');
+  const b = document.createElement('button');
+  b.type = 'button';
+  b.textContent = 'Disconnect';
+  b.addEventListener('click', () => clientsKick(kick, you, label + ' ' + ip));
+  td.append(b);
+  tr.append(td);
+  return tr;
+}
+
+async function clientsLoad() {
+  try {
+    const res = await fetch('/clients', { cache: 'no-store', signal: AbortSignal.timeout(5000) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    const rows = [];
+    (d.pages || []).forEach((p) => rows.push(clientsRow('Page (browser)', p.ip, p.ago < 2 ? 'now' : p.ago + ' s ago',
+                                                         p.ip === d.you, { ip: p.ip })));
+    (d.list || []).forEach((c) => rows.push(clientsRow(CLIENT_KINDS[c.kind] || c.kind, c.ip,
+                                                       c.s === undefined ? '' : clientsDuration(c.s), c.ip === d.you,
+                                                       c.kind === 'accpage' ? { acc: c.acc } : { id: c.id })));
+    if (!rows.length) {
+      const tr = document.createElement('tr');
+      const td = document.createElement('td');
+      td.colSpan = 4;
+      td.textContent = 'Nobody connected';
+      tr.append(td);
+      rows.push(tr);
+    }
+    clientsBody.replaceChildren(...rows);
+  } catch (e) {
+    clientsInfo.textContent = 'Client list unavailable';
+  }
+}
+
+async function clientsKick(body, you, what) {
+  if (you && !confirm('This is your own connection (' + what + '). Disconnect it?')) return;
+  try {
+    const res = await fetch('/clients', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body) });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    const d = await res.json();
+    clientsInfo.textContent = d.closed ? `Disconnected: ${what}` : `Nothing to disconnect for ${what}`;
+  } catch (e) {
+    clientsInfo.textContent = 'Not disconnected: no answer from the board';
+  }
+  setTimeout(clientsLoad, 500);
+}

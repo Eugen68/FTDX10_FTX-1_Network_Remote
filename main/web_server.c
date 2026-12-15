@@ -57,6 +57,8 @@
 #include "board_log.h"
 #include "reset_info.h"
 #include "mbedtls/platform_util.h"
+#include "acc_web.h"
+#include "conn_list.h"
 #include "nvs.h"
 #include "web_server.h"
 
@@ -130,6 +132,7 @@ typedef struct {
     uint8_t decim;              // 1 = as the radio sends it
     uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise fmt.channels
     bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
+    uint32_t conn;              // its entry in the Clients list
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
@@ -693,6 +696,7 @@ static void stream_task(void *arg)
              (unsigned long)s_st_chunks, (unsigned long)(usb_in_dhz / 10), (unsigned long)(usb_in_dhz % 10),
              (unsigned long)usb_audio_bus_resets());
 
+    conn_list_remove(ctx->conn);
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
     atomic_store(&s_stream_active, false);
@@ -759,10 +763,12 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     }
 
     s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
-                            .out_channels = out_channels, .adpcm = adpcm};
+                            .out_channels = out_channels, .adpcm = adpcm,
+                            .conn = conn_list_add(CONN_AUDIO, httpd_req_to_sockfd(async_req))};
     // TLS record encryption runs in this task, so it needs more stack than plain HTTP
     // Core 1: keep TLS encryption and sending away from Wi-Fi / USB, which run on core 0
     if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE) != pdPASS) {
+        conn_list_remove(s_ctx.conn);
         httpd_req_async_handler_complete(async_req);
         atomic_store(&s_stream_active, false);
         return ESP_FAIL;
@@ -1493,6 +1499,7 @@ static bool parse_token(const char **p, char *out, size_t out_size)
 
 typedef struct {
     uint32_t owner;
+    uint32_t conn;      // its entry in the Clients list
 } tx_ws_session_t;
 
 typedef struct {
@@ -1655,6 +1662,7 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
 static void free_tx_session(void *ctx)
 {
     tx_ws_session_t *session = ctx;
+    conn_list_remove(session->conn);
     ft8_tx_halt(session->owner, "Client disconnected");
     tx_release(session->owner, "Client disconnected");
     free(session);
@@ -1759,6 +1767,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
                 ++next_owner;
             }
             session->owner = next_owner;
+            session->conn = conn_list_add(CONN_TX, httpd_req_to_sockfd(req));
             req->sess_ctx = session;
             req->free_ctx = free_tx_session;
             // PTT confirmations and TX status reach the page at once (no Nagle wait for an ACK)
@@ -2681,6 +2690,59 @@ static esp_err_t syscmd_handler(httpd_req_t *req)
     return httpd_resp_sendstr(req, out);
 }
 
+// ---- /clients: who is connected (Settings -> Clients), and disconnecting one ------------------------------
+#define CLIENTS_JSON_BYTES 1536   // 12 connections, 6 pages and 4 ACC page viewers fit with room to spare
+
+static esp_err_t clients_get_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, false)) {
+        return ESP_OK;
+    }
+    char you[16], extra[256];
+    conn_list_peer(httpd_req_to_sockfd(req), you);
+    acc_web_clients_json(extra, sizeof(extra));
+    char *json = malloc(CLIENTS_JSON_BYTES);
+    if (!json) return httpd_resp_send_500(req);
+    const size_t n = conn_list_json(you, extra, json, CLIENTS_JSON_BYTES);
+    const esp_err_t err = send_json(req, json, n ? (int)n : -1, CLIENTS_JSON_BYTES);
+    free(json);
+    return err;
+}
+
+/** {"id":N} one connection, {"ip":"a.b.c.d"} every web connection from that address (audio, TX, scope),
+ *  {"acc":fd} an ACC Scope page viewer. Only disconnects: a program or page may connect again at once. */
+static esp_err_t clients_post_handler(httpd_req_t *req)
+{
+    if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
+        return ESP_OK;
+    }
+    char body[64], ip[16], who[16];
+    unsigned long id = 0;
+    int fd = -1, end = 0;
+    unsigned closed = 0;
+    struct in_addr addr;
+    conn_list_peer(httpd_req_to_sockfd(req), who);
+    if (!read_body(req, body, sizeof(body))) {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad request");
+    }
+    if (sscanf(body, " { \"id\" : %10lu } %n", &id, &end) == 1 && body[end] == '\0' && id > 0 && id <= UINT32_MAX) {
+        closed = conn_list_kick((uint32_t)id) ? 1 : 0;
+        ESP_LOGI(TAG, "Clients: %s disconnected connection %lu (%s)", who, id, closed ? "done" : "not found");
+    } else if (sscanf(body, " { \"ip\" : \"%15[0-9.]\" } %n", ip, &end) == 1 && body[end] == '\0' &&
+               inet_pton(AF_INET, ip, &addr) == 1) {
+        closed = conn_list_kick_ip(ip);
+        ESP_LOGI(TAG, "Clients: %s disconnected %u web connection(s) of %s", who, closed, ip);
+    } else if (sscanf(body, " { \"acc\" : %4d } %n", &fd, &end) == 1 && body[end] == '\0' && fd >= 0) {
+        closed = acc_web_kick(fd) ? 1 : 0;
+        ESP_LOGI(TAG, "Clients: %s disconnected an ACC Scope page viewer (%s)", who, closed ? "done" : "not found");
+    } else {
+        return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Bad request");
+    }
+    char json[32];
+    const int n = snprintf(json, sizeof(json), "{\"closed\":%u}", closed);
+    return send_json(req, json, n, sizeof(json));
+}
+
 static esp_err_t reboot_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
@@ -2714,6 +2776,7 @@ typedef struct {
     httpd_req_t *req;
     uint32_t min_interval_ms;
     int64_t requested_ms;
+    uint32_t conn;      // its entry in the Clients list
 } scope_ctx_t;
 
 static void put_scope_header(uint8_t *h, const acc_scope_row_t *r, uint16_t points)
@@ -2772,6 +2835,7 @@ static void scope_task(void *arg)
     free(row);
     free(rec);
     ESP_LOGI(TAG, "Scope ended (%s), fd=%d", esp_err_to_name(err), httpd_req_to_sockfd(req));
+    conn_list_remove(sc->conn);
     httpd_resp_send_chunk(req, NULL, 0);
     httpd_req_async_handler_complete(req);
     free(sc);
@@ -2807,11 +2871,13 @@ static esp_err_t scope_handler(httpd_req_t *req)
         return httpd_resp_send_500(req);
     }
     sc->req = async_req;
+    sc->conn = conn_list_add(CONN_SCOPE, httpd_req_to_sockfd(async_req));
     sc->requested_ms = esp_timer_get_time() / 1000;
     ESP_LOGI(TAG, "Scope requested, fd=%d", httpd_req_to_sockfd(req));
     sc->min_interval_ms = 1000 / fps - 5;      // a little slack, so 25 fps really gets every frame
     // Core 1 with the web server; TLS record encryption runs in this task, hence the stack
     if (xTaskCreatePinnedToCore(scope_task, "scope", 6144, sc, 5, NULL, WEB_CORE) != pdPASS) {
+        conn_list_remove(sc->conn);
         httpd_req_async_handler_complete(async_req);
         free(sc);
         atomic_fetch_sub(&s_scope_clients, 1);
@@ -2959,7 +3025,7 @@ esp_err_t web_server_start(void)
     config.httpd.lru_purge_enable = true;
     // The routes below plus /ota (18 with /ant and /tuner); a route over the limit is not registered
     // and the server does not start
-    config.httpd.max_uri_handlers = 31;   // the list below, OTA and one spare
+    config.httpd.max_uri_handlers = 33;   // the list below, OTA and one spare
     // A page response carries up to 8 extra headers (security headers, CSP, ETag, Cache-Control, Vary,
     // Content-Encoding): the default limit is exactly 8, so leave room
     config.httpd.max_resp_headers = 12;
@@ -2987,6 +3053,8 @@ esp_err_t web_server_start(void)
         {.uri = "/sm",         .method = HTTP_GET,  .handler = sm_handler},
         {.uri = "/cat",        .method = HTTP_POST, .handler = cat_post_handler},
         {.uri = "/reboot",     .method = HTTP_POST, .handler = reboot_handler},
+        {.uri = "/clients",    .method = HTTP_GET,  .handler = clients_get_handler},
+        {.uri = "/clients",    .method = HTTP_POST, .handler = clients_post_handler},
         {.uri = "/netcfg",     .method = HTTP_GET,  .handler = netcfg_get_handler},
         {.uri = "/netcfg",     .method = HTTP_POST, .handler = netcfg_post_handler},
         {.uri = "/cwcfg",      .method = HTTP_GET,  .handler = cwcfg_get_handler},
