@@ -320,8 +320,29 @@ function queueFreqSend(sub, hz) {
   }
 }
 
-async function setFreq(sub, hz) {
+// LOCK by MAIN's frequency (the owner's request, 2026-12-16): on this page only, the dial, wheel, step arrows and
+// clicks on the scope / waterfall no longer move the frequency MAIN's panel tunes. A BAND choice turns the lock off
+// and changes band; SET (direct entry) still works and keeps the lock, even into another band. The radio's own
+// knob and the CAT programs (Log4OM, OmniRig) are not affected.
+const vfoLockBtn = document.getElementById('vfoLockMain');
+let vfoLock = false;
+function vfoLockSet(on) {
+  vfoLock = on;
+  vfoLockBtn.setAttribute('aria-pressed', String(on));
+  vfoLockBtn.classList.toggle('is-on', on);
+}
+vfoLockBtn.addEventListener('click', () => vfoLockSet(!vfoLock));
+function vfoLocked(sub) { return vfoLock && sub === panelB(); }
+function vfoLockRefused() {
+  vfoLockBtn.classList.remove('is-refused');
+  void vfoLockBtn.offsetWidth;   // restart the flash
+  vfoLockBtn.classList.add('is-refused');
+}
+
+// how: 'set' (direct entry) and 'band' (BAND) go through the lock, every other change stops at it
+async function setFreq(sub, hz, how) {
   if (hz <= 0) return;
+  if (vfoLocked(sub) && how !== 'set' && how !== 'band') { vfoLockRefused(); return; }
   queueFreqSend(sub, hz);
 }
 
@@ -410,7 +431,8 @@ function setCwMode(sub) {
 }
 
 async function setBand(sub, freq, mode) {
-  setFreq(sub, freq);
+  if (vfoLocked(sub)) vfoLockSet(false);   // a new band: the lock was for the old frequency
+  setFreq(sub, freq, 'band');
   if (mode) {
     await setMode(sub, mode);
   }
