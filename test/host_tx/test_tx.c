@@ -472,5 +472,26 @@ int main(void)
     swr_raw = 0;
     confirm_rx();
     assert(!cw_session && on_writes == cw_on);
+
+    // The stop history (Settings -> About): the newest first, at most 5, with the SWR of an SWR stop and how long
+    // the radio was keyed; a normal release is not kept
+    tx_stop_t stops[TX_STOP_HISTORY];
+    assert(tx_stop_history(stops) == TX_STOP_HISTORY);
+    assert(!strcmp(stops[0].reason, "limit") && stops[0].swr == 300 && stops[0].kind == 'c' && stops[0].on_ms == 100);
+    assert(!strcmp(stops[1].reason, "High SWR") && stops[1].swr == 0 && stops[1].kind == 'c');
+    assert(!strcmp(stops[2].reason, "TX time limit"));
+    key();
+    g_now_us += 2500000;
+    tx_heartbeat(1);
+    tx_release(1, "PTT released");
+    confirm_rx();
+    assert(tx_stop_history(stops) == TX_STOP_HISTORY && !strcmp(stops[0].reason, "limit"));   // unchanged
+    key();
+    g_now_us += 700000;
+    tx_release(1, "Client disconnected");
+    confirm_rx();
+    assert(tx_stop_history(stops) == TX_STOP_HISTORY);
+    assert(!strcmp(stops[0].reason, "Client disconnected") && stops[0].kind == 't' && stops[0].on_ms == 700 &&
+           stops[0].at_us > 0 && !strcmp(stops[1].reason, "limit"));
     puts("all TX state tests passed");
 }

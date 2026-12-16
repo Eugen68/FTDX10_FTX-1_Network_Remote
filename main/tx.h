@@ -26,6 +26,21 @@ typedef struct {
     bool swr_valid, po_valid, alc_valid;
 } tx_state_t;
 
+/* The last transmissions that the board stopped, or that ended without the operator (newest first): what stopped
+ * them, for Settings -> About and /status. A normal end (PTT released, CW sent, FT8 frame complete or halted) is
+ * not kept, so these stay in view. */
+#define TX_STOP_HISTORY 5
+#define TX_STOP_REASON_LEN 48
+typedef struct {
+    int64_t at_us;        // esp_timer time of the stop
+    uint32_t on_ms;       // how long the radio had been keyed
+    unsigned swr;         // SWR x100 at an SWR stop, else 0
+    char kind;            // 'v' voice, 't' tone or PTT only, 'c' CW, 'f' FT8
+    char reason[TX_STOP_REASON_LEN];
+} tx_stop_t;
+/** Copies the history into out (newest first); returns how many there are. */
+size_t tx_stop_history(tx_stop_t out[TX_STOP_HISTORY]);
+
 esp_err_t tx_init(void);
 bool tx_acquire(uint32_t owner);
 bool tx_key(uint32_t owner);

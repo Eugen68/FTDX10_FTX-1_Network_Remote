@@ -572,7 +572,10 @@ link) and are kept in that browser:
   browser. The other page then waits too and does not take it back on its own.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
-  the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
+  the full JSON. **TX stops** lists the last 5 transmissions the board stopped, newest first: how long ago, what was
+  on the air (voice, PTT / tone, CW, FT8) and for how long, and why (the SWR at an SWR stop, the TX time limit,
+  heartbeat lost, connection closed…). A normal end (you let go, CW sent, FT8 frame complete or halted) is not
+  listed. Kept until the board restarts. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
   DTR / RTS lines of the COM port), software restart, crash, watchdog, brownout (supply voltage), and how many
   restarts since power-on. After a crash it also gives its reason, the address and a short backtrace (kept in RTC
   memory across the restart, since the crash text on the COM port is lost when that port speaks Yaesu CAT); send
@@ -673,7 +676,7 @@ All of them require Basic authentication (see "Security notes" below).
 | Path | Description |
 | --- | --- |
 | `/` | Browser player |
-| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot |
+| `/status` | Stream state and diagnostics (JSON): firmware version (`version`), build time (`build`), the board's IPv4 address (`ip`), audio format, uptime, heap (`heap_free` / `heap_min` / `heap_block`; these include PSRAM if it is enabled), internal-RAM-only heap (`int_free` / `int_min` / `int_block`), Wi-Fi `rssi`, stream send statistics (`stream.slow_sends` / `stream.max_send_ms`, and others), the CAT commands the radio refused: `cat_rejected_commands` (count since boot), `cat_last_rejected` (the last one, e.g. `"BP00;"`) and `cat_last_rejected_age_s` (seconds ago, `null` if none), and the last USB audio problems: `stream.usb_last_loss` (the radio's USB audio input stopped: `device disconnected`, `RX restore failed` or `RX pause failed`) and `stream.usb_last_reset` (the board power-cycled the USB port: `no audio input` or `CAT ID missing`), each with `age_s` and the internal RAM at that moment (`int_free`, `int_min`), `null` if it did not happen since boot; `tx.stops`, the last 5 transmissions the board stopped (not a normal release), newest first: `ago_s`, `on_ms` (keyed for), `kind` (`voice`, `tone`, `cw`, `ft8`), `reason` and `swr` (at an SWR stop, else `null`) |
 | `GET /sm` | Only the S meters and TX (JSON: `connected`, `tx`, `s_main`, `s_sub`, 0-255), about 60 bytes; the page's Mobile mode reads it 4 times a second between the `/cat` reads |
 | `POST /cat` | Controls the radio (frequency, mode, volume, and so on; JSON, `X-Requested-With: ftx1` required) |
 | `GET /log` | QSO log state (JSON): `ready`, `count`, `bytes`, `max_bytes` |
