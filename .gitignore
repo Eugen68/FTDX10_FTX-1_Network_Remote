@@ -92,3 +92,7 @@ certs/
 
 # Host test data downloaded by test/host_calls/run.sh
 test/host_calls/data/
+
+# PlatformIO
+.pio/
+sdkconfig.esp32s3-*
