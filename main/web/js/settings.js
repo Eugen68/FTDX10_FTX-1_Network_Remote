@@ -231,7 +231,22 @@ function settingsAboutRows(d) {
     ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` : '?'],
     ['TX', d.tx ? `${d.tx.state}${d.tx.reason ? ' · ' + d.tx.reason : ''}` : '?'],
     ['FT8 clock', d.ft8_tx ? d.ft8_tx.clock : '?'],
+    ...settingsTxStops(d.tx && d.tx.stops),
   ];
+}
+
+// The last transmissions the board stopped (a normal release is not listed): when, what was on the air, why
+const TX_STOP_KINDS = { voice: 'voice', tone: 'PTT / tone', cw: 'CW', ft8: 'FT8' };
+function settingsTxStops(stops) {
+  if (!Array.isArray(stops)) return [];
+  if (!stops.length) return [['TX stops', 'none since the board started']];
+  const ago = (s) => s < 60 ? `${s} s ago` : s < 3600 ? `${Math.floor(s / 60)} min ago` :
+    `${Math.floor(s / 3600)} h ${Math.floor(s / 60) % 60} min ago`;
+  const why = (e) => e.swr !== null && e.swr !== undefined
+    ? `SWR ${Number(e.swr).toFixed(2)}:1 (${e.reason === 'rise' ? 'rose' : e.reason === 'limit' ? 'above the limit' : e.reason})`
+    : e.reason;
+  return stops.map((e, i) => [i ? '' : 'TX stops',
+    `${ago(e.ago_s)} · ${TX_STOP_KINDS[e.kind] || e.kind}, ${(e.on_ms / 1000).toFixed(1)} s on air · ${why(e)}`]);
 }
 
 async function settingsAboutLoad() {

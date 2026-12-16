@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include <inttypes.h>
+#include <string.h>
 #include "tx.h"
 #include "app_config.h"
 #include "cat.h"
@@ -51,6 +52,37 @@ static void finish_stop(void)
     }
 }
 
+static tx_stop_t s_stops[TX_STOP_HISTORY];   // newest first
+static size_t s_stop_count;
+
+static bool normal_end(const char *reason)
+{
+    return !strcmp(reason, "PTT released") || !strcmp(reason, "CW sent") || !strcmp(reason, "FT8 halted") ||
+           !strncmp(reason, "FT8 frame complete", 18);
+}
+
+/** Caller holds s_lock; the radio was keyed */
+static void record_stop(const char *reason, int64_t now)
+{
+    if (normal_end(reason)) return;
+    memmove(&s_stops[1], &s_stops[0], sizeof(s_stops) - sizeof(s_stops[0]));
+    tx_stop_t *e = &s_stops[0];
+    *e = (tx_stop_t){.at_us = now, .on_ms = (uint32_t)((now - s_keyed_at) / 1000), .swr = s_state.stop_swr,
+                     .kind = s_cw ? 'c' : s_tone == TX_TONE_VOICE ? 'v' : s_tone == TX_TONE_FT8 ? 'f' : 't'};
+    strncpy(e->reason, reason, sizeof(e->reason) - 1);
+    if (s_stop_count < TX_STOP_HISTORY) ++s_stop_count;
+}
+
+size_t tx_stop_history(tx_stop_t out[TX_STOP_HISTORY])
+{
+    if (!s_lock) return 0;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const size_t n = s_stop_count;
+    memcpy(out, s_stops, n * sizeof(*out));
+    xSemaphoreGive(s_lock);
+    return n;
+}
+
 static void stop_locked(const char *reason)
 {
     if (s_state.phase == TX_IDLE) {
@@ -60,6 +92,7 @@ static void stop_locked(const char *reason)
     if (!s_stopping) {
         s_state.reason = reason;
         ESP_LOGI("tx", "PTT stop requested: %s", reason);
+        if (s_state.phase == TX_KEYED) record_stop(reason, esp_timer_get_time());
     }
     if (s_state.phase == TX_ARMED) {
         finish_stop();
