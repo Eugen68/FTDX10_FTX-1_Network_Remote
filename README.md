@@ -1361,7 +1361,10 @@ for a short tail after you let go: TX stays on for the delay measured at the sta
 still reach the radio. Pressing again during the tail just goes on transmitting. Words spoken while the button is still
 green are not lost: the page keeps up to 0.4 s of speech captured from the press and sends it once the radio
 is keyed (leading silence is dropped, so waiting for red adds nothing). The short delay this adds is caught up
-in the next pause between words. Next to TUNE, a
+in the next pause between words. While keyed, the button shows the seconds left of the TX time limit
+(**TX · 87 s**, the last 10 in yellow). When TX stops without you letting go, it says why for 6 s:
+**Stopped: TX time limit**, **Stopped: Heartbeat lost** (no message from the page for 1.5 s, e.g. a mobile data
+link that stalled), **Stopped: TX connection lost**, an SWR stop and so on. Next to TUNE, a
 phone or tablet also shows **Screen on**: ticked, the page keeps the screen awake (Screen Wake Lock) while it is
 open and in front; the browser drops it when the page is hidden and the page takes it again on return. The
 choice is saved in this browser. The browser sends
