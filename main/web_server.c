@@ -2730,7 +2730,7 @@ static esp_err_t syscmd_handler(httpd_req_t *req)
 }
 
 // ---- /clients: who is connected (Settings -> Clients), and disconnecting one ------------------------------
-#define CLIENTS_JSON_BYTES 1536   // 12 connections, 6 pages and 4 ACC page viewers fit with room to spare
+#define CLIENTS_JSON_BYTES 1792   // 12 connections, 6 pages, 4 blocks and 4 ACC page viewers fit with room to spare
 
 static esp_err_t clients_get_handler(httpd_req_t *req)
 {
@@ -2749,7 +2749,8 @@ static esp_err_t clients_get_handler(httpd_req_t *req)
 }
 
 /** {"id":N} one connection, {"ip":"a.b.c.d"} every web connection from that address (audio, TX, scope),
- *  {"acc":fd} an ACC Scope page viewer. Only disconnects: a program or page may connect again at once. */
+ *  {"acc":fd} an ACC Scope page viewer: a program or page may connect again at once. {"ip":"a.b.c.d","block":60}
+ *  also refuses the page to that address for a minute (not to oneself); {"unblock":"a.b.c.d"} lifts it. */
 static esp_err_t clients_post_handler(httpd_req_t *req)
 {
     if (!web_auth_check(req, WEB_AUTH_REALM_WEB, true)) {
@@ -2758,7 +2759,7 @@ static esp_err_t clients_post_handler(httpd_req_t *req)
     char body[64], ip[16], who[16];
     unsigned long id = 0;
     int fd = -1, end = 0;
-    unsigned closed = 0;
+    unsigned closed = 0, secs = 0;
     struct in_addr addr;
     conn_list_peer(httpd_req_to_sockfd(req), who);
     if (!read_body(req, body, sizeof(body))) {
@@ -2771,6 +2772,20 @@ static esp_err_t clients_post_handler(httpd_req_t *req)
                inet_pton(AF_INET, ip, &addr) == 1) {
         closed = conn_list_kick_ip(ip);
         ESP_LOGI(TAG, "Clients: %s disconnected %u web connection(s) of %s", who, closed, ip);
+    } else if (sscanf(body, " { \"ip\" : \"%15[0-9.]\" , \"block\" : %3u } %n", ip, &secs, &end) == 2 &&
+               body[end] == '\0' && inet_pton(AF_INET, ip, &addr) == 1 && secs == CONN_BLOCK_S) {
+        if (strcmp(ip, who) == 0) {   // the page would lock itself out
+            return httpd_resp_send_err(req, HTTPD_400_BAD_REQUEST, "Not your own address");
+        }
+        conn_list_block(ip, secs);
+        closed = conn_list_kick_ip(ip);
+        ESP_LOGI(TAG, "Clients: %s blocked %s for %u s (%u web connection(s) closed)", who, ip, secs, closed);
+        closed = 1;   // the block itself is the action, even with nothing open
+    } else if (sscanf(body, " { \"unblock\" : \"%15[0-9.]\" } %n", ip, &end) == 1 && body[end] == '\0' &&
+               inet_pton(AF_INET, ip, &addr) == 1) {
+        conn_list_block(ip, 0);
+        ESP_LOGI(TAG, "Clients: %s lifted the block of %s", who, ip);
+        closed = 1;
     } else if (sscanf(body, " { \"acc\" : %4d } %n", &fd, &end) == 1 && body[end] == '\0' && fd >= 0) {
         closed = acc_web_kick(fd) ? 1 : 0;
         ESP_LOGI(TAG, "Clients: %s disconnected an ACC Scope page viewer (%s)", who, closed ? "done" : "not found");

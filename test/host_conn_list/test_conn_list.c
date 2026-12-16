@@ -34,11 +34,11 @@ int main(void)
     assert(bind(listener, (struct sockaddr *)&addr, sizeof(addr)) == 0 && listen(listener, 16) == 0);
     assert(getsockname(listener, (struct sockaddr *)&addr, &len) == 0);
 
-    char json[1536], ip[16];
+    char json[1792], ip[16];
     conn_list_peer(-1, ip);
     assert(!strcmp(ip, "?"));
     assert(conn_list_json("10.0.0.2", NULL, json, sizeof(json)));
-    assert(!strcmp(json, "{\"you\":\"10.0.0.2\",\"list\":[],\"pages\":[]}"));
+    assert(!strcmp(json, "{\"you\":\"10.0.0.2\",\"list\":[],\"pages\":[],\"blocked\":[]}"));
 
     int c1, c2;
     const int s1 = accept_pair(&c1), s2 = accept_pair(&c2);
@@ -79,9 +79,31 @@ int main(void)
     char want[512];
     snprintf(want, sizeof(want), "{\"you\":\"127.0.0.1\",\"list\":[{\"id\":%u,\"kind\":\"audio\",\"ip\":\"127.0.0.1\",\"s\":62},"
              "{\"id\":%u,\"kind\":\"rigctl\",\"ip\":\"127.0.0.1\",\"s\":61},{\"acc\":7,\"kind\":\"accpage\",\"ip\":\"10.0.0.9\"}],"
-             "\"pages\":[{\"ip\":\"192.168.1.21\",\"ago\":0}]}", a, r);   // the page quiet for 61.5 s is not listed
+             "\"pages\":[{\"ip\":\"192.168.1.21\",\"ago\":0}],\"blocked\":[]}", a, r);   // the page quiet for 61.5 s is not listed
     assert(!strcmp(json, want));
     assert(!conn_list_json("x", NULL, json, 40) && json[0] == '\0');   // too small: nothing half-written
+
+    // Blocks: a minute, listed with the seconds left; lifted, expired; a full table drops the one ending first
+    conn_list_block("10.0.0.5", 60);
+    assert(conn_list_blocked_s("10.0.0.5") == 60 && conn_list_blocked_s("10.0.0.6") == 0 && conn_list_blocked_s(NULL) == 0);
+    conn_list_test_now_ms += 20500;
+    assert(conn_list_blocked_s("10.0.0.5") == 40);
+    assert(conn_list_json("x", NULL, json, sizeof(json)) && strstr(json, "\"blocked\":[{\"ip\":\"10.0.0.5\",\"s\":40}]"));
+    conn_list_block("10.0.0.5", 60);   // again: renewed, still one entry
+    assert(conn_list_blocked_s("10.0.0.5") == 60);
+    conn_list_block("10.0.0.5", 0);
+    assert(conn_list_blocked_s("10.0.0.5") == 0);
+    for (int i = 0; i < CONN_BLOCKS_MAX; ++i) {
+        char who[16];
+        snprintf(who, sizeof(who), "10.0.1.%d", i);
+        conn_list_block(who, 10 + i);
+    }
+    conn_list_block("10.0.2.1", 60);
+    assert(conn_list_blocked_s("10.0.1.0") == 0 && conn_list_blocked_s("10.0.1.1") == 11 && conn_list_blocked_s("10.0.2.1") == 60);
+    conn_list_test_now_ms += 61000;
+    assert(conn_list_blocked_s("10.0.2.1") == 0);
+    assert(conn_list_json("x", NULL, json, sizeof(json)) && strstr(json, "\"blocked\":[]}"));
+    conn_list_test_now_ms -= 81500;
 
     // Disconnect by id: the program's end sees the connection closed, the board's end reads its end
     assert(conn_list_kick(r));

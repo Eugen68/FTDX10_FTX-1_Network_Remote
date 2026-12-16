@@ -72,6 +72,27 @@ const html = require('../page.cjs');
   assert.deepEqual(posts.map((p) => p.body), [{ ip: '10.8.0.6' }, { id: 4 }, { acc: 9 }]);
   assert.ok(posts.every((p) => p.hdr === 'ftx1'));   // the CSRF header the board checks
 
+  // Block 1 min: a web line goes by address with block 60, NET rigctl still by id, one's own never blocked;
+  // a blocked address is listed with Unblock
+  await page.check('#clientsBlock');
+  const post = async (row) => {
+    const before = posts.length;
+    await page.click(`#clientsTable tbody tr:nth-child(${row}) button`);
+    for (let i = 0; i < 50 && posts.length === before; ++i) await page.waitForTimeout(50);
+    return posts[posts.length - 1].body;
+  };
+  assert.deepEqual(await post(2), { ip: '10.8.0.6', block: 60 });
+  await page.waitForFunction(() => /blocked for 1 min: 10\.8\.0\.6/.test(document.getElementById('clientsInfo').textContent));
+  assert.deepEqual(await post(4), { ip: '10.8.0.6', block: 60 });   // TX session: its address
+  assert.deepEqual(await post(5), { id: 5 });                       // NET rigctl: not a web connection
+  page.once('dialog', (d) => d.accept());
+  assert.deepEqual(await post(3), { id: 3 });                       // own audio: disconnect only
+  list = { ...list, blocked: [{ ip: '10.8.0.6', s: 42 }] };
+  await page.waitForFunction(() => /Blocked10\.8\.0\.642 s leftUnblock/.test(document.querySelector('#clientsTable tbody').textContent),
+                             null, { timeout: 5000 });
+  assert.deepEqual(await post(7), { unblock: '10.8.0.6' });
+  await page.waitForFunction(() => /Unblocked: 10\.8\.0\.6/.test(document.getElementById('clientsInfo').textContent));
+
   // Nobody connected; and the list refreshes while the tab is open
   list = { you: '192.168.1.10', list: [], pages: [] };
   await page.waitForFunction(() => /Nobody connected/.test(document.querySelector('#clientsTable tbody').textContent),

@@ -410,9 +410,12 @@ netForm.addEventListener('submit', async (e) => {
 netRestart.addEventListener('click', () => document.getElementById('btnReboot').click());
 
 // ---- Clients: who is connected to the board (GET /clients), and disconnecting one (POST /clients). Anyone logged
-// in to the page may disconnect (the owner's decision, 2026-12-15); nothing is blocked, a client may come back.
+// in to the page may disconnect (the owner's decision, 2026-12-15); with "Block 1 min" the board also refuses the page
+// to that address for a minute (owner, 2026-12-16), e.g. a laptop left asleep with the page open.
 const clientsBody = document.querySelector('#clientsTable tbody');
 const clientsInfo = document.getElementById('clientsInfo');
+const clientsBlock = document.getElementById('clientsBlock');
+const CLIENT_WEB_KINDS = ['audio', 'tx', 'scope'];   // closed by address (a page's line); others go by id
 const CLIENT_KINDS = {
   audio: 'Audio stream', tx: 'TX session', scope: 'ACC scope (this page)', rigctl: 'NET rigctl',
   yaesu: 'Yaesu CAT', accpage: 'ACC Scope page (http)',
@@ -424,7 +427,7 @@ function clientsDuration(s) {
   return h ? `${h} h ${String(m).padStart(2, '0')} min` : `${m} min`;
 }
 
-function clientsRow(label, ip, time, you, kick) {
+function clientsRow(label, ip, time, you, kick, ipKick, action = 'Disconnect') {
   const tr = document.createElement('tr');
   if (you) tr.classList.add('clients-you');
   [label, ip + (you ? ' (you)' : ''), time].forEach((t) => {
@@ -435,8 +438,12 @@ function clientsRow(label, ip, time, you, kick) {
   const td = document.createElement('td');
   const b = document.createElement('button');
   b.type = 'button';
-  b.textContent = 'Disconnect';
-  b.addEventListener('click', () => clientsKick(kick, you, label + ' ' + ip));
+  b.textContent = action;
+  b.addEventListener('click', () => {
+    // Block 1 min: by address (never one's own), which also closes that address's web connections
+    const block = action === 'Disconnect' && clientsBlock.checked && ipKick && !you;
+    clientsKick(block ? { ip, block: 60 } : kick, you, label + ' ' + ip, block);
+  });
   td.append(b);
   tr.append(td);
   return tr;
@@ -449,10 +456,13 @@ async function clientsLoad() {
     const d = await res.json();
     const rows = [];
     (d.pages || []).forEach((p) => rows.push(clientsRow('Page (browser)', p.ip, p.ago < 2 ? 'now' : p.ago + ' s ago',
-                                                         p.ip === d.you, { ip: p.ip })));
+                                                         p.ip === d.you, { ip: p.ip }, true)));
     (d.list || []).forEach((c) => rows.push(clientsRow(CLIENT_KINDS[c.kind] || c.kind, c.ip,
                                                        c.s === undefined ? '' : clientsDuration(c.s), c.ip === d.you,
-                                                       c.kind === 'accpage' ? { acc: c.acc } : { id: c.id })));
+                                                       c.kind === 'accpage' ? { acc: c.acc } : { id: c.id },
+                                                       CLIENT_WEB_KINDS.includes(c.kind))));
+    (d.blocked || []).forEach((b) => rows.push(clientsRow('Blocked', b.ip, b.s + ' s left', b.ip === d.you,
+                                                          { unblock: b.ip }, false, 'Unblock')));
     if (!rows.length) {
       const tr = document.createElement('tr');
       const td = document.createElement('td');
@@ -467,15 +477,17 @@ async function clientsLoad() {
   }
 }
 
-async function clientsKick(body, you, what) {
-  if (you && !confirm('This is your own connection (' + what + '). Disconnect it?')) return;
+async function clientsKick(body, you, what, block) {
+  if (you && body.unblock === undefined && !confirm('This is your own connection (' + what + '). Disconnect it?')) return;
   try {
     const res = await fetch('/clients', { method: 'POST', headers: CAT_POST_HEADERS, body: JSON.stringify(body) });
     if (!res.ok) throw new Error('HTTP ' + res.status);
     const d = await res.json();
-    clientsInfo.textContent = d.closed ? `Disconnected: ${what}` : `Nothing to disconnect for ${what}`;
+    clientsInfo.textContent = body.unblock !== undefined ? `Unblocked: ${body.unblock}`
+      : block ? `Disconnected and blocked for 1 min: ${body.ip}`
+      : d.closed ? `Disconnected: ${what}` : `Nothing to disconnect for ${what}`;
   } catch (e) {
-    clientsInfo.textContent = 'Not disconnected: no answer from the board';
+    clientsInfo.textContent = 'Not done: no answer from the board';
   }
   setTimeout(clientsLoad, 500);
 }
