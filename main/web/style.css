@@ -1355,6 +1355,8 @@
   }
   /* Hold to talk: green = keying (wait), red = on the air (speak), orange = the release tail (the last words go out) */
   #txPanel #txPtt.is-keying:not(.is-transmitting) { background: #15803d; border-color: #22c55e; color: #fff; }
+  #txPanel #txPtt.is-transmitting.is-low { color: #fde047; }
+  #txPanel #txPtt.is-stopped { border-color: #f59e0b; color: #fbbf24; }
   #txPanel #txPtt.is-ending, #txPanel #txPtt.is-ending.is-transmitting { background: #d97706; border-color: #f59e0b; color: #111827; }
   /* Settings dialog (settings.js) */
   .settings-dlg { width: min(640px, calc(100vw - 32px)); max-height: calc(100vh - 48px); max-height: calc(100dvh - 48px); padding: 0; margin: auto;
