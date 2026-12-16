@@ -44,6 +44,28 @@ int main(void)
     const int s1 = accept_pair(&c1), s2 = accept_pair(&c2);
     conn_list_peer(s1, ip);
     assert(!strcmp(ip, "127.0.0.1"));
+    // The board's web server is an IPv6 socket: an IPv4 browser is ::ffff:a.b.c.d, listed as a.b.c.d
+    const int l6 = socket(AF_INET6, SOCK_STREAM, 0);
+    if (l6 < 0) {
+        printf("  (no IPv6 on this host: the IPv4-mapped peer is not checked)\n");
+    } else {
+        const int off = 0;
+        assert(setsockopt(l6, IPPROTO_IPV6, IPV6_V6ONLY, &off, sizeof(off)) == 0);
+        struct sockaddr_in6 a6 = {.sin6_family = AF_INET6, .sin6_addr = in6addr_any};
+        socklen_t l6len = sizeof(a6);
+        assert(bind(l6, (struct sockaddr *)&a6, sizeof(a6)) == 0 && listen(l6, 1) == 0);
+        assert(getsockname(l6, (struct sockaddr *)&a6, &l6len) == 0);
+        struct sockaddr_in to = {.sin_family = AF_INET, .sin_port = a6.sin6_port, .sin_addr.s_addr = htonl(INADDR_LOOPBACK)};
+        const int c6 = socket(AF_INET, SOCK_STREAM, 0);
+        assert(connect(c6, (struct sockaddr *)&to, sizeof(to)) == 0);
+        const int s6 = accept(l6, NULL, NULL);
+        assert(s6 >= 0);
+        conn_list_peer(s6, ip);
+        assert(!strcmp(ip, "127.0.0.1"));
+        close(s6);
+        close(c6);
+        close(l6);
+    }
     conn_list_test_now_ms = 1000;
     const uint32_t a = conn_list_add(CONN_AUDIO, s1);
     conn_list_test_now_ms = 2000;

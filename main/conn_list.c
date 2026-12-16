@@ -59,12 +59,21 @@ static const char *const KIND_NAMES[CONN_KINDS] = {"audio", "tx", "scope", "rigc
 
 void conn_list_peer(int fd, char ip[16])
 {
-    struct sockaddr_in a;
-    socklen_t len = sizeof(a);
-    if (fd < 0 || getpeername(fd, (struct sockaddr *)&a, &len) != 0 || a.sin_family != AF_INET ||
-        !inet_ntop(AF_INET, &a.sin_addr, ip, 16)) {
-        strcpy(ip, "?");
+    // The web server listens on IPv6 (LWIP_IPV6), so an IPv4 browser arrives as ::ffff:a.b.c.d: show and compare it
+    // as a.b.c.d, as rigctld / Yaesu CAT (IPv4 sockets) see the same client
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    strcpy(ip, "?");
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&ss, &len) != 0) return;
+    const void *v4 = NULL;
+    if (ss.ss_family == AF_INET) {
+        v4 = &((const struct sockaddr_in *)&ss)->sin_addr;
+    } else if (ss.ss_family == AF_INET6) {
+        static const uint8_t mapped[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xff};
+        const uint8_t *a6 = (const uint8_t *)&((const struct sockaddr_in6 *)&ss)->sin6_addr;
+        if (memcmp(a6, mapped, sizeof(mapped)) == 0) v4 = a6 + 12;
     }
+    if (!v4 || !inet_ntop(AF_INET, v4, ip, 16)) strcpy(ip, "?");
 }
 
 uint32_t conn_list_add(conn_kind_t kind, int fd)
