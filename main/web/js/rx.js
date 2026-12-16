@@ -383,9 +383,7 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 
 // One browser gets the board's audio at a time. PLAY asks for it with take=1 and gets it even from another address
 // (a laptop left asleep with the page open); the automatic reconnects never take it. While another address has it,
-// the button offers TAKE AUDIO.
-let streamTake = false;
-let streamBusy = false;
+// the button offers TAKE AUDIO (streamTake, streamBusy: audio.js).
 function streamBusyShow(text) {
   streamBusy = !!text;
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
@@ -665,7 +663,7 @@ function scheduleReconnect() {
       if (window.audioDiag && !rxDiagCarry) rxDiagCarry = window.audioDiag;
       start();
     }
-  }, 500);
+  }, streamBusy ? 2000 : 500);   // another browser has the audio: only check now and then whether it is free
 }
 
 function stop() {

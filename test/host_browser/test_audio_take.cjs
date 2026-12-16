@@ -14,6 +14,7 @@ const html = require('../page.cjs');
   page.on('pageerror', e => errors.push(e.message));
   let holder = 'other';
   const asks = [];
+  let scopeAsks = 0;
   await page.route('**/*', route => {
     const url = new URL(route.request().url());
     if (url.pathname === '/') return route.fulfill({ status: 200, contentType: 'text/html; charset=utf-8', body: html });
@@ -28,28 +29,45 @@ const html = require('../page.cjs');
       return route.fulfill({ status: 200, contentType: 'application/octet-stream',
         headers: { 'X-Sample-Rate': '16000', 'X-Channels': '1', 'X-Bytes-Per-Sample': '2' }, body: Buffer.alloc(0) });
     }
-    if (url.pathname.endsWith('.wasm') || url.pathname === '/scope.bin' || url.pathname === '/stream.wav') return route.fulfill({ status: 404, body: '' });
+    if (url.pathname === '/scope.bin') { scopeAsks++; return route.fulfill({ status: 404, body: '' }); }
+    if (url.pathname.endsWith('.wasm') || url.pathname === '/stream.wav') return route.fulfill({ status: 404, body: '' });
     return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
   });
   await page.goto('http://localhost/');
   const btn = () => page.textContent('#btnPlay');
+
+  // An FTDX10 page: its ACC scope stream runs (and retries)
+  await page.evaluate(() => { accAvailable = () => true; wfSourceSel.value = 'auto'; });
+  for (let i = 0; i < 60 && !scopeAsks; ++i) await page.waitForTimeout(50);
+  assert.ok(scopeAsks > 0, 'the ACC scope runs');
 
   // An automatic (re)connect while another address has the audio: no take, the button offers it
   await page.evaluate(() => start());
   await page.waitForFunction(() => document.getElementById('btnPlay').textContent === 'TAKE AUDIO', null, { timeout: 5000 });
   assert.match(await page.getAttribute('#btnPlay', 'title'), /192\.168\.55\.178/);
   const before = asks.length;
+  // Meanwhile this page's ACC scope pauses, and says so
+  await page.waitForTimeout(1500);
+  const scopeBusy = scopeAsks;
+  await page.waitForTimeout(3000);
+  assert.ok(scopeAsks <= scopeBusy + 1, 'no ACC scope stream while another browser has the audio');
+  assert.match(await page.textContent('#accInfo'), /paused: the audio is in another browser/);
+  assert.ok(asks.length - before <= 3, 'while busy the page asks for the audio only every 2 s');
   assert.ok(before >= 1 && asks.every(t => !t), 'the reconnects never take the audio');
 
   // The click takes it: take=1 until the audio comes, then plain reconnects again
+  const clickAt = asks.length;
   await page.click('#btnPlay');
   await page.waitForFunction(() => document.getElementById('btnPlay').textContent === 'PLAY OFF' &&
     document.getElementById('scopeRateText').textContent.includes('1ch'), null, { timeout: 5000 });
-  assert.equal(asks[before], true, 'TAKE AUDIO asks with take=1');
+  assert.equal(asks[clickAt], true, 'TAKE AUDIO asks with take=1');
   const got = asks.lastIndexOf(true);
   await new Promise(r => setTimeout(r, 1500));   // the empty test stream ends: a few reconnects
   assert.ok(asks.length > got + 1 && asks.slice(got + 1).every(t => !t), 'reconnects after the take are plain');
   assert.equal(await page.getAttribute('#btnPlay', 'title'), '');
+  const scopeTaken = scopeAsks;
+  for (let i = 0; i < 60 && scopeAsks === scopeTaken; ++i) await page.waitForTimeout(50);
+  assert.ok(scopeAsks > scopeTaken, 'the ACC scope resumes with the audio');
 
   // PLAY OFF, then PLAY ON: the operator's PLAY asks with take=1
   await page.click('#btnPlay');

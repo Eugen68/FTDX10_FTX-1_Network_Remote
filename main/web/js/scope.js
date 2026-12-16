@@ -23,8 +23,10 @@ function accAvailable() { return document.body.classList.contains('has-acc'); }
 // On a computer the stream stays open while the page is hidden: Chrome on Windows reports the page hidden as soon
 // as another window covers it, and reopening the stream waits while we transmit (txNetworkQuiet), so the
 // waterfall stood still for up to a whole frame after returning. Phones (BG_AUDIO) still close it in the background.
+// While another browser has taken the audio (TAKE AUDIO here), this page's ACC scope pauses too: a page left open on
+// another computer would otherwise keep the board sending it the spectrum (about 22 KB/s) for nobody.
 function accWanted() {
-  return !rebooting && accAvailable() && wfSourceSel.value !== 'audio' &&
+  return !rebooting && accAvailable() && wfSourceSel.value !== 'audio' && !streamBusy &&
     (!BG_AUDIO || document.visibilityState === 'visible');
 }
 function accFresh() { return accState.row && performance.now() - accState.lastMs < 2000; }
@@ -183,6 +185,7 @@ function accManage() {
     accState.ctrl = null;
   }
   if (!accAvailable()) document.getElementById('accInfo').textContent = '';
+  else if (streamBusy) document.getElementById('accInfo').textContent = 'paused: the audio is in another browser';
 }
 setInterval(accManage, 1000);
 document.addEventListener('visibilitychange', accManage);

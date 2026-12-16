@@ -136,6 +136,8 @@ const CATCHUP_EXIT = 0.02;   // seconds above the target where catching up stops
 // LAT.drop: seconds beyond the target; later than this, a block is skipped
 
 let abort = null;
+let streamTake = false;   // the next audio request takes the stream from another address (rx.js)
+let streamBusy = false;   // another address has the audio: TAKE AUDIO, and this page's ACC scope pauses (scope.js)
 let ctx = null;
 let scopeAnalysers = [null, null]; // [MAIN(left), SUB(right)]
 let speakerGains = [null, null];   // per-channel speaker gain nodes (mute switches)
