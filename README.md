@@ -539,6 +539,24 @@ link) and are kept in that browser:
   owner's decision of 2026-12-04). They are saved on the board and used from the next restart (**Restart the
   board now**). Not saved while transmitting (the page retries after the frame). Wi-Fi, passwords, remote TX, the
   TX and SWR limits, the host name and Yaesu CAT full access stay in the serial menu; the tab shows them.
+- **Clients:** who is connected to the board, refreshed every 3 s while the tab is open: the pages (browsers) that
+  asked the board for something in the last 15 s, the audio stream, the TX session, the ACC scope stream, NET rigctl and
+  Yaesu CAT clients and the ACC Scope page's viewers, each with its IP address and how long it has been
+  connected; your own address is marked *(you)*. **Disconnect** closes that connection (anyone logged in may, the
+  owner's decision of 2026-12-15; for your own, the page asks first). On a page's line it closes that browser's
+  audio stream, TX session and scope stream. The usual safety applies: a TX session that ends releases TX, and a
+  Yaesu CAT client with full access that keyed the radio gets TX0. A page or program may connect again on its
+  own, unless **Block 1 min** is ticked: Disconnect then also refuses the web page (and its audio, TX and scope) to
+  that address for a minute, e.g. a laptop left asleep with the page open. The blocked address is listed with the
+  seconds left and an **Unblock** button; your own address cannot be blocked, and NET rigctl / Yaesu CAT clients
+  are only disconnected. To keep someone out for good, change the web password, or the allowed client IPv4 for NET
+  rigctl / Yaesu CAT.
+  The board streams audio to one browser at a time. When the address that has the stream asks for it again (the
+  browser reloaded, or gave up a stalled stream and reconnects while the board still feeds the old one), the
+  board closes the old stream and the page's next try, half a second later, gets the audio. When another address
+  has it (e.g. a laptop left asleep with the page open), the page's automatic reconnects only wait and **PLAY**
+  shows **TAKE AUDIO** (its tooltip names that address); a click on it, or on PLAY ON, moves the audio to this
+  browser. The other page then waits too and does not take it back on its own.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON. **Last restart** says why the board last started: power-on or the EN pin (also the USB-serial
@@ -654,6 +672,8 @@ All of them require Basic authentication (see "Security notes" below).
 | `GET /netcfg` | The network settings the Settings → Network tab can change, and the serial-menu-only ones for display (never a password) |
 | `POST /netcfg` | Change them: JSON with `pass` (the TX password, checked by the board) and any of `rigctl_on`, `rigctl_port`, `rigctl_trace`, `allowed_ip`, `yaesu_on`, `yaesu_port`, `yaesu_trace`, `cat_console`, `log_udp_ip`, `log_udp_port`, `acc_web_on`, `acc_web_port`; saved, used from the next restart. 400 on an invalid value, 403 with a wrong TX password, 503 while transmitting (`X-Requested-With: ftx1` required) |
 | `POST /log/edit?o=…&c=…` | Replace that QSO with the one in the body (the same JSON as `POST /log`); with `&del=1` and an empty body, delete it. 409 if the record changed since `/log.json`, 403 with TX disabled, 503 while transmitting (`X-Requested-With: ftx1` required) |
+| `GET /clients` | Who is connected (JSON): `you` (the asker's IPv4), `list` (`id`, `kind`: `audio`, `tx`, `scope`, `rigctl`, `yaesu`, or `accpage` with `acc` instead of `id`; `ip`; `s`, seconds connected) `pages` (`ip`, `ago`, seconds since its last request; the last 15 s) and `blocked` (`ip`, `s`, seconds left) |
+| `POST /clients` | Disconnect: JSON `{"id":N}` one connection, `{"ip":"a.b.c.d"}` that address's audio, TX and scope connections, `{"acc":N}` an ACC Scope page viewer; `{"ip":"a.b.c.d","block":60}` also refuses the page to that address for a minute (not the asker's own: 400), `{"unblock":"a.b.c.d"}` lifts it. Answers `{"closed":n}` (`X-Requested-With: ftx1` required) |
 | `POST /reboot` | Reboot the ESP32-S3 (JSON, `X-Requested-With: ftx1` required) |
 | `/stream.pcm` | Raw PCM (little endian). The format is reported in the `X-Sample-Rate` / `X-Channels` / `X-Bytes-Per-Sample` headers |
 | `/stream.wav` | With a WAV header (indefinite length). For external players |
