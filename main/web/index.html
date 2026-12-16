@@ -62,6 +62,7 @@
       <button type="button" role="tab" data-tab="tx">TX / mic</button>
       <button type="button" role="tab" data-tab="cw">TX / CW</button>
       <button type="button" role="tab" data-tab="network">Network</button>
+      <button type="button" role="tab" data-tab="clients" title="Who is connected to the board, and disconnecting one">Clients</button>
       <button type="button" role="tab" data-tab="about">About</button>
     </div>
     <div class="settings-pane" data-pane="page" role="tabpanel">
@@ -157,6 +158,18 @@
         <output id="netInfo" class="settings-note" role="status"></output>
       </form>
       <p class="settings-note" id="netSerialOnly"></p>
+    </div>
+    <div class="settings-pane" data-pane="clients" role="tabpanel" hidden>
+      <table id="clientsTable" class="clients-table">
+        <thead><tr><th>Connection</th><th>IP</th><th>Time</th><th></th></tr></thead>
+        <tbody></tbody>
+      </table>
+      <label class="clients-block"><input type="checkbox" id="clientsBlock"> Block 1 min: Disconnect also keeps
+        that address off the page for a minute</label>
+      <output id="clientsInfo" class="settings-note" role="status"></output>
+      <p class="settings-note">Disconnect closes the connection: a page or program may connect again on its own,
+        unless <em>Block 1 min</em> is ticked (web page only, not your own address). On a page's line it closes that
+        browser's audio, TX session and scope. To keep someone out for good, change the web password (serial menu).</p>
     </div>
     <div class="settings-pane" data-pane="about" role="tabpanel" hidden>
       <dl id="settingsAbout" class="settings-about"></dl>

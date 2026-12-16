@@ -7,6 +7,7 @@
 #include "acc_scope.h"
 #include "app_config.h"
 #include "build_info.h"
+#include "conn_list.h"
 #include "esp_heap_caps.h"
 #include "esp_http_server.h"
 #include "esp_log.h"
@@ -40,6 +41,36 @@ static size_t ws_clients(int fds[ACC_WEB_CLIENTS])
         if (httpd_ws_get_fd_info(s_server, all[i]) == HTTPD_WS_CLIENT_WEBSOCKET) fds[n++] = all[i];
     }
     return n;
+}
+
+size_t acc_web_clients_json(char *out, size_t size)
+{
+    int fds[ACC_WEB_CLIENTS];
+    const size_t n = ws_clients(fds);
+    size_t len = 0;
+    if (size) out[0] = '\0';
+    for (size_t i = 0; i < n; ++i) {
+        char ip[16];
+        conn_list_peer(fds[i], ip);
+        const int w = snprintf(out + len, size - len, "%s{\"acc\":%d,\"kind\":\"accpage\",\"ip\":\"%s\"}",
+                               len ? "," : "", fds[i], ip);
+        if (w < 0 || (size_t)w >= size - len) {
+            out[len] = '\0';
+            break;
+        }
+        len += (size_t)w;
+    }
+    return len;
+}
+
+bool acc_web_kick(int fd)
+{
+    int fds[ACC_WEB_CLIENTS];
+    const size_t n = ws_clients(fds);
+    for (size_t i = 0; i < n; ++i) {
+        if (fds[i] == fd) return httpd_sess_trigger_close(s_server, fd) == ESP_OK;
+    }
+    return false;
 }
 
 /* On the server's task: the latest frame to every WebSocket. A client that cannot take it is closed. */
