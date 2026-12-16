@@ -244,6 +244,7 @@ static void print_config_summary(const app_config_t *cfg)
         " p) TX password      : %s\r\n"
         " m) TX limit         : %u s\r\n"
         " s) SWR limit        : %u.%u:1\r\n"
+        " e) TX heartbeat     : %u.%u s (TX stops when the page is silent this long)\r\n"
         " n) NET rigctl       : %s, TCP %u, IPv4: %s\r\n"
         " d) NET rigctl trace : %s\r\n"
         " y) Yaesu CAT (TCP)  : %s, TCP %u (same allowed IPv4)\r\n"
@@ -265,6 +266,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->tx_enabled ? "yes" : "no",
         cfg->tx_pass[0] ? masked_tx_pass : "(not set)", cfg->tx_max_seconds,
         cfg->swr_max / 10, cfg->swr_max % 10,
+        cfg->tx_heartbeat_ds / 10, cfg->tx_heartbeat_ds % 10,
         cfg->rigctl_enabled ? "on" : "off", cfg->rigctl_port,
         cfg->rigctl_ip[0] ? cfg->rigctl_ip : "any", cfg->rigctl_debug ? "on" : "off",
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
@@ -445,6 +447,23 @@ void console_menu_run(void)
                     }
                 }
                 console_write_str("-> Enter a limit from 1.5 to 3.0 with one decimal\r\n");
+                break;
+            }
+            case 'e': {
+                // Owner's decision (2026-12-16): more than 1.5 s for a mobile data link, whose stalls stopped TX.
+                // SWR protection and the TX time limit run on the board and are not affected.
+                char value[12] = {0};
+                console_write_str("TX heartbeat in seconds (1.5 to 4.0): ");
+                read_line(value, sizeof(value), false);
+                if (strlen(value) == 3 && value[0] >= '1' && value[0] <= '4' && value[1] == '.' &&
+                    value[2] >= '0' && value[2] <= '9') {
+                    const unsigned ds = (value[0] - '0') * 10 + (value[2] - '0');
+                    if (ds >= TX_HEARTBEAT_MIN_DS && ds <= TX_HEARTBEAT_MAX_DS) {
+                        cfg.tx_heartbeat_ds = ds;
+                        break;
+                    }
+                }
+                console_write_str("-> Enter a time from 1.5 to 4.0 seconds with one decimal\r\n");
                 break;
             }
             case 'd':

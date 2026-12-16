@@ -16,11 +16,12 @@
 #include "freertos/FreeRTOS.h"
 #include "freertos/semphr.h"
 #include "freertos/task.h"
+#include "app_config.h"
 #include "cat.h"
 #include "tx.h"
 #include "usb_audio.h"
 
-#define HEARTBEAT_US 1500000LL
+#define HEARTBEAT_US app_config_tx_heartbeat_us()   // 1.5 s, or up to 4 s from the serial menu (e)
 #define NTP_MAX_AGE_US 1800000000LL
 #define BROWSER_MAX_AGE_US 15000000LL
 #define MAX_CLOCK_CHANGE_US 80000LL

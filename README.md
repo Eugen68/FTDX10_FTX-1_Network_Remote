@@ -1301,7 +1301,7 @@ for remote PTT. The firmware waits for fresh
 CAT confirmation of the mode and the selected transmitter. Select USB modulation on the radio to use the test tones. The firmware leaves the modulation-source and transmit-gain menus under local control.
 
 The device releases PTT on button/key release, a closed connection, 1.5 seconds without the owner's
-heartbeat, the transmit time limit, loss of CAT or USB audio, high SWR, or missing or unexpected
+heartbeat (serial menu `e`, see below), the transmit time limit, loss of CAT or USB audio, high SWR, or missing or unexpected
 transmit status. While keyed, the firmware waits for a CAT poll's replies before issuing the next poll, up to 1.5 seconds on the FTX-1 or 300 ms on
 the FTDX10. Telemetry writes have a 1.2-second budget. A write timeout by itself
 does not indicate CAT loss, which is reported after three seconds without a valid reply.
@@ -1365,6 +1365,13 @@ The test tone defaults to −24 dBFS, with an adjustable range of −60 to −6 
 signal is bounded by the combined peak. Select DATA-USB with the radio's modulation source set to USB
 for the phase 2 bench test. The firmware preserves the radio's modulation source and input gain settings.
 Use a dummy load and minimum power.
+
+The serial menu option `e` sets the **TX heartbeat**: TX (voice, tones, CW and FT8) stops when the page has sent
+nothing for this long, 1.5 s by default, up to 4.0 s (one decimal). On a mobile data link the connection often stalls
+for more than 1.5 s, which stopped TX with "Heartbeat lost"; 2.5–3.0 s rides those stalls out. The longer it is, the
+longer the radio may go on transmitting after the link is really gone; SWR protection and the TX time limit run on
+the board, next to the radio, and are not affected (owner's decision, 2026-12-16). Settings → Network shows the
+value.
 
 The serial menu option `s` sets the SWR limit from 1.5:1 to 3.0:1 (default 3.0:1). While keyed, the
 device reads RM5 (power) and RM6 (SWR). When PO reaches 3 on its raw 0–255 scale, the device checks the

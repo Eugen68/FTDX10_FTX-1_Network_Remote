@@ -45,6 +45,11 @@ extern "C" {
 #define TX_SWR_MAX 30
 #define TX_MIN_SECONDS 10
 #define TX_MAX_SECONDS 600
+/* TX heartbeat: TX stops when the page has been silent this long, in tenths of a second. 1.5 s unless the owner
+ * sets more in the serial menu (e), up to 4 s for a mobile data link (owner's decision, 2026-12-16). */
+#define TX_HEARTBEAT_DEFAULT_DS 15
+#define TX_HEARTBEAT_MIN_DS 15
+#define TX_HEARTBEAT_MAX_DS 40
 
 /**
  * Application persistent runtime configuration stored in NVS.
@@ -79,6 +84,7 @@ typedef struct {
     uint16_t log_udp_port;
     unsigned tx_max_seconds;
     unsigned swr_max; // tenths of the SWR ratio
+    unsigned tx_heartbeat_ds; // TX heartbeat timeout, tenths of a second (TX_HEARTBEAT_MIN_DS..MAX_DS)
     char tx_pass[APP_CONFIG_PASS_MAX_LEN + 1];
     char hostname[APP_CONFIG_HOSTNAME_MAX_LEN + 1];   /* DHCP / mDNS host name, without ".local" */
 } app_config_t;
@@ -110,6 +116,8 @@ void app_config_get(app_config_t *cfg);
 
 /** Remote PTT requires the serial-menu setting and a configured TX secret. */
 bool app_config_tx_enabled(void);
+/** The TX heartbeat timeout in microseconds (1.5 s by default) */
+int64_t app_config_tx_heartbeat_us(void);
 bool app_config_rigctl_enabled(void);
 bool app_config_yaesu_enabled(void);
 /** Yaesu CAT full access: commands the server does not answer itself go to the radio as they are. */
