@@ -136,7 +136,9 @@ static void peer_key(httpd_req_t *req, uint8_t key[16], char *label, size_t labe
     } else if (ss.ss_family == AF_INET6) {
         const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&ss;
         memcpy(key, &a->sin6_addr, 16);
-        strlcpy(label, "ipv6", label_size);
+        char ip[16];
+        conn_list_peer(fd, ip);   // an IPv4 browser on the IPv6 listener (::ffff:a.b.c.d) is labelled a.b.c.d
+        strlcpy(label, strcmp(ip, "?") ? ip : "ipv6", label_size);
     }
 }
 
