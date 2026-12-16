@@ -569,7 +569,9 @@ link) and are kept in that browser:
   board closes the old stream and the page's next try, half a second later, gets the audio. When another address
   has it (e.g. a laptop left asleep with the page open), the page's automatic reconnects only wait and **PLAY**
   shows **TAKE AUDIO** (its tooltip names that address); a click on it, or on PLAY ON, moves the audio to this
-  browser. The other page then waits too and does not take it back on its own.
+  browser. The other page then waits too and does not take it back on its own; meanwhile it asks only every 2 s
+  and its ACC scope pauses ("paused: the audio is in another browser"), so the board does not keep sending the
+  spectrum to a page nobody uses.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON. **TX stops** lists the last 5 transmissions the board stopped, newest first: how long ago, what was
