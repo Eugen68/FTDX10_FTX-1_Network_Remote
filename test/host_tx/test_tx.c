@@ -67,6 +67,8 @@ const char *cat_voice_mode_error(bool starting) { return NULL; }
 const char *cat_data_mode_error(void) { return NULL; }
 
 bool app_config_tx_enabled(void) { return enabled; }
+static int64_t heartbeat_us = 1500000;   // the serial menu's TX heartbeat (e)
+int64_t app_config_tx_heartbeat_us(void) { return heartbeat_us; }
 void app_config_get(app_config_t *cfg) { *cfg = (app_config_t){.tx_max_seconds = tx_limit, .swr_max = 30}; }
 bool usb_audio_get_format(usb_audio_format_t *fmt) { return usb_available; }
 bool usb_audio_tx_available(void) { return output_available; }
@@ -175,6 +177,21 @@ int main(void)
     assert(tx_get_state().reason == mode_error);
     assert(on_writes == 0 && off_writes == 0);
     mode_error = NULL;
+
+    // A longer heartbeat from the serial menu (owner, 2026-12-16, mobile data): TX holds through 2.9 s without a
+    // message from the page and stops at 3 s, for the same reason
+    heartbeat_us = 3000000;
+    key();
+    g_now_us += 2900000;
+    watchdog_tick();
+    assert(off_writes == 0 && !tx_get_state().stopping && tx_get_state().phase == TX_KEYED);
+    g_now_us += 100000;
+    watchdog_tick();
+    assert(off_writes == 1 && tx_get_state().stopping);
+    confirm_rx();
+    assert(!strcmp(tx_get_state().reason, "Heartbeat lost"));
+    heartbeat_us = 1500000;
+    off_writes = on_writes = 0;
 
     key();
     tx_heartbeat(2);

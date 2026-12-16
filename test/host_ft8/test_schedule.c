@@ -6,6 +6,7 @@
 #define CONFIG_FT8_FTX1_AUDIO_LEAD_MS 20
 #define CONFIG_FT8_FTDX10_AUDIO_LEAD_MS 45
 #include "ft8_tx.c"
+int64_t app_config_tx_heartbeat_us(void) { return 1500000; }
 
 int64_t g_now_us = 1000000;
 static tx_state_t state = {.reason = ""};

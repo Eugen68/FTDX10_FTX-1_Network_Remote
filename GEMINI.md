@@ -20,6 +20,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
+   Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from
+   the serial menu (`e`, default 1.5 s), for mobile data links whose stalls stopped TX. Do not go beyond 4.0 s or
+   make it settable from the network.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
    Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.
@@ -58,7 +61,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
 - Build (ESP-IDF v6.1 shell): `idf.py build`
 - Host tests (bash + gcc, e.g. Linux, WSL or the Dev Container): `bash test/<name>/run.sh` for
   `host_cat`, `host_ft8`, `host_tx`, `host_tx_ws`, `host_rigctl`, `host_yaesu_cat`,
-  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_http_chunk`, `host_stream_fifo`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
+  `host_ui_prefs`, `host_acc`, `host_cw`, `host_hn`, `host_rtty`, `host_audio`, `host_calls`, `host_adpcm`, `host_http_chunk`, `host_stream_fifo`, `host_qso_log`, `host_log_udp`, `host_net_cfg`, `host_conn_list`, `host_ft8_js`, `host_cw_keyer`. Add or extend a host test for new logic.
 - Browser regression (Node + Playwright/Chromium): `bash test/host_browser/run.sh`.
 - CI (`.github/workflows/ci.yml`) runs all the host tests above and `idf.py build` on every pull request;
   a red CI blocks the merge. It needs no secrets.

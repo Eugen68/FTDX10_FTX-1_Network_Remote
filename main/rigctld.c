@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "rigctld.h"
+#include "conn_list.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -39,6 +40,7 @@ typedef struct {
     bool closing;
     bool discarding;
     char ip[INET_ADDRSTRLEN];
+    uint32_t conn;      // its entry in the page's Clients list
     char request[RIGCTL_LINE_SIZE];
 } client_t;
 
@@ -86,6 +88,7 @@ static void close_socket(int fd, bool discard)
 
 static void close_client(client_t *client, bool discard)
 {
+    conn_list_remove(client->conn);   // before close: a disconnect from the page never reaches a reused socket
     close_socket(client->fd, discard);
     *client = (client_t){.fd = -1};
     atomic_fetch_sub(&s_clients, 1);
@@ -130,6 +133,7 @@ static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool rest
             }
             clients[i].fd = fd;
             inet_ntop(AF_INET, &peer.sin_addr, clients[i].ip, sizeof(clients[i].ip));
+            clients[i].conn = conn_list_add(CONN_RIGCTL, fd);
             atomic_fetch_add(&s_clients, 1);
             atomic_fetch_add(&s_opened, 1);
             return;
