@@ -499,6 +499,19 @@ Wi-Fi, passwords and the TX settings cannot be changed from here. While the log 
 Each receiver card shows its frequency in the title, beside **VFO-A** / **VFO-B** (on the FTDX10, the VFO the MAIN
 card shows), so it stays in view on a phone when the large display is scrolled away.
 
+### LOCK (MAIN)
+
+**LOCK**, right after the frequency in the MAIN card's title, holds MAIN's frequency against accidental tuning from
+this page: while it is on (orange), the mouse wheel on the display, the dial and its ◀ ▶ arrows, the scope's step
+arrows, a click on the ACC scope / waterfall, RECENT and a click in the RTTY list no longer change it (the button
+flashes red instead). Two ways still work:
+- **BAND**: changes band and turns LOCK off.
+- **SET** (direct entry): tunes there and keeps LOCK on, also when the new frequency is in another band.
+
+LOCK belongs to this page only (it is not the radio's LOCK and is not saved): the radio's own knob, ZIN and the
+CAT programs (Log4OM, OmniRig) still tune, and SUB is not affected. On the FTDX10 it holds the VFO the MAIN card
+shows.
+
 ### Recent frequencies (RECENT)
 
 Right of the S-meter, **RECENT** lists the last 5 frequencies the receiver stayed on for at least 5 s, newest on

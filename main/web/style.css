@@ -984,6 +984,12 @@
   }
   .card-freq { margin: 0 auto 0 .8rem; color: #e2e8f0; font: 600 .85rem 'JetBrains Mono', monospace;
     font-variant-numeric: tabular-nums; letter-spacing: .02em; }
+  #cardFreqMain { margin-right: .5rem; }
+  .vfo-lock { margin-right: auto; background: #0f172a; border: 1px solid #334155; color: #94a3b8; border-radius: 3px;
+    padding: .08rem .4rem; font-size: .65rem; font-weight: bold; cursor: pointer; letter-spacing: .04em; }
+  .vfo-lock.is-on { background: #b45309; border-color: #f59e0b; color: #fff; }
+  .vfo-lock.is-refused { animation: vfo-lock-flash .45s ease-out; }
+  @keyframes vfo-lock-flash { 0%, 50% { background: #dc2626; border-color: #f87171; color: #fff; } }
   .card-title select {
     background: #0f172a;
     border: 1px solid #334155;

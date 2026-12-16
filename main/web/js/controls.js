@@ -605,7 +605,7 @@ document.getElementById('formFreqMain').addEventListener('submit', (e) => {
   e.preventDefault();
   const hz = parseFreqInput(freqMainInput.value);
   if (hz > 0) {
-    setFreq(panelB(), hz);
+    setFreq(panelB(), hz, 'set');   // SET goes through LOCK
     freqMainInput.value = '';
     freqMainInput.blur();
   }
