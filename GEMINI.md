@@ -20,6 +20,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
+   Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from
+   the serial menu (`e`, default 1.5 s), for mobile data links whose stalls stopped TX. Do not go beyond 4.0 s or
+   make it settable from the network.
 3. **CAT allow-list.** Every CAT command sent to the radio goes through the allow-list in
    `main/cat.c`. Do not add commands that could transmit, change menus (`EX`) or power (`PS`).
    Exception: allow only the model-specific AC tuner-start command through the web-only TUNE action; all other AC writes remain refused.

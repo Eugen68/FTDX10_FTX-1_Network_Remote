@@ -60,7 +60,9 @@ int main(void)
     char out[640];
     c = base();
     c.yaesu_full = true;
+    c.tx_heartbeat_ds = 30;
     assert(net_cfg_format(&c, out, sizeof(out)) > 0);
+    assert(strstr(out, "\"tx_heartbeat_x10\":30"));
     assert(strstr(out, "\"rigctl_port\":4532") && strstr(out, "\"acc_web_port\":8081") && strstr(out, "\"yaesu_full\":true"));
     assert(strstr(out, "\"hostname\":\"ftdx10-remote\"") && !strstr(out, "secret1"));
     assert(net_cfg_format(&c, out, 40) == -1);

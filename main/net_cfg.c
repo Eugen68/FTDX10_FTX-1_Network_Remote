@@ -152,11 +152,12 @@ int net_cfg_format(const app_config_t *cfg, char *out, size_t size)
         "\"yaesu_on\":%s,\"yaesu_port\":%u,\"yaesu_trace\":%s,\"cat_console\":%s,"
         "\"log_udp_ip\":\"%s\",\"log_udp_port\":%u,\"acc_web_on\":%s,\"acc_web_port\":%u,"
         "\"serial_only\":{\"hostname\":\"%s\",\"tx_enabled\":%s,\"tx_max_seconds\":%u,\"swr_max_x10\":%u,"
-        "\"yaesu_full\":%s}}",
+        "\"tx_heartbeat_x10\":%u,\"yaesu_full\":%s}}",
         cfg->rigctl_enabled ? "true" : "false", cfg->rigctl_port, cfg->rigctl_debug ? "true" : "false", cfg->rigctl_ip,
         cfg->yaesu_enabled ? "true" : "false", cfg->yaesu_port, cfg->yaesu_debug ? "true" : "false",
         cfg->cat_console ? "true" : "false", cfg->log_udp_ip, cfg->log_udp_port,
         cfg->acc_web_enabled ? "true" : "false", cfg->acc_web_port, cfg->hostname,
-        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max, cfg->yaesu_full ? "true" : "false");
+        cfg->tx_enabled ? "true" : "false", cfg->tx_max_seconds, cfg->swr_max,
+        cfg->tx_heartbeat_ds, cfg->yaesu_full ? "true" : "false");
     return n > 0 && (size_t)n < size ? n : -1;
 }

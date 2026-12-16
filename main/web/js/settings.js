@@ -374,6 +374,7 @@ async function netLoad() {
     document.getElementById('netSerialOnly').textContent =
       `Serial menu only: host name ${s.hostname || '?'}.local · remote TX ${s.tx_enabled ? 'on' : 'off'} · ` +
       `TX limit ${s.tx_max_seconds} s · SWR limit ${((s.swr_max_x10 || 0) / 10).toFixed(1)} · ` +
+      (s.tx_heartbeat_x10 ? `TX heartbeat ${(s.tx_heartbeat_x10 / 10).toFixed(1)} s · ` : '') +
       `Yaesu CAT full access ${s.yaesu_full ? 'ON' : 'off'} · Wi-Fi and passwords.`;
     netInfo.textContent = '';
   } catch (e) {

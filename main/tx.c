@@ -14,7 +14,7 @@
 #include "tx_voice.h"
 #include "cw_key.h"
 
-#define HEARTBEAT_US 1500000LL
+#define HEARTBEAT_US app_config_tx_heartbeat_us()   // 1.5 s, or up to 4 s from the serial menu (e)
 #define CONFIRM_US 1500000LL
 
 static SemaphoreHandle_t s_lock;
