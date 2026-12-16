@@ -68,6 +68,12 @@ static esp_err_t httpd_ws_send_frame(httpd_req_t *req, httpd_ws_frame_t *frame)
 static bool web_auth_ws_check(httpd_req_t *req) { return req != NULL; }
 static unsigned nodelay_calls;
 static void tcp_nodelay(httpd_req_t *req) { assert(req != NULL); ++nodelay_calls; }
+// The Clients list: an authorized TX session is listed until the session is freed
+enum { CONN_TX = 1 };
+static unsigned conn_listed;
+static int httpd_req_to_sockfd(httpd_req_t *req) { assert(req != NULL); return 5; }
+static uint32_t conn_list_add(int kind, int fd) { assert(kind == CONN_TX && fd == 5); ++conn_listed; return 40 + conn_listed; }
+static void conn_list_remove(uint32_t id) { assert(id > 40 && conn_listed > 0); --conn_listed; }
 static bool web_auth_tx_check(httpd_req_t *req, const char *pass)
 {
     (void)req;
@@ -221,8 +227,9 @@ int main(void)
     binary[0] = 3;
     binary[1] = 2;
     sending_binary = false;
+    assert(conn_listed == 1);   // listed in Settings -> Clients while authorized
     req.free_ctx(req.sess_ctx);
-    assert(released_owner == acquired_owner);
+    assert(released_owner == acquired_owner && conn_listed == 0);
     httpd_req_t ft8_req = {0};
     // TX power only over an authorized TX connection
     message = "{\"t\":\"power\",\"w\":50}";
@@ -250,6 +257,7 @@ int main(void)
     message = "{\"t\":\"power\",\"w\":50,\"on\":true}";
     assert(tx_ws_handler(&ft8_req) == ESP_FAIL && power_calls == 2);
     ft8_req.free_ctx(ft8_req.sess_ctx);
+    assert(conn_listed == 0);
     assert(nodelay_calls > 0);   // TCP_NODELAY once a session is authorized
     puts("WebSocket session and PTT refusal tests passed");
 }

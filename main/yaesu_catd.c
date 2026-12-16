@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: GPL-3.0-only */
 #include "yaesu_catd.h"
+#include "conn_list.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -49,6 +50,7 @@ typedef struct {
     yaesu_session_t session;
     cat_state_t reported;   // last state pushed with auto information
     char ip[INET_ADDRSTRLEN];
+    uint32_t conn;      // its entry in the page's Clients list
     bool serial;            // the COM port (serial menu o), not a TCP client: never closed
     unsigned pass_ticket;   // full access: a command at the radio; this client's next commands wait for it
     int64_t pass_deadline;
@@ -340,6 +342,7 @@ static void close_client(client_t *client, bool discard)
         return;
     }
     if (s_net_tx.keyed && s_net_tx.fd == client->fd) net_tx_off("the program that keyed it disconnected");
+    conn_list_remove(client->conn);   // before close: a disconnect from the page never reaches a reused socket
     if (discard) {
         const struct linger reset = {.l_onoff = 1, .l_linger = 0};
         setsockopt(client->fd, SOL_SOCKET, SO_LINGER, &reset, sizeof(reset));
@@ -385,6 +388,7 @@ static void accept_client(int listener, client_t clients[MAX_CLIENTS], bool rest
             }
             clients[i] = (client_t){.fd = fd};
             inet_ntop(AF_INET, &peer.sin_addr, clients[i].ip, sizeof(clients[i].ip));
+            clients[i].conn = conn_list_add(CONN_YAESU, fd);
             current_state(&clients[i].reported);
             atomic_fetch_add(&s_clients, 1);
             atomic_fetch_add(&s_opened, 1);

@@ -820,6 +820,42 @@ function muteReceptionForTx(muted) {
   bgAudio.muted = muted;
 }
 
+// The Hold to talk button counts down the TX time limit while our voice PTT is keyed, and after a stop the
+// operator did not ask for (time limit, heartbeat lost, SWR, connection lost…) it says why for a few seconds:
+// on a slow mobile link it was not clear what had ended the transmission.
+const PTT_LABEL = ptt.textContent;
+const PTT_LOW_S = 10;          // the last seconds are shown in yellow
+const PTT_STOP_SHOW_MS = 6000;
+let pttStopTimer = null, pttCounting = false;
+function pttShowCountdown(leftS) {
+  if (leftS === null) {
+    if (pttCounting) {
+      pttCounting = false;
+      ptt.classList.remove('is-low');
+      if (!pttStopTimer) ptt.textContent = PTT_LABEL;
+    }
+    return;
+  }
+  clearTimeout(pttStopTimer);
+  pttStopTimer = null;
+  ptt.classList.remove('is-stopped');
+  pttCounting = true;
+  ptt.textContent = `TX · ${leftS} s`;
+  ptt.classList.toggle('is-low', leftS <= PTT_LOW_S);
+}
+function pttShowStop(reason) {
+  pttCounting = false;
+  ptt.classList.remove('is-low');
+  ptt.classList.add('is-stopped');
+  ptt.textContent = `Stopped: ${reason}`;
+  clearTimeout(pttStopTimer);
+  pttStopTimer = setTimeout(() => {
+    pttStopTimer = null;
+    ptt.classList.remove('is-stopped');
+    if (!pttCounting) ptt.textContent = PTT_LABEL;
+  }, PTT_STOP_SHOW_MS);
+}
+
 function showTransmitState(onAir, txVfo) {
   if (onAir && ptt.classList.contains('is-keying')) {
     ptt.classList.remove('is-keying');
@@ -1041,9 +1077,15 @@ function txOpen(typed) {
       : `Clock: ${ft8Clock}`);
     showFt8Alc(ft8Armed && state.alc_valid ? state.alc_raw : null);
     const wasKeyedByUs = txKeyed && txOwnsKey;
+    const wasVoice = wasKeyedByUs && (txHeld || txKeyRequested);
     txKeyed = state.state === 'KEYED';
     txStopping = state.stopping === true;
     txOwnsKey = state.owner === true;
+    // Our voice PTT: the seconds left on the button; a stop we did not ask for: why
+    if (txKeyed && txOwnsKey && !txStopping && (txHeld || txKeyRequested)) pttShowCountdown(state.left_s);
+    else if (wasVoice && (txStopping || !txKeyed) && state.reason && state.reason !== 'PTT released') pttShowStop(state.reason);
+    else if (wasVoice && state.error) pttShowStop(state.error);
+    else pttShowCountdown(null);
     if (!txKeyed || !txOwnsKey || txStopping) pendingMicFrame = null;
     const receptionReady = state.rx_confirmed === true && state.rx_paused === false;
     muteReceptionForTx(state.on_air === true || (!receptionReady && (txKeyed || txStopping)));
@@ -1080,6 +1122,7 @@ function txOpen(typed) {
     cwkTxState(state);
   });
   socket.addEventListener('close', () => {
+    if (txKeyed && txOwnsKey && (txHeld || txKeyRequested)) pttShowStop('TX connection lost');
     clearPageInterval(txHeartbeat);
     txHeartbeat = null;
     txSocket = null;

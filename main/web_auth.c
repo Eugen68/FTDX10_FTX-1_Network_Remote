@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <string.h>
 #include <strings.h>
+#include "conn_list.h"
 #include "esp_log.h"
 #include "esp_timer.h"
 #include "lwip/sockets.h"
@@ -135,7 +136,9 @@ static void peer_key(httpd_req_t *req, uint8_t key[16], char *label, size_t labe
     } else if (ss.ss_family == AF_INET6) {
         const struct sockaddr_in6 *a = (const struct sockaddr_in6 *)&ss;
         memcpy(key, &a->sin6_addr, 16);
-        strlcpy(label, "ipv6", label_size);
+        char ip[16];
+        conn_list_peer(fd, ip);   // an IPv4 browser on the IPv6 listener (::ffff:a.b.c.d) is labelled a.b.c.d
+        strlcpy(label, strcmp(ip, "?") ? ip : "ipv6", label_size);
     }
 }
 
@@ -331,6 +334,17 @@ bool web_auth_check(httpd_req_t *req, web_auth_realm_t realm, bool state_changin
     peer_key(req, key, label, sizeof(label));
     const int64_t now = esp_timer_get_time();
 
+    const unsigned blocked_s = realm == WEB_AUTH_REALM_WEB ? conn_list_blocked_s(label) : 0;
+    if (blocked_s) {   // Settings -> Clients: Disconnect with "Block 1 min"
+        secure_zero(&cfg, sizeof(cfg));
+        char after[12];
+        snprintf(after, sizeof(after), "%u", blocked_s);
+        web_auth_set_common_headers(req);
+        httpd_resp_set_hdr(req, "Retry-After", after);
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return reject(req, "403 Forbidden", "Blocked for a while from Settings -> Clients");
+    }
+
     if (is_locked(s_locks, key, now)) {
         secure_zero(&cfg, sizeof(cfg));
         web_auth_set_common_headers(req);
@@ -354,6 +368,7 @@ bool web_auth_check(httpd_req_t *req, web_auth_realm_t realm, bool state_changin
         return reject(req, "401 Unauthorized", "Unauthorized");
     }
     clear_failures(s_locks, key, now);
+    if (realm == WEB_AUTH_REALM_WEB && label[0] >= '0' && label[0] <= '9') conn_list_seen(label);   // Clients list
 
     if (state_changing && !csrf_ok(req)) {
         ESP_LOGW(TAG, "Rejected a cross-site or incomplete state changing request from %s", label);

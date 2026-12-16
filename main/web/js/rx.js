@@ -381,6 +381,17 @@ window.addEventListener('pagehide', rxDiagSave);
 document.addEventListener('freeze', rxDiagSave);
 document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'hidden') rxDiagSave(); });
 
+// One browser gets the board's audio at a time. PLAY asks for it with take=1 and gets it even from another address
+// (a laptop left asleep with the page open); the automatic reconnects never take it. While another address has it,
+// the button offers TAKE AUDIO.
+let streamTake = false;
+let streamBusy = false;
+function streamBusyShow(text) {
+  streamBusy = !!text;
+  btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
+  btnPlay.title = streamBusy ? text + ': click to move the audio to this browser' : '';
+}
+
 async function start() {
   isUserStopped = false;
   if (txNetworkQuiet) {
@@ -399,20 +410,26 @@ async function start() {
       myAbort.abort();
     }
   }, 500);
-  btnPlay.textContent = 'PLAY OFF';
+  btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.classList.add('running');
   try {
     // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
     const compressed = streamCodecSel.value === 'adpcm';
     const mono = compressed && lastCatState?.dual_rx === false;
     const res = await fetch('/stream.pcm?rate=' + encodeURIComponent(streamRateSel.value) +
-      (compressed ? '&codec=adpcm' : '') + (mono ? '&ch=1' : ''), { signal: abort.signal, cache: 'no-store' });
+      (compressed ? '&codec=adpcm' : '') + (mono ? '&ch=1' : '') + (streamTake ? '&take=1' : ''),
+      { signal: abort.signal, cache: 'no-store' });
     if (!res.ok) {
+      const why = await res.text().catch(() => '');
       if (abort !== myAbort) return;
+      if (res.status === 503 && why.startsWith('Another client')) streamBusyShow(why);
+      else if (!why.startsWith('Replacing')) streamBusyShow('');
       if (!isUserStopped) scheduleReconnect();
       else stop();
       return;
     }
+    streamTake = false;
+    if (streamBusy) streamBusyShow('');
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
     const width = +res.headers.get('X-Bytes-Per-Sample');
@@ -653,6 +670,8 @@ function scheduleReconnect() {
 
 function stop() {
   isUserStopped = true;
+  streamTake = streamBusy = false;
+  btnPlay.title = '';
   rxDiagCarry = null;
   try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
@@ -670,7 +689,15 @@ function stop() {
   scopeRateIdle();
 }
 
-btnPlay.addEventListener('click', () => { if (abort) stop(); else start(); });
+btnPlay.addEventListener('click', () => {
+  if (streamBusy) {                       // another address has the audio: move it here
+    if (abort) abort.abort();             // the pending try, replaced by one that takes it
+    streamTake = true;
+    streamBusyShow('');
+    start();
+  } else if (abort) stop();
+  else { streamTake = true; start(); }
+});
 
 async function rebootStatus() {
   const res = await fetch('/status', { cache: 'no-store', signal: AbortSignal.timeout(3000) });
