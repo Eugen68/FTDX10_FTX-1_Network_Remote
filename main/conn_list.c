@@ -51,8 +51,14 @@ typedef struct {
     int64_t seen_ms;
 } page_t;
 
+typedef struct {
+    char ip[16];      // "": free
+    int64_t until_ms;
+} block_t;
+
 static conn_t s_conns[CONN_LIST_MAX];
 static page_t s_pages[CONN_PAGES_MAX];
+static block_t s_blocks[CONN_BLOCKS_MAX];
 static uint32_t s_next_id;
 
 static const char *const KIND_NAMES[CONN_KINDS] = {"audio", "tx", "scope", "rigctl", "yaesu"};
@@ -153,6 +159,47 @@ unsigned conn_list_kick_ip(const char *ip)
     return n;
 }
 
+void conn_list_block(const char *ip, unsigned seconds)
+{
+    if (!ip || !ip[0] || strlen(ip) > 15) return;
+    const int64_t now = now_ms();
+    lock();
+    block_t *slot = NULL;
+    for (size_t i = 0; i < CONN_BLOCKS_MAX && !slot; ++i) {
+        if (s_blocks[i].ip[0] && strcmp(s_blocks[i].ip, ip) == 0) slot = &s_blocks[i];
+    }
+    for (size_t i = 0; i < CONN_BLOCKS_MAX && !slot && seconds; ++i) {
+        if (!s_blocks[i].ip[0] || s_blocks[i].until_ms <= now) slot = &s_blocks[i];
+    }
+    if (!slot && seconds) {   // all taken: the one ending first
+        slot = &s_blocks[0];
+        for (size_t i = 1; i < CONN_BLOCKS_MAX; ++i) {
+            if (s_blocks[i].until_ms < slot->until_ms) slot = &s_blocks[i];
+        }
+    }
+    if (seconds) {
+        strcpy(slot->ip, ip);
+        slot->until_ms = now + (int64_t)seconds * 1000;
+    } else if (slot) {
+        slot->ip[0] = '\0';
+    }
+    unlock();
+}
+
+unsigned conn_list_blocked_s(const char *ip)
+{
+    if (!ip || !ip[0]) return 0;
+    const int64_t now = now_ms();
+    unsigned left = 0;
+    lock();
+    for (size_t i = 0; i < CONN_BLOCKS_MAX; ++i) {
+        const block_t *b = &s_blocks[i];
+        if (b->ip[0] && b->until_ms > now && strcmp(b->ip, ip) == 0) left = (unsigned)((b->until_ms - now + 999) / 1000);
+    }
+    unlock();
+    return left;
+}
+
 size_t conn_list_json(const char *you, const char *extra, char *out, size_t size)
 {
     const int64_t now = now_ms();
@@ -176,6 +223,14 @@ size_t conn_list_json(const char *you, const char *extra, char *out, size_t size
         const page_t *p = &s_pages[i];
         if (!p->ip[0] || now - p->seen_ms > CONN_PAGE_SEEN_MS) continue;
         PUT("%s{\"ip\":\"%s\",\"ago\":%lld}", first ? "" : ",", p->ip, (long long)((now - p->seen_ms) / 1000));
+        first = false;
+    }
+    PUT("],\"blocked\":[");
+    first = true;
+    for (size_t i = 0; i < CONN_BLOCKS_MAX; ++i) {
+        const block_t *b = &s_blocks[i];
+        if (!b->ip[0] || b->until_ms <= now) continue;
+        PUT("%s{\"ip\":\"%s\",\"s\":%lld}", first ? "" : ",", b->ip, (long long)((b->until_ms - now + 999) / 1000));
         first = false;
     }
     unlock();

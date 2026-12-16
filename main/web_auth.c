@@ -334,6 +334,17 @@ bool web_auth_check(httpd_req_t *req, web_auth_realm_t realm, bool state_changin
     peer_key(req, key, label, sizeof(label));
     const int64_t now = esp_timer_get_time();
 
+    const unsigned blocked_s = realm == WEB_AUTH_REALM_WEB ? conn_list_blocked_s(label) : 0;
+    if (blocked_s) {   // Settings -> Clients: Disconnect with "Block 1 min"
+        secure_zero(&cfg, sizeof(cfg));
+        char after[12];
+        snprintf(after, sizeof(after), "%u", blocked_s);
+        web_auth_set_common_headers(req);
+        httpd_resp_set_hdr(req, "Retry-After", after);
+        httpd_resp_set_hdr(req, "Connection", "close");
+        return reject(req, "403 Forbidden", "Blocked for a while from Settings -> Clients");
+    }
+
     if (is_locked(s_locks, key, now)) {
         secure_zero(&cfg, sizeof(cfg));
         web_auth_set_common_headers(req);

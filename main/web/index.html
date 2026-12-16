@@ -164,10 +164,12 @@
         <thead><tr><th>Connection</th><th>IP</th><th>Time</th><th></th></tr></thead>
         <tbody></tbody>
       </table>
+      <label class="clients-block"><input type="checkbox" id="clientsBlock"> Block 1 min: Disconnect also keeps
+        that address off the page for a minute</label>
       <output id="clientsInfo" class="settings-note" role="status"></output>
-      <p class="settings-note">Disconnect closes the connection; it does not block the address: a page or program
-        may connect again on its own. On a page's line it closes that browser's audio, TX session and scope.
-        To keep someone out, change the web password (serial menu).</p>
+      <p class="settings-note">Disconnect closes the connection: a page or program may connect again on its own,
+        unless <em>Block 1 min</em> is ticked (web page only, not your own address). On a page's line it closes that
+        browser's audio, TX session and scope. To keep someone out for good, change the web password (serial menu).</p>
     </div>
     <div class="settings-pane" data-pane="about" role="tabpanel" hidden>
       <dl id="settingsAbout" class="settings-about"></dl>
