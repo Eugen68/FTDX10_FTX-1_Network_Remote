@@ -79,6 +79,7 @@
 // A link stuck that long ends the stream (as the 5 s send timeout did before audio was skipped): the page then
 // reconnects, also from a new mobile or VPN address
 #define STREAM_STUCK_END_US  (4 * 1000 * 1000)
+#define STREAM_REPLACE_WAIT_MS 1500   // how long a request that ends the old stream waits for it to finish
 #define STREAM_TAKE_HOLD_US  (5 * 1000 * 1000)   // after a PLAY took the stream over, the old holder cannot grab it back
 // The same rule for the board's own buffer: when a send has blocked (the board's Wi-Fi link stalled) and more than
 // this has gathered, only the last STREAM_FIFO_KEEP_MS is kept. Measured on 4G: the buffer reached 1.3 s, all of
@@ -773,11 +774,12 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
     }
     bool expected = false;
     if (!atomic_compare_exchange_strong(&s_stream_active, &expected, true)) {
-        httpd_resp_set_status(req, "503 Service Unavailable");
-        // The same address asks again: its browser gave up the old stream (a reload, a stall it reconnects from)
-        // while the board still feeds it. Or another address pressed PLAY. End that stream; the page's next try,
-        // 0.5 s later, gets the audio.
+        // The same address asks again: its browser gave up the old stream (a reload, a stall it reconnects from, a
+        // phone switching to its background <audio> when the screen goes off) while the board still feeds it. Or
+        // another address pressed PLAY. End that stream and wait for it here (it notices within a send, a few
+        // hundred ms): a phone whose screen is off may never run the page's retry timer.
         const bool same = known && strcmp(ip, s_stream_ip) == 0;
+        bool replaced = false;
         if ((same || (take && known)) && conn_list_kick(s_ctx.conn)) {
             if (!same) {
                 memcpy(s_stream_taker, ip, sizeof(ip));
@@ -786,11 +788,21 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
             } else {
                 ESP_LOGI(TAG, "Audio stream asked again by %s: the previous one is closed", ip);
             }
-            return httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
+            for (int i = 0; i < STREAM_REPLACE_WAIT_MS / 20 && !replaced; ++i) {
+                vTaskDelay(pdMS_TO_TICKS(20));
+                expected = false;
+                replaced = atomic_compare_exchange_strong(&s_stream_active, &expected, true);
+            }
+            if (!replaced) {
+                httpd_resp_set_status(req, "503 Service Unavailable");
+                return httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
+            }
+        } else {
+            char busy[64];
+            snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);
         }
-        char busy[64];
-        snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
-        return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);
     }
     s_stream_taker[0] = '\0';
 
