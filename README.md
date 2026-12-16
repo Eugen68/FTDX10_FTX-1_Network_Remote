@@ -566,7 +566,8 @@ link) and are kept in that browser:
   rigctl / Yaesu CAT.
   The board streams audio to one browser at a time. When the address that has the stream asks for it again (the
   browser reloaded, or gave up a stalled stream and reconnects while the board still feeds the old one), the
-  board closes the old stream and the page's next try, half a second later, gets the audio. When another address
+  board closes the old stream and, once it has ended (usually within a few hundred ms), serves the new request
+  at once; this also covers a phone switching to its background audio when the screen goes off. When another address
   has it (e.g. a laptop left asleep with the page open), the page's automatic reconnects only wait and **PLAY**
   shows **TAKE AUDIO** (its tooltip names that address); a click on it, or on PLAY ON, moves the audio to this
   browser. The other page then waits too and does not take it back on its own; meanwhile it asks only every 2 s
