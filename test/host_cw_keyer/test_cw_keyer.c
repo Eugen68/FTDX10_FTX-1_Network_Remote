@@ -114,6 +114,36 @@ int main(void)
     for (unsigned i = 0; i < CW_FRAME_MAX_ELEMS; i++) ms[i] = (CW_QUEUE_MAX + i) * 120;
     assert(add(0, 5, ms, md, 1, T, D) == CW_ERR_FULL && q.count == CW_QUEUE_MAX);
 
+    // Radio keyer text frames (type 6)
+    cw_text_frame_t tf;
+    const uint8_t t1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST, 5, 22, 6, 'C', 'Q', ' ', 'D', 'E', '/'};
+    assert(cw_text_parse(t1, sizeof(t1), &tf) == CW_OK && tf.memory == 5 && tf.wpm == 22 && !strcmp(tf.text, "CQ DE/"));
+    assert(cw_text_parse(t1, sizeof(t1) - 1, &tf) == CW_ERR_FRAME);            // length
+    uint8_t t2[sizeof(t1)];
+    memcpy(t2, t1, sizeof(t1)); t2[2] = 0; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);   // memory 0
+    memcpy(t2, t1, sizeof(t1)); t2[2] = 6; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);
+    memcpy(t2, t1, sizeof(t1)); t2[3] = 3; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);   // 4-60 WPM
+    memcpy(t2, t1, sizeof(t1)); t2[3] = 61; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);
+    memcpy(t2, t1, sizeof(t1)); t2[5] = 'c'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // uppercase only
+    memcpy(t2, t1, sizeof(t1)); t2[6] = '}'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // the KM terminator
+    memcpy(t2, t1, sizeof(t1)); t2[7] = ';'; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME);  // the CAT terminator
+    memcpy(t2, t1, sizeof(t1)); t2[1] = 0x08; assert(cw_text_parse(t2, sizeof(t2), &tf) == CW_ERR_FRAME); // unknown flag
+    const uint8_t blank[] = {CW_TEXT_FRAME_TYPE, 0, 1, 20, 2, ' ', ' '};
+    assert(cw_text_parse(blank, sizeof(blank), &tf) == CW_ERR_FRAME);           // nothing to play
+    const uint8_t stop[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP, 0, 0, 0};
+    assert(cw_text_parse(stop, sizeof(stop), &tf) == CW_OK && (tf.flags & CW_FLAG_STOP) && tf.text[0] == 0);
+    const uint8_t stop_text[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP, 1, 20, 1, 'E'};
+    assert(cw_text_parse(stop_text, sizeof(stop_text), &tf) == CW_ERR_FRAME);
+    uint8_t big[CW_TEXT_HEADER + CW_TEXT_MAX + 1] = {CW_TEXT_FRAME_TYPE, 0, 1, 20, CW_TEXT_MAX};
+    memset(big + CW_TEXT_HEADER, 'E', CW_TEXT_MAX + 1);
+    assert(cw_text_parse(big, CW_TEXT_HEADER + CW_TEXT_MAX, &tf) == CW_OK && strlen(tf.text) == CW_TEXT_MAX);
+    big[4] = CW_TEXT_MAX + 1;
+    assert(cw_text_parse(big, sizeof(big), &tf) == CW_ERR_FRAME);
+    // Durations: PARIS plus its word space is 50 dots, a dot 1200 / WPM ms
+    assert(cw_text_ms("PARIS PARIS", 20) == (50 + 43) * 60);
+    assert(cw_text_ms("E", 12) == 100 && cw_text_ms("T", 12) == 300 && cw_text_ms("EE", 12) == 500);
+    assert(cw_text_ms("E E", 12) == 900 && cw_text_ms("E  E", 12) == 900 && cw_text_ms("E ", 12) == 500 && cw_text_ms("", 20) == 0 && cw_text_ms("E", 0) == 0);
+
     puts("CW keyer frames and timeline: all checks passed");
     return 0;
 }

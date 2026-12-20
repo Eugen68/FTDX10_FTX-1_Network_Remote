@@ -159,6 +159,14 @@ const char *cw_key_submit(uint32_t owner, const uint8_t *buf, size_t len)
     ++cw_frames;
     return cw_refusal;
 }
+static unsigned text_frames;
+const char *cw_key_submit_text(uint32_t owner, const uint8_t *buf, size_t len)
+{
+    assert(buf[0] == CW_TEXT_FRAME_TYPE && len >= CW_TEXT_HEADER && len <= CW_TEXT_HEADER + CW_TEXT_MAX);
+    cw_owner = owner;
+    ++text_frames;
+    return cw_refusal;
+}
 cw_key_status_t cw_key_status(uint32_t owner)
 {
     return (cw_key_status_t){.open = owner && owner == cw_owner, .line = owner == cw_owner ? "DTR" : "",
@@ -221,6 +229,15 @@ int main(void)
     cw_refusal = "Turn BK-IN on";
     assert(tx_ws_handler(&req) == ESP_OK && cw_frames == 3 && strstr(reply, "\"error\":\"Turn BK-IN on\""));
     cw_refusal = NULL;
+    // Radio keyer text (type 6): a status reply on every piece
+    const uint8_t text[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST, 5, 22, 2, 'T', 'U'};
+    memcpy(binary, text, sizeof(text));
+    binary_len = sizeof(text);
+    reply[0] = 0;
+    assert(tx_ws_handler(&req) == ESP_OK && text_frames == 1 && cw_frames == 3 && strstr(reply, "\"error\":\"\""));
+    binary[1] = 0;
+    reply[0] = 0;
+    assert(tx_ws_handler(&req) == ESP_OK && text_frames == 2 && reply[0] != 0);
     binary_len = CW_FRAME_MAX_BYTES + 1;   // neither a voice packet nor a CW frame
     assert(tx_ws_handler(&req) == ESP_FAIL && cw_frames == 3);
     binary_len = sizeof(binary);
