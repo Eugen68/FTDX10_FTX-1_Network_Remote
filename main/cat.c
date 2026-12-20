@@ -2078,6 +2078,15 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
     taskEXIT_CRITICAL(&s_keyer_mux);
     if (!pending) return;
     char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
+    if (s_keyer_mem.dirty && s_keyer_mem.memory != m) {
+        // Another memory's message is not put back yet (that happens in RX): do not lose this one's too
+        ESP_LOGW(TAG, "Keyer memory %u not used: memory %u is not put back yet", m, s_keyer_mem.memory);
+        taskENTER_CRITICAL(&s_keyer_mux);
+        s_keyer.pending = false;
+        s_keyer.sent_us = -1;
+        taskEXIT_CRITICAL(&s_keyer_mux);
+        return;
+    }
     if (!s_keyer_mem.dirty && !s_keyer_mem.unreadable) {
         char answer[RX_BUF_BYTES];
         snprintf(cmd, sizeof(cmd), "KM%u;", m);

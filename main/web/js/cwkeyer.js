@@ -181,7 +181,36 @@ const CwKeyerCore = (() => {
     close() { this.t0 = null; }
   }
 
-  return { MORSE, textElements, Keyer, frame, Bursts, FRAME_MAX, DOWN_MAX_MS };
+  // Radio keyer (FTDX10, KM / KY over CAT): what its keyer memory plays is A-Z, 0-9, space and / ? . , = + -.
+  // <AR> is sent as + and <BT> as =, as the radio keeps them; another prosign is sent as its letters.
+  const RADIO_PIECE_MAX = 50, RADIO_PIECES_MAX = 16;   // a keyer memory; the board's queue (main/cw_key.c)
+  function radioText(text) {
+    return String(text).toUpperCase().replace(/<AR>/g, '+').replace(/<BT>/g, '=')
+      .replace(/[^A-Z0-9 /?.,=+-]/g, '').replace(/ +/g, ' ').trim();
+  }
+  // Pieces of at most 50 characters, cut at a space where there is one
+  function radioPieces(text) {
+    const out = [];
+    let rest = radioText(text);
+    while (rest.length > RADIO_PIECE_MAX) {
+      let cut = rest.lastIndexOf(' ', RADIO_PIECE_MAX);
+      if (cut <= 0) cut = RADIO_PIECE_MAX;
+      out.push(rest.slice(0, cut).trim());
+      rest = rest.slice(cut).trim();
+    }
+    if (/[A-Z0-9/?.,=+-]/.test(rest)) out.push(rest);
+    return out.filter((p) => p.length);
+  }
+  // One binary type-6 frame: [6, flags, memory 1-5, wpm, n, n ASCII characters]; STOP has no text
+  function textFrame(flags, memory, wpm, text) {
+    const b = new Uint8Array(5 + text.length);
+    b.set([6, flags, memory, wpm, text.length]);
+    for (let i = 0; i < text.length; i++) b[5 + i] = text.charCodeAt(i);
+    return b;
+  }
+
+  return { MORSE, textElements, Keyer, frame, Bursts, FRAME_MAX, DOWN_MAX_MS, radioText, radioPieces, textFrame,
+           RADIO_PIECES_MAX };
 })();
 
 // ---- Settings (GET / POST /cwcfg, kept on the board) ----
@@ -233,6 +262,9 @@ function cwkFillForm() {
   f.delay.value = cwkCfg.delay;
   f.pitch.value = cwkCfg.pitch;
   f.vol.value = cwkCfg.vol;
+  f.keyer.value = cwkCfg.keyer || 'page';
+  f.mem.value = cwkCfg.mem || 5;
+  f.mem.disabled = f.keyer.value !== 'radio';
   cwkCfg.macros.forEach((m, i) => { f[`t${i}`].value = m.t; f[`x${i}`].value = m.x; });
 }
 
@@ -320,13 +352,17 @@ function cwkSidetoneStop() {
 const cwkKeyer = new CwKeyerCore.Keyer();
 const cwkBursts = new CwKeyerCore.Bursts();
 let cwkTimer = null, cwkMacro = null, cwkLastSend = -Infinity, cwkSession = false, cwkFeed = null;
+let cwkRadio = null;        // text with the radio's keyer: {until} (page time, an estimate of its end)
 
 function cwkCanSend() {
   return !cwkTraining.checked && txAuthenticated && txSocket?.readyState === WebSocket.OPEN;
 }
 // A CW session open on the board, a burst just sent or a macro running: keep the heartbeat and the network quiet
 function cwkBusy() {
-  return cwkSession || cwkMacro !== null || performance.now() - cwkLastSend < 2500;
+  return cwkSession || cwkMacro !== null || cwkRadioBusy() || performance.now() - cwkLastSend < 2500;
+}
+function cwkRadioBusy() {
+  return cwkRadio !== null && performance.now() < cwkRadio.until;
 }
 
 function cwkSendFrame(flags, wire) {
@@ -357,7 +393,7 @@ function cwkSchedule() {
 
 function cwkPaddle(side, down) {
   if (!cwkCfg) return;
-  if (down && cwkMacro) cwkStop('Macro stopped by the paddles');
+  if (down && (cwkMacro || cwkRadioBusy())) cwkStop('Macro stopped by the paddles');
   const held = cwkKeyer.left || cwkKeyer.right;
   const elems = cwkKeyer.paddle(side, down, performance.now());
   if (cwkKeyer.straight && held !== (cwkKeyer.left || cwkKeyer.right)) cwkSidetoneGate(!held);
@@ -395,7 +431,8 @@ function cwkSendText(text) {
     cwkInfo.textContent = 'Set Name (Settings → Station) first';
     return;
   }
-  if (cwkMacro) cwkStop('');
+  if (cwkMacro || cwkRadioBusy()) cwkStop('');
+  if (cwkCfg.keyer === 'radio') { cwkSendRadio(cwkExpand(text)); return; }
   const elems = CwKeyerCore.textElements(cwkExpand(text), cwkCfg.wpm);
   if (!elems.length) return;
   if (!cwkTraining.checked && !cwkCanSend()) { cwkInfo.textContent = 'Authorize TX (TX panel) to transmit, or tick Training'; return; }
@@ -404,6 +441,29 @@ function cwkSendText(text) {
   cwkInfo.textContent = `Sending: ${cwkExpand(text).toUpperCase()}`;
   cwkFeedMacro();
   if (!cwkFeed) cwkFeed = pageInterval(cwkFeedMacro, 250);
+}
+// Radio keyer: the text goes to the board in pieces of 50 characters; the FTDX10's keyer plays them (KM / KY)
+function cwkSendRadio(text) {
+  const pieces = CwKeyerCore.radioPieces(text);
+  if (!pieces.length) { cwkInfo.textContent = 'Nothing the radio keyer can send'; return; }
+  const plain = pieces.join(' ');
+  const elems = CwKeyerCore.textElements(plain, cwkCfg.wpm);
+  if (cwkTraining.checked) {   // no radio: the sidetone only
+    const t0 = performance.now() + 50;
+    cwkSidetone(elems.map((e) => ({ start: t0 + e.start, down: e.down })));
+    cwkInfo.textContent = `Training: ${plain}`;
+    return;
+  }
+  if (lastCatState?.rig !== 'FTDX10') { cwkInfo.textContent = 'The radio keyer needs an FTDX10 (Settings → TX / CW)'; return; }
+  if (!cwkCanSend()) { cwkInfo.textContent = 'Authorize TX (TX panel) to transmit, or tick Training'; return; }
+  if (pieces.length > CwKeyerCore.RADIO_PIECES_MAX) { cwkInfo.textContent = 'Text too long for the radio keyer'; return; }
+  const last = elems[elems.length - 1];
+  const ms = (last ? last.start + last.down : 0) + 300 * pieces.length;
+  pieces.forEach((p, i) => txSocket.send(CwKeyerCore.textFrame(i ? 0 : CWK_FLAG_FIRST, cwkCfg.mem || 5, cwkCfg.wpm, p)));
+  cwkLastSend = performance.now();
+  cwkRadio = { until: cwkLastSend + ms + 3000 };
+  if (!txNetworkQuiet) txNetworkQuiet = true;
+  cwkInfo.textContent = `Sending (radio keyer, memory ${cwkCfg.mem || 5}): ${plain}`;
 }
 function cwkFeedMacro() {
   const m = cwkMacro;
@@ -438,7 +498,10 @@ function cwkStop(why) {
   cwkBursts.close();
   if (txSocket?.readyState === WebSocket.OPEN && txAuthenticated) {
     txSocket.send(CwKeyerCore.frame(CWK_FLAG_STOP, 0, 200, cwkBursts.id, []));
+    // The radio's keyer stops only with TX0: the board ends its session
+    if (cwkRadio || cwkCfg?.keyer === 'radio') txSocket.send(CwKeyerCore.textFrame(CWK_FLAG_STOP, 0, 0, ''));
   }
+  cwkRadio = null;
   if (why !== undefined) cwkInfo.textContent = why;
 }
 
@@ -447,18 +510,22 @@ function cwkTxState(state) {
   if (!state) {
     cwkSession = false;
     if (cwkMacro) cwkStop('TX connection lost');
+    cwkRadio = null;
     cwkState.textContent = '';
     return;
   }
   cwkSession = state.cw === true;
-  if (state.error && (cwkMacro || performance.now() - cwkLastSend < 2500)) {
+  if (state.error && (cwkMacro || cwkRadioBusy() || performance.now() - cwkLastSend < 2500)) {
     cwkStop(state.error);
   }
+  // The board ended the radio keyer's session (the text played, or a stop): nothing left to wait for
+  if (cwkRadio && !cwkSession && performance.now() - cwkLastSend > 2500) cwkRadio = null;
   const radio = state.cw_port === false ? `no keying port${state.cw_port_why ? ': ' + state.cw_port_why : ''}` : state.cw_menu === 'OFF' ? 'PC KEYING OFF'
     : state.cw_menu ? `PC KEYING ${state.cw_menu}` : '';
   const bk = state.bk_in === 0 ? ' · BK-IN off' : '';
   cwkState.textContent = cwkSession
-    ? `keying ${state.cw_line} · ${state.left_s} s` + (state.cw_late ? ` · ${state.cw_late} late` : '')
+    ? (state.cw_line === 'RADIO' ? 'radio keyer' : `keying ${state.cw_line}`) + ` · ${state.left_s} s` +
+      (state.cw_late ? ` · ${state.cw_late} late` : '')
     : radio + bk;
   if (cwkSession && state.swr_x100) cwkState.textContent += ` · SWR ${(state.swr_x100 / 100).toFixed(1)}`;
 }
@@ -570,6 +637,9 @@ cwkForm.addEventListener('input', (e) => {
   cwkCfg.delay = Number(f.delay.value);
   cwkCfg.pitch = Number(f.pitch.value);
   cwkCfg.vol = Number(f.vol.value);
+  cwkCfg.keyer = f.keyer.value;
+  cwkCfg.mem = Number(f.mem.value);
+  f.mem.disabled = cwkCfg.keyer !== 'radio';
   // Macro text: the characters the board keeps (main/cw_cfg.c), in capitals
   const clean = (s, max) => s.replace(/[^A-Za-z0-9 .,?/=+\-'():;@!&{}<>]/g, '').slice(0, max);
   cwkCfg.macros = cwkCfg.macros.map((m, i) => ({ t: clean(f[`t${i}`].value, 8), x: clean(f[`x${i}`].value, 120) }));

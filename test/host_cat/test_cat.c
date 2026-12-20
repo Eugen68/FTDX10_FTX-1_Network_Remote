@@ -559,6 +559,10 @@ static void test_keyer_allow_list(void)
     CHECK(!strcmp(g_sent, "KS022;KM5DE YO9VA};KYA;"), "memory read once per session: %s", g_sent);
     CHECK(cat_keyer_play(0, 22, "E") == ESP_ERR_INVALID_ARG && cat_keyer_play(5, 61, "E") == ESP_ERR_INVALID_ARG &&
           cat_keyer_play(5, 22, "E;TX1") == ESP_ERR_INVALID_ARG, "invalid pieces");
+    CHECK(cat_keyer_play(2, 22, "E") == ESP_OK, "another memory");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!g_sent[0] && cat_keyer_sent() < 0, "memory 5 is put back before another memory is used");
     atomic_store(&s_cw_session, false);
     CHECK(cat_keyer_play(5, 22, "E") == ESP_ERR_INVALID_STATE, "no piece outside the CW session");
     g_sent[0] = '\0';

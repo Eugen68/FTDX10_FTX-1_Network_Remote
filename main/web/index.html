@@ -102,10 +102,17 @@
             <input name="delay" type="number" min="100" max="450" step="50" required> ms</label>
         </div>
         <div class="settings-row">
+          <label title="Macros and free text: keyed by this page on the DTR / RTS line (as the paddles), or written into a keyer memory of the FTDX10 and played by the radio's own keyer (CAT). The paddles always use DTR / RTS">CW transmit
+            <select name="keyer"><option value="page">Page keyer (DTR/RTS)</option><option value="radio">Radio keyer (CAT, FTDX10)</option></select></label>
+          <label title="The radio's keyer memory the text is written into. Its own message is read first and put back after">Keyer memory
+            <select name="mem"><option value="1">1</option><option value="2">2</option><option value="3">3</option><option value="4">4</option><option value="5">5</option></select></label>
+        </div>
+        <div class="settings-row">
           <label>Sidetone <input name="pitch" type="number" min="300" max="1000" step="10" required> Hz</label>
           <label>Volume <input name="vol" type="range" min="0" max="100" step="5"></label>
         </div>
-        <p class="settings-note">Radio: PC KEYING on DTR or RTS, BK-IN on, mode CW. Macros: {call} = To in the keyer panel (or a call
+        <p class="settings-note">Radio: PC KEYING on DTR or RTS, BK-IN on, mode CW. Radio keyer: BK-IN on, mode CW; it sends
+          A–Z, 0–9 and / ? . , = + - (&lt;AR&gt; as +, &lt;BT&gt; as =), STOP sends TX0. Macros: {call} = To in the keyer panel (or a call
           clicked in a decoder), {mycall} = My call, {qth} = QTH, {name} = Name (Station tab), {rig} = the radio.</p>
         <div class="cwk-macros-edit">
           <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="M1 title" autocomplete="off">

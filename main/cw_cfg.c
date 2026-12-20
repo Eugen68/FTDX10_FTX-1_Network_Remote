@@ -18,7 +18,7 @@ static const char *const s_texts[CW_CFG_MACROS] = {
 
 void cw_cfg_defaults(cw_cfg_t *cfg)
 {
-    *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50};
+    *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50, .memory = 5};
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         snprintf(cfg->title[i], sizeof(cfg->title[i]), "%s", s_titles[i]);
         snprintf(cfg->text[i], sizeof(cfg->text[i]), "%s", s_texts[i]);
@@ -131,6 +131,13 @@ static bool parse_fields(const char *json, cw_cfg_t *cfg)
         } else if (!strcmp(key, "pitch")) { bit = 64; if (!parse_uint(&p, 300, 1000, &v)) return false; cfg->pitch = (uint16_t)v; }
         else if (!strcmp(key, "vol")) { bit = 128; if (!parse_uint(&p, 0, 100, &v)) return false; cfg->vol = (uint8_t)v; }
         else if (!strcmp(key, "macros")) { bit = 256; if (!parse_macros(&p, cfg)) return false; }
+        else if (!strcmp(key, "keyer")) {
+            bit = 512;
+            if (!parse_string(&p, word, 5)) return false;
+            if (!strcmp(word, "page")) cfg->radio_keyer = false;
+            else if (!strcmp(word, "radio")) cfg->radio_keyer = true;
+            else return false;
+        } else if (!strcmp(key, "mem")) { bit = 1024; if (!parse_uint(&p, 1, 5, &v)) return false; cfg->memory = (uint8_t)v; }
         else return false;
         if (seen & bit) return false;   // a key given twice
         seen |= bit;
@@ -155,9 +162,10 @@ int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size)
 {
     static const char *const lines[] = {"auto", "rts", "dtr"};
     int n = snprintf(out, size, "{\"panel\":%s,\"wpm\":%u,\"mode\":\"%c\",\"rev\":%s,\"line\":\"%s\",\"delay\":%u,"
-                     "\"pitch\":%u,\"vol\":%u,\"macros\":[",
+                     "\"pitch\":%u,\"vol\":%u,\"keyer\":\"%s\",\"mem\":%u,\"macros\":[",
                      cfg->panel ? "true" : "false", cfg->wpm, cfg->mode, cfg->rev ? "true" : "false",
-                     lines[cfg->line > 2 ? 0 : cfg->line], cfg->delay_ms, cfg->pitch, cfg->vol);
+                     lines[cfg->line > 2 ? 0 : cfg->line], cfg->delay_ms, cfg->pitch, cfg->vol,
+                     cfg->radio_keyer ? "radio" : "page", cfg->memory);
     for (int i = 0; i < CW_CFG_MACROS && n >= 0 && (size_t)n < size; i++) {
         n += snprintf(out + n, size - n, "%s{\"t\":\"%s\",\"x\":\"%s\"}", i ? "," : "", cfg->title[i], cfg->text[i]);
     }
