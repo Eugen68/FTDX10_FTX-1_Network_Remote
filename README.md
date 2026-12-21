@@ -825,6 +825,11 @@ project (`docs/protocol.md`); the code here is written from that description.
 
 **Wiring** (the same as that project's board): each signal through **470 ohm**, ground direct.
 
+**Connector:** the FTDX10's ACC socket is a **13-pin DIN of normal (full) size**, not a mini-DIN (a 13-pin
+mini-DIN does not exist). It is the same connector as the ACC socket of the Icom IC-7300, so a 13-pin DIN plug
+with wires (an IC-7300 ACC lead) or a 13-pin DIN extension cable fits. The author soldered a shielded cable with
+4 wires directly to a 13-pin DIN plug, the shield to ground (pin 2).
+
 ![FTDX10 ACC socket to ESP32-S3 wiring](docs/acc-wiring.png)
 
 The drawing and a step-by-step note are in [`docs/acc-wiring.md`](docs/acc-wiring.md).
