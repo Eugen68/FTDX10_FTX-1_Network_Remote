@@ -287,6 +287,13 @@ If your module is different, change the following.
 
 ### 1. Build and flash
 
+**Ready-made firmware:** each version is published on the repository's
+[Releases](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases) page: `network_remote-merged.bin` for a
+new board (written at `0x0`, it erases the settings), `network_remote_ota.bin` + `ota_data_initial.bin` to update a
+board that is set up (the settings are kept), `scrie_firmware.bat` for Windows, and `SHA256SUMS`. With these you do not
+need ESP-IDF; continue with "2. Interactive setup" below. The Release workflow (`.github/workflows/release.yml`) builds
+and publishes them when the version in `main/build_info.h` changes on `main`.
+
 Credentials (Wi-Fi password and OTA password) do not have to be built in. You can build and flash as is.
 
 Connect **only the USB-UART port** of the ESP32-S3 to the PC, then run the following. Replace `PORT` with the name of the ESP32-S3's serial port as seen from the PC.
