@@ -506,6 +506,7 @@ static void rig_on_reply(const char *cmd, size_t length)
 static void keyer_reply(const char *cmd, size_t len)
 {
     if (len == 4 && !memcmp(cmd, "KM5;", 4)) inject("KM5CQ TEST};");
+    if (len == 5 && !memcmp(cmd, "EM02;", 5)) inject("EM02RYRYRY CQ;");
 }
 
 static void test_keyer_allow_list(void)
@@ -545,7 +546,7 @@ static void test_keyer_allow_list(void)
     // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
     use("0761");
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
-    CHECK(cat_keyer_play(5, 22, "CQ") == ESP_OK && cat_keyer_play(5, 22, "DE") == ESP_ERR_INVALID_STATE &&
+    CHECK(cat_keyer_play(5, 22, false, "CQ") == ESP_OK && cat_keyer_play(5, 22, false, "DE") == ESP_ERR_INVALID_STATE &&
           cat_keyer_sent() == 0, "one piece at a time");
     g_cdc_send_hook = keyer_reply;
     g_sent[0] = '\0';
@@ -553,24 +554,59 @@ static void test_keyer_allow_list(void)
     CHECK(!strcmp(g_sent, "KM5;KS022;KM5CQ};KYA;"),
           "keyer piece: %s", g_sent);
     CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && !strcmp(s_keyer_mem.saved, "CQ TEST}"), "memory saved");
-    CHECK(cat_keyer_play(5, 22, "DE YO9VA") == ESP_OK, "next piece");
+    CHECK(cat_keyer_play(5, 22, false, "DE YO9VA") == ESP_OK, "next piece");
     g_sent[0] = '\0';
     keyer_run((void *)1);
     CHECK(!strcmp(g_sent, "KS022;KM5DE YO9VA};KYA;"), "memory read once per session: %s", g_sent);
-    CHECK(cat_keyer_play(0, 22, "E") == ESP_ERR_INVALID_ARG && cat_keyer_play(5, 61, "E") == ESP_ERR_INVALID_ARG &&
-          cat_keyer_play(5, 22, "E;TX1") == ESP_ERR_INVALID_ARG, "invalid pieces");
-    CHECK(cat_keyer_play(2, 22, "E") == ESP_OK, "another memory");
+    CHECK(cat_keyer_play(0, 22, false, "E") == ESP_ERR_INVALID_ARG && cat_keyer_play(5, 61, false, "E") == ESP_ERR_INVALID_ARG &&
+          cat_keyer_play(5, 22, false, "E;TX1") == ESP_ERR_INVALID_ARG, "invalid pieces");
+    CHECK(cat_keyer_play(2, 22, false, "E") == ESP_OK, "another memory");
     g_sent[0] = '\0';
     keyer_run((void *)1);
     CHECK(!g_sent[0] && cat_keyer_sent() < 0, "memory 5 is put back before another memory is used");
     atomic_store(&s_cw_session, false);
-    CHECK(cat_keyer_play(5, 22, "E") == ESP_ERR_INVALID_STATE, "no piece outside the CW session");
+    CHECK(cat_keyer_play(5, 22, false, "E") == ESP_ERR_INVALID_STATE, "no piece outside the CW session");
     g_sent[0] = '\0';
     keyer_restore((void *)1);
     CHECK(!strcmp(g_sent, "KM5CQ TEST};"), "memory put back: %s", g_sent);
     g_sent[0] = '\0';
     keyer_restore((void *)1);
     CHECK(!g_sent[0], "put back once");
+
+    // RTTY (EM / EN): the same rules, the RTTY message memory
+    atomic_store(&s_cw_session, false);
+    CHECK(cat_cmds_allowed("EM02;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("EM12;", 1, CAT_AUTH_NONE) &&
+          !cat_cmds_allowed("EM06;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("EM0;", 1, CAT_AUTH_NONE),
+          "RTTY memory read");
+    CHECK(!cat_cmds_allowed("EM02CQ CQ;", 1, CAT_AUTH_NONE) && cat_cmds_allowed("EM02CQ CQ;", 1, CAT_AUTH_KEYER),
+          "RTTY memory write only for the radio keyer");
+    CHECK(!cat_cmds_allowed("EN02;", 1, CAT_AUTH_KEYER), "EN only inside the session");
+    atomic_store(&s_cw_session, true);
+    CHECK(cat_cmds_allowed("EN02;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("EN02;", 1, CAT_AUTH_NONE) &&
+          !cat_cmds_allowed("EN12;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("EN00;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("EN06;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("EN0;", 1, CAT_AUTH_KEYER),
+          "EN sends RTTY memories 1-5 only");
+    snprintf(longer, sizeof longer, "EM01%.*s;", CAT_KEYER_TEXT_MAX, "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE");
+    CHECK(cat_cmds_allowed(longer, 1, CAT_AUTH_KEYER), "50 characters fit an RTTY memory");
+    use("0840");
+    CHECK(!cat_cmds_allowed("EM02CQ;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("EN02;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("EM02;", 1, CAT_AUTH_NONE), "RTTY keyer: FTDX10 only");
+    use("0761");
+    memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
+    CHECK(cat_keyer_play(2, 0, true, "CQ DE YO9VA") == ESP_OK, "an RTTY piece (no speed)");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!strcmp(g_sent, "EM02;EM02CQ DE YO9VA;EN02;"), "RTTY piece: %s", g_sent);
+    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && s_keyer_mem.rtty && !strcmp(s_keyer_mem.saved, "RYRYRY CQ"),
+          "RTTY memory saved");
+    CHECK(cat_keyer_play(2, 22, false, "E") == ESP_OK, "CW piece while the RTTY memory is not put back");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!g_sent[0] && cat_keyer_sent() < 0, "the RTTY memory is put back before the CW keyer memory is used");
+    atomic_store(&s_cw_session, false);
+    g_sent[0] = '\0';
+    keyer_restore((void *)1);
+    CHECK(!strcmp(g_sent, "EM02RYRYRY CQ;"), "RTTY memory put back as it was: %s", g_sent);
     g_cdc_send_hook = NULL;
     tx_enabled = tx_password = false;
     use(NULL);

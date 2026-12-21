@@ -73,8 +73,11 @@ cw_result_t cw_queue_add(cw_queue_t *q, const cw_frame_t *frame, const cw_elem_t
 bool cw_queue_line(cw_queue_t *q, int64_t now_us, int64_t *next_us);
 
 /* Radio keyer text (FTDX10, owner 2026-12-20): binary type 6 on the TX WebSocket, played by the radio's own keyer
- *   [0] 6, [1] flags (CW_FLAG_FIRST, CW_FLAG_STOP), [2] keyer memory 1-5, [3] WPM 4-60, [4] n 0..50, [5..] text
- * The text is A-Z, 0-9, space and / ? . , = + - (what the radio's keyer memory plays); STOP has no text. */
+ *   [0] 6, [1] flags (CW_FLAG_FIRST, CW_FLAG_STOP, CW_FLAG_RTTY), [2] memory 1-5, [3] WPM 4-60 (RTTY: 0),
+ *   [4] n 0..50, [5..] text
+ * CW: A-Z, 0-9, space and / ? . , = + - (what the radio's keyer memory plays).
+ * RTTY (CW_FLAG_RTTY): A-Z, 0-9, space and - ? : ( ) . , ' / (Baudot, the same in CCITT and US). STOP has no text. */
+#define CW_FLAG_RTTY       0x08   // type 6 only: the RTTY message memory (EM) and encoder (EN), MAIN in RTTY
 #define CW_TEXT_FRAME_TYPE 6
 #define CW_TEXT_HEADER     5
 #define CW_TEXT_MAX        50
@@ -87,3 +90,6 @@ typedef struct {
 cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame);
 /** How long the text takes at wpm (PARIS: a dot is 1200 / wpm ms; 3 dots between letters, 7 between words) */
 uint32_t cw_text_ms(const char *text, unsigned wpm);
+/** How long the radio's RTTY encoder takes for the text: 45.45 baud, 165 ms a character, the LTRS / FIGS shifts,
+ *  and the CR LF and shift characters it may add (an estimate on the long side) */
+uint32_t rtty_text_ms(const char *text);

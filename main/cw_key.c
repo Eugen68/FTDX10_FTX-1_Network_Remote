@@ -31,7 +31,8 @@ static cat_cw_line_t s_line;
 static int64_t s_deadline, s_opened_at;
 static unsigned s_delay_ms;
 
-// Radio keyer (s_line == CAT_CW_LINE_RADIO): text pieces played one after another by the FTDX10's own keyer
+// Radio keyer (s_line == CAT_CW_LINE_RADIO, or CAT_CW_LINE_RTTY for the RTTY encoder): text pieces played one
+// after another by the FTDX10 itself
 typedef struct {
     char text[CW_TEXT_MAX + 1];
     uint32_t ms;
@@ -40,6 +41,11 @@ static cw_piece_t *s_pieces;            // CW_TEXT_PIECES, PSRAM
 static unsigned s_piece_head, s_piece_count;
 static uint8_t s_memory, s_wpm;
 static bool s_handed;                   // a piece is with the CAT task, not sent yet
+
+static bool radio_line(cat_cw_line_t line)
+{
+    return line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY;
+}
 static int64_t s_handed_at, s_play_until, s_planned_end;
 static uint32_t s_handed_ms;
 
@@ -69,7 +75,7 @@ static void radio_step(int64_t now, int64_t *next, uint32_t *release, const char
     }
     if (s_piece_count) {
         const cw_piece_t *p = &s_pieces[s_piece_head];
-        if (cat_keyer_play(s_memory, s_wpm, p->text) == ESP_OK) {
+        if (cat_keyer_play(s_memory, s_wpm, s_line == CAT_CW_LINE_RTTY, p->text) == ESP_OK) {
             s_handed = true;
             s_handed_at = now;
             s_handed_ms = p->ms;
@@ -82,7 +88,7 @@ static void radio_step(int64_t now, int64_t *next, uint32_t *release, const char
     const int64_t idle_from = s_play_until > s_opened_at ? s_play_until : s_opened_at;
     if (now - idle_from >= CW_IDLE_END_US) {
         *release = s_owner;
-        *reason = "CW sent";
+        *reason = s_line == CAT_CW_LINE_RTTY ? "RTTY sent" : "CW sent";
     } else {
         *next = idle_from + CW_IDLE_END_US;
     }
@@ -107,7 +113,7 @@ static void cw_task(void *arg)
         uint32_t release = 0;
         const char *reason = NULL;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        if (s_open && s_line == CAT_CW_LINE_RADIO) {
+        if (s_open && radio_line(s_line)) {
             const int64_t now = esp_timer_get_time();
             int64_t next = now + 1000000;
             radio_step(now, &next, &release, &reason);
@@ -234,7 +240,7 @@ const char *cw_key_submit(uint32_t owner, const uint8_t *buf, size_t len)
         xTaskNotifyGive(s_task);
         return NULL;
     }
-    if (session_is(owner) && s_line == CAT_CW_LINE_RADIO) {
+    if (session_is(owner) && radio_line(s_line)) {
         xSemaphoreGive(s_mutex);
         return "The radio keyer is sending";   // paddles stay off until its over ends
     }
@@ -282,10 +288,10 @@ cw_key_status_t cw_key_status(uint32_t owner)
     st.open = session_is(owner);
     if (st.open) {
         const bool rts = s_line == CAT_CW_LINE_AUTO ? radio.cw_line == 1 : s_line == CAT_CW_LINE_RTS;
-        st.line = s_line == CAT_CW_LINE_RADIO ? "RADIO" : rts ? "RTS" : "DTR";
+        st.line = s_line == CAT_CW_LINE_RTTY ? "RTTY" : s_line == CAT_CW_LINE_RADIO ? "RADIO" : rts ? "RTS" : "DTR";
         st.delay_ms = s_delay_ms;
         st.late = s_q->late;
-        st.queued = s_line == CAT_CW_LINE_RADIO ? s_piece_count + (s_handed ? 1 : 0) : s_q->count;
+        st.queued = radio_line(s_line) ? s_piece_count + (s_handed ? 1 : 0) : s_q->count;
     }
     xSemaphoreGive(s_mutex);
     return st;
@@ -303,36 +309,40 @@ const char *cw_key_submit_text(uint32_t owner, const uint8_t *buf, size_t len)
         tx_release(owner, "Invalid radio keyer frame");
         return "Invalid radio keyer frame";
     }
+    const bool rtty = f.flags & CW_FLAG_RTTY;
+    const cat_cw_line_t line = rtty ? CAT_CW_LINE_RTTY : CAT_CW_LINE_RADIO;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    const bool mine = session_is(owner) && s_line == CAT_CW_LINE_RADIO;
+    const bool radio = session_is(owner) && radio_line(s_line);
+    const bool mine = radio && s_line == line;
     xSemaphoreGive(s_mutex);
     if (f.flags & CW_FLAG_STOP) {
-        // The radio plays a piece on its own: only TX0 stops it, so STOP ends the session
-        if (mine) tx_release(owner, "CW stopped");
+        // The radio plays a piece on its own: only TX0 stops it, so STOP ends the session (CW or RTTY)
+        if (radio) tx_release(owner, rtty ? "RTTY stopped" : "CW stopped");
         return NULL;
     }
+    if (radio && !mine) return rtty ? "The CW radio keyer is sending" : "The RTTY keyer is sending";
     if (!mine) {
         if (!(f.flags & CW_FLAG_FIRST)) return "CW burst not open";
-        const char *refusal = open_session(owner, CAT_CW_LINE_RADIO);
+        const char *refusal = open_session(owner, line);
         if (refusal) return refusal;
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     const char *error = NULL;
-    if (!session_is(owner) || s_line != CAT_CW_LINE_RADIO) {
-        error = "CW session stopped";
+    if (!session_is(owner) || s_line != line) {
+        error = rtty ? "RTTY session stopped" : "CW session stopped";
     } else if (s_piece_count >= CW_TEXT_PIECES) {
-        error = "CW queue full";
+        error = rtty ? "RTTY queue full" : "CW queue full";
     } else {
         if (!mine) {                        // the session's memory and speed come from its first piece
             s_memory = f.memory;
             s_wpm = f.wpm;
         }
         const int64_t now = esp_timer_get_time();
-        const uint32_t ms = cw_text_ms(f.text, s_wpm);
+        const uint32_t ms = rtty ? rtty_text_ms(f.text) : cw_text_ms(f.text, s_wpm);
         const int64_t from = s_planned_end > now ? s_planned_end : now;
         s_planned_end = from + (int64_t)ms * 1000 + CW_TEXT_TAIL_US;
         if (s_planned_end > s_deadline) {
-            error = "CW longer than the TX time left";
+            error = rtty ? "RTTY longer than the TX time left" : "CW longer than the TX time left";
         } else {
             cw_piece_t *p = &s_pieces[(s_piece_head + s_piece_count) % CW_TEXT_PIECES];
             memcpy(p->text, f.text, sizeof(p->text));

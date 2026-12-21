@@ -543,15 +543,16 @@ static atomic_bool s_cw_gone, s_cw_session;
 
 // FTDX10 radio keyer (owner, 2026-12-20): cw_key.c hands over one text piece at a time; this task writes it into
 // the keyer memory (KM) and plays it (KY) during the CW session, after reading the memory's own message once.
+// RTTY the same way, with the RTTY message memory (EM) and the encoder (EN).
 static portMUX_TYPE s_keyer_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
-    bool pending;
+    bool pending, rtty;
     uint8_t memory, wpm;
     char text[CAT_KEYER_TEXT_MAX + 1];
     int64_t sent_us;    // 0 waiting, > 0 when it went out, -1 failed
 } s_keyer;
 static struct {         // CAT task only
-    bool dirty, unreadable;
+    bool dirty, unreadable, rtty;
     uint8_t memory;
     char saved[CAT_KEYER_TEXT_MAX + 2];
 } s_keyer_mem;
@@ -738,7 +739,8 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         }
         return true;
     }
-    const size_t max_len = (auth == CAT_AUTH_KEYER && c[0] == 'K' && c[1] == 'M') ? CAT_KM_MAX_BYTES : CAT_CMD_MAX_BYTES;
+    const size_t max_len = (auth == CAT_AUTH_KEYER && ((c[0] == 'K' && c[1] == 'M') || (c[0] == 'E' && c[1] == 'M')))
+        ? CAT_KM_MAX_BYTES : CAT_CMD_MAX_BYTES;   // "EM0" n + 50 + ";" is the same length as KM's
     if (len < 3 || len > max_len || c[len - 1] != ';') {
         return false;
     }
@@ -788,6 +790,17 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
     case CAT_TWO('K', 'Y'):         // FTDX10: play keyer memory 1-5 (6-A), only inside the web CW keyer's session
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
                atomic_load(&s_cw_session) && pl == 1 && strchr("6789A", p[0]) != NULL;
+    case CAT_TWO('E', 'M'):         // FTDX10 RTTY message memory 1-5 (P1 0): read; write only for the web RTTY keyer
+        if (rig->rig != CAT_RIG_FTDX10 || pl < 2 || p[0] != '0' || p[1] < '1' || p[1] > '5') return false;
+        if (pl == 2) return ctl;
+        if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
+        for (size_t i = 2; i < pl; ++i) {
+            if (p[i] < ' ' || p[i] > '~') return false;
+        }
+        return true;
+    case CAT_TWO('E', 'N'):         // FTDX10: send RTTY message memory 1-5, only inside the web keyer's session
+        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
+               atomic_load(&s_cw_session) && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5';
     case CAT_TWO('K', 'S'):         // keyer speed 4-60 WPM, set by the web radio keyer
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && pl == 3 && all_digits(p, 3) &&
                digits_value(p, 3) >= 4 && digits_value(p, 3) <= 60;
@@ -2071,14 +2084,14 @@ static void poll_ft8_alc(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_
 static void keyer_run(cdc_acm_dev_hdl_t dev)
 {
     taskENTER_CRITICAL(&s_keyer_mux);
-    const bool pending = s_keyer.pending;
+    const bool pending = s_keyer.pending, rtty = s_keyer.rtty;
     const unsigned m = s_keyer.memory, wpm = s_keyer.wpm;
     char text[CAT_KEYER_TEXT_MAX + 1];
     memcpy(text, s_keyer.text, sizeof(text));
     taskEXIT_CRITICAL(&s_keyer_mux);
     if (!pending) return;
     char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
-    if (s_keyer_mem.dirty && s_keyer_mem.memory != m) {
+    if (s_keyer_mem.dirty && (s_keyer_mem.memory != m || s_keyer_mem.rtty != rtty)) {
         // Another memory's message is not put back yet (that happens in RX): do not lose this one's too
         ESP_LOGW(TAG, "Keyer memory %u not used: memory %u is not put back yet", m, s_keyer_mem.memory);
         taskENTER_CRITICAL(&s_keyer_mux);
@@ -2089,13 +2102,15 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
     }
     if (!s_keyer_mem.dirty && !s_keyer_mem.unreadable) {
         char answer[RX_BUF_BYTES];
-        snprintf(cmd, sizeof(cmd), "KM%u;", m);
+        snprintf(cmd, sizeof(cmd), rtty ? "EM0%u;" : "KM%u;", m);
+        const size_t head = rtty ? 4 : 3;   // "EM0n" / "KMn"
         const size_t n = query(dev, cmd, answer, sizeof(answer), NORMAL_ANSWER_MS, true) == QUERY_ANSWER
             ? strlen(answer) : 0;
-        if (n >= 4 && answer[n - 1] == ';' && n - 4 <= CAT_KEYER_TEXT_MAX + 1) {
-            memcpy(s_keyer_mem.saved, answer + 3, n - 4);   // as it is, put back byte for byte
-            s_keyer_mem.saved[n - 4] = '\0';
+        if (n >= head + 1 && answer[n - 1] == ';' && n - head - 1 <= CAT_KEYER_TEXT_MAX + 1) {
+            memcpy(s_keyer_mem.saved, answer + head, n - head - 1);   // as it is, put back byte for byte
+            s_keyer_mem.saved[n - head - 1] = '\0';
             s_keyer_mem.memory = (uint8_t)m;
+            s_keyer_mem.rtty = rtty;
             s_keyer_mem.dirty = true;
         } else {
             s_keyer_mem.unreadable = true;   // until the next connection: not tried again
@@ -2103,6 +2118,19 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
         }
     }
     esp_err_t err;
+    if (rtty) {
+        snprintf(cmd, sizeof(cmd), "EM0%u%s;", m, text);
+        err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
+        if (err == ESP_OK) {
+            snprintf(cmd, sizeof(cmd), "EN0%u;", m);
+            err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
+        }
+        taskENTER_CRITICAL(&s_keyer_mux);
+        s_keyer.pending = false;
+        s_keyer.sent_us = err == ESP_OK ? esp_timer_get_time() : -1;
+        taskEXIT_CRITICAL(&s_keyer_mux);
+        return;
+    }
     snprintf(cmd, sizeof(cmd), "KS%03u;", wpm);
     err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
     if (err == ESP_OK) {
@@ -2127,12 +2155,12 @@ static void keyer_restore(cdc_acm_dev_hdl_t dev)
     char text[CAT_KEYER_TEXT_MAX + 2];
     strlcpy(text, s_keyer_mem.saved, sizeof(text));
     const size_t n = strlen(text);
-    if (n < CAT_KEYER_TEXT_MAX && (n == 0 || text[n - 1] != '}')) {   // as the radio keeps it: 50 characters
+    if (!s_keyer_mem.rtty && n < CAT_KEYER_TEXT_MAX && (n == 0 || text[n - 1] != '}')) {   // as KM keeps it: 50
         memset(text + n, ' ', CAT_KEYER_TEXT_MAX - n);
         text[CAT_KEYER_TEXT_MAX] = '\0';
     }
     char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
-    snprintf(cmd, sizeof(cmd), "KM%u%s;", s_keyer_mem.memory, text);
+    snprintf(cmd, sizeof(cmd), s_keyer_mem.rtty ? "EM0%u%s;" : "KM%u%s;", s_keyer_mem.memory, text);
     if (cat_tx_kind(dev, cmd, CAT_LOG_CMD, false, CAT_AUTH_KEYER) != ESP_OK) {
         ESP_LOGW(TAG, "Keyer memory %u: its message was not put back", s_keyer_mem.memory);
     }
@@ -2663,7 +2691,7 @@ static void cw_port_close(void)
 
 esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
 {
-    if (line == CAT_CW_LINE_RADIO) return down ? ESP_ERR_INVALID_ARG : ESP_OK;   // no line is used
+    if (line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY) return down ? ESP_ERR_INVALID_ARG : ESP_OK;   // no line
     if (!s_cw_lock) return ESP_ERR_INVALID_STATE;
     uint16_t value = CP210X_MHS_DTR_RTS_LOW;
     if (down) {
@@ -2688,9 +2716,9 @@ void cat_cw_session(bool on)
     if (!on) cat_keyer_cancel();
 }
 
-esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, const char *text)
+esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, bool rtty, const char *text)
 {
-    if (memory < 1 || memory > 5 || wpm < 4 || wpm > 60 || !text || !text[0] ||
+    if (memory < 1 || memory > 5 || (!rtty && (wpm < 4 || wpm > 60)) || !text || !text[0] ||
         strlen(text) > CAT_KEYER_TEXT_MAX) return ESP_ERR_INVALID_ARG;
     if (!atomic_load(&s_cw_session)) return ESP_ERR_INVALID_STATE;
     for (const char *c = text; *c; ++c) {
@@ -2704,6 +2732,7 @@ esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, const char *text)
         s_keyer.pending = true;
         s_keyer.memory = (uint8_t)memory;
         s_keyer.wpm = (uint8_t)wpm;
+        s_keyer.rtty = rtty;
         strlcpy(s_keyer.text, text, sizeof(s_keyer.text));
         s_keyer.sent_us = 0;
     }
@@ -2726,20 +2755,23 @@ void cat_keyer_cancel(void)
     taskEXIT_CRITICAL(&s_keyer_mux);
 }
 
-static const char *tx_mode_error_locked(int64_t keyed_at, bool cw);
+typedef enum { TX_MODE_SSB, TX_MODE_CW, TX_MODE_RTTY } tx_mode_kind_t;
+static const char *tx_mode_error_locked(int64_t keyed_at, tx_mode_kind_t kind);
 
-const char *cat_keyer_error(int64_t keyed_at)
+const char *cat_keyer_error(int64_t keyed_at, bool rtty)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
     if (s_state.rig != CAT_RIG_FTDX10) {
         reason = "The radio keyer works on the FTDX10 only";
+    } else if (rtty) {
+        reason = tx_mode_error_locked(keyed_at, TX_MODE_RTTY);
     } else if (s_state.bk_in < 0) {
         reason = "Waiting for BK-IN";
     } else if (s_state.bk_in == 0) {
         reason = "Turn BK-IN on";
     } else {
-        reason = tx_mode_error_locked(keyed_at, true);
+        reason = tx_mode_error_locked(keyed_at, TX_MODE_CW);
     }
     xSemaphoreGive(s_lock);
     return reason;
@@ -3339,9 +3371,18 @@ static bool cw_mode(char mode)
     return mode == '3' || mode == '7';   // CW-U, CW-L
 }
 
-static const char *tx_mode_error_locked(int64_t keyed_at, bool cw)
+static bool rtty_mode(char mode)
 {
-    bool (*const mode_ok)(char) = cw ? cw_mode : ptt_sideband_mode;
+    return mode == '6' || mode == '9';   // RTTY-L, RTTY-U
+}
+
+static const char *tx_mode_error_locked(int64_t keyed_at, tx_mode_kind_t kind)
+{
+    bool (*const mode_ok)(char) = kind == TX_MODE_CW ? cw_mode : kind == TX_MODE_RTTY ? rtty_mode : ptt_sideband_mode;
+    const char *const set_main = kind == TX_MODE_CW ? "Set MAIN mode to CW" : kind == TX_MODE_RTTY
+        ? "Set MAIN mode to RTTY" : "Set MAIN mode to USB, LSB, DATA-USB or DATA-LSB";
+    const char *const set_sub = kind == TX_MODE_CW ? "Set SUB mode to CW" : kind == TX_MODE_RTTY
+        ? "Set SUB mode to RTTY" : "Set SUB mode to USB, LSB, DATA-USB or DATA-LSB";
     const int64_t now = esp_timer_get_time();
     const char *reason = NULL;
     const int64_t oldest = keyed_at && now - keyed_at < KEYED_CAT_MAX_AGE_US
@@ -3359,7 +3400,7 @@ static const char *tx_mode_error_locked(int64_t keyed_at, bool cw)
         s_state.mode_main_raw != s_reported_mode[0]) {
         reason = "Waiting for MAIN mode confirmation";
     } else if (!mode_ok(s_reported_mode[0])) {
-        reason = cw ? "Set MAIN mode to CW" : "Set MAIN mode to USB, LSB, DATA-USB or DATA-LSB";
+        reason = set_main;
     } else if (s_state.tx_vfo == CAT_TX_VFO_UNKNOWN || !s_tx_vfo_status_us ||
                s_tx_vfo_status_us < oldest) {
         reason = "Waiting for TX VFO confirmation";
@@ -3370,7 +3411,7 @@ static const char *tx_mode_error_locked(int64_t keyed_at, bool cw)
             s_state.mode_sub_raw != s_reported_mode[1]) {
             reason = "Waiting for SUB mode confirmation";
         } else if (!mode_ok(s_reported_mode[1])) {
-            reason = cw ? "Set SUB mode to CW" : "Set SUB mode to USB, LSB, DATA-USB or DATA-LSB";
+            reason = set_sub;
         }
     }
     return reason;
@@ -3379,14 +3420,16 @@ static const char *tx_mode_error_locked(int64_t keyed_at, bool cw)
 const char *cat_ptt_mode_error(int64_t keyed_at)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
-    const char *reason = tx_mode_error_locked(keyed_at, false);
+    const char *reason = tx_mode_error_locked(keyed_at, TX_MODE_SSB);
     xSemaphoreGive(s_lock);
     return reason;
 }
 
 const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line)
 {
-    if (line == CAT_CW_LINE_RADIO) return cat_keyer_error(keyed_at);
+    if (line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY) {
+        return cat_keyer_error(keyed_at, line == CAT_CW_LINE_RTTY);
+    }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
     const int8_t menu = s_state.cw_line;
@@ -3403,7 +3446,7 @@ const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line)
     } else if (s_state.bk_in == 0) {
         reason = "Turn BK-IN on";
     } else {
-        reason = tx_mode_error_locked(keyed_at, true);
+        reason = tx_mode_error_locked(keyed_at, TX_MODE_CW);
     }
     xSemaphoreGive(s_lock);
     return reason;

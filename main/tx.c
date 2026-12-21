@@ -57,8 +57,8 @@ static size_t s_stop_count;
 
 static bool normal_end(const char *reason)
 {
-    return !strcmp(reason, "PTT released") || !strcmp(reason, "CW sent") || !strcmp(reason, "FT8 halted") ||
-           !strncmp(reason, "FT8 frame complete", 18);
+    return !strcmp(reason, "PTT released") || !strcmp(reason, "CW sent") || !strcmp(reason, "RTTY sent") ||
+           !strcmp(reason, "FT8 halted") || !strncmp(reason, "FT8 frame complete", 18);
 }
 
 /** Caller holds s_lock; the radio was keyed */

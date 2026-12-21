@@ -127,9 +127,16 @@ static const char *morse_of(char c)
     }
 }
 
+// RTTY: the characters Baudot has in both its CCITT and US figure sets
+static bool baudot_ok(char c)
+{
+    return (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || (c && strchr("-?:().,'/", c));
+}
+
 cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame)
 {
-    if (len < CW_TEXT_HEADER || buf[0] != CW_TEXT_FRAME_TYPE || (buf[1] & ~(CW_FLAG_FIRST | CW_FLAG_STOP))) {
+    if (len < CW_TEXT_HEADER || buf[0] != CW_TEXT_FRAME_TYPE ||
+        (buf[1] & ~(CW_FLAG_FIRST | CW_FLAG_STOP | CW_FLAG_RTTY))) {
         return CW_ERR_FRAME;
     }
     frame->flags = buf[1];
@@ -141,13 +148,15 @@ cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame
         frame->text[0] = '\0';
         return frame->count == 0 ? CW_OK : CW_ERR_FRAME;
     }
-    if (frame->memory < 1 || frame->memory > 5 || frame->wpm < 4 || frame->wpm > 60 || frame->count == 0) {
+    const bool rtty = frame->flags & CW_FLAG_RTTY;
+    if (frame->memory < 1 || frame->memory > 5 || frame->count == 0 ||
+        (rtty ? frame->wpm != 0 : frame->wpm < 4 || frame->wpm > 60)) {
         return CW_ERR_FRAME;
     }
     bool letters = false;
     for (unsigned i = 0; i < frame->count; ++i) {
         const char c = (char)buf[CW_TEXT_HEADER + i];
-        if (c != ' ' && !morse_of(c)) return CW_ERR_FRAME;
+        if (c != ' ' && !(rtty ? baudot_ok(c) : morse_of(c) != NULL)) return CW_ERR_FRAME;
         letters |= c != ' ';
         frame->text[i] = c;
     }
@@ -173,4 +182,20 @@ uint32_t cw_text_ms(const char *text, unsigned wpm)
         after_letter = true;
     }
     return (uint32_t)((uint64_t)units * 1200 / wpm);
+}
+
+uint32_t rtty_text_ms(const char *text)
+{
+    if (!text) return 0;
+    unsigned chars = 4;   // CR LF and the shift characters the encoder may add
+    bool figures = false;
+    for (const char *c = text; *c; ++c) {
+        if (*c != ' ') {
+            const bool fig = !(*c >= 'A' && *c <= 'Z');
+            if (fig != figures) ++chars;   // LTRS or FIGS first
+            figures = fig;
+        }
+        ++chars;
+    }
+    return chars * 165u;   // 45.45 baud: 1 start, 5 data, 1.5 stop bits of 22 ms
 }
