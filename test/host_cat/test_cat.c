@@ -507,7 +507,7 @@ static void rig_on_reply(const char *cmd, size_t length)
 // The FTDX10 keeps an RTTY memory as 50 characters (spaces after the text) and answers "EM0n;" with "EM0n" and
 // those 50 characters without a ';' (seen on the radio, 2026-12-21)
 static char mem_km5[64] = "KM5CQ TEST};", mem_em02[CAT_KEYER_TEXT_MAX + 1];
-static bool mem_silent, mem_ignore_writes, mem_em_semicolon;
+static bool mem_silent, mem_ignore_writes, mem_em_semicolon, mem_em_fill;
 static const char *pad50(const char *text)
 {
     static char out[4][CAT_KEYER_TEXT_MAX + 1];
@@ -522,6 +522,8 @@ static void keyer_reply(const char *cmd, size_t len)
     if (len == 5 && !memcmp(cmd, "EM02;", 5)) {
         char answer[64];
         snprintf(answer, sizeof answer, "EM02%s%s", mem_em02, mem_em_semicolon ? ";" : "");
+        // the radio's fill after the text is not always spaces
+        for (char *c = answer + 4 + strlen(mem_em02); mem_em_fill && c > answer + 4 && c[-1] == ' '; --c) c[-1] = '\x7f';
         if (!mem_silent) inject(answer);
         return;
     }
@@ -648,7 +650,7 @@ static void test_keyer_allow_list(void)
     g_sent[0] = '\0';
     keyer_run((void *)1);
     CHECK(!strcmp(g_sent, "EM02;EM02CQ DE YO9VA;EN02;"), "RTTY piece: %s", g_sent);
-    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && s_keyer_mem.rtty && !strcmp(s_keyer_mem.saved, pad50("RYRYRY CQ")),
+    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && s_keyer_mem.rtty && !strcmp(s_keyer_mem.saved, "RYRYRY CQ"),
           "RTTY memory saved");
     CHECK(cat_keyer_play(2, 22, false, "E") == ESP_OK, "CW piece while the RTTY memory is not put back");
     g_sent[0] = '\0';
@@ -660,8 +662,7 @@ static void test_keyer_allow_list(void)
     atomic_store(&s_cw_session, false);
     g_sent[0] = '\0';
     keyer_restore_settled();
-    snprintf(em, sizeof em, "EM02%s;EM02;", pad50("RYRYRY CQ"));
-    CHECK(!strcmp(g_sent, em) && !strcmp(mem_em02, pad50("RYRYRY CQ")) && !s_keyer_mem.dirty,
+    CHECK(!strcmp(g_sent, "EM02RYRYRY CQ;EM02;") && !strcmp(mem_em02, pad50("RYRYRY CQ")) && !s_keyer_mem.dirty,
           "RTTY memory put back as it was: %s", g_sent);
 
     // A write the radio ignored is tried again, after a pause, until the read shows the message back
@@ -685,6 +686,29 @@ static void test_keyer_allow_list(void)
     for (int i = 0; i < KEYER_RESTORE_TRIES; ++i) keyer_restore_settled();
     CHECK(!s_keyer_mem.dirty, "gives up after %d tries", KEYER_RESTORE_TRIES);
     mem_ignore_writes = false;
+
+    // Bytes that are not text after the message (the radio's fill) do not reach the write back
+    mem_em_fill = true;
+    strcpy(mem_em02, pad50("RYRYRY CQ"));
+    atomic_store(&s_cw_session, true);
+    CHECK(cat_keyer_play(2, 0, true, "TEST") == ESP_OK, "RTTY piece");
+    keyer_run((void *)1);
+    CHECK(!strcmp(s_keyer_mem.saved, "RYRYRY CQ"), "fill bytes dropped: [%s]", s_keyer_mem.saved);
+    atomic_store(&s_cw_session, false);
+    g_sent[0] = '\0';
+    keyer_restore_settled();
+    CHECK(!strcmp(g_sent, "EM02RYRYRY CQ;EM02;") && !s_keyer_mem.dirty && !strcmp(mem_em02, pad50("RYRYRY CQ")),
+          "put back without the fill: %s", g_sent);
+    // An empty memory is put back as one space ("EM02;" alone is a read)
+    strcpy(mem_em02, pad50(""));
+    atomic_store(&s_cw_session, true);
+    CHECK(cat_keyer_play(2, 0, true, "TEST") == ESP_OK, "RTTY piece");
+    keyer_run((void *)1);
+    atomic_store(&s_cw_session, false);
+    g_sent[0] = '\0';
+    keyer_restore_settled();
+    CHECK(!strcmp(g_sent, "EM02 ;EM02;") && !s_keyer_mem.dirty, "empty memory put back: %s", g_sent);
+    mem_em_fill = false;
 
     // A memory that does not answer is not overwritten: nothing is sent
     mem_silent = true;

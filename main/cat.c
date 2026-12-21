@@ -2111,6 +2111,18 @@ static bool keyer_mem_read(cdc_acm_dev_hdl_t dev, unsigned m, bool rtty, bool ke
         n - head > out_size) return false;
     memcpy(out, answer + head, n - head - 1);
     out[n - head - 1] = '\0';
+    if (rtty) {
+        // The FTDX10 fills an RTTY memory after its text with bytes that are not text (seen on the radio,
+        // 2026-12-21; the write back was refused by the allow-list): they become spaces, and the trailing
+        // spaces go, the radio pads the memory itself
+        size_t len = strlen(out);
+        for (size_t i = 0; i < len; ++i) {
+            if (out[i] < ' ' || out[i] > '~' || out[i] == ';') {
+                out[i] = ' ';
+            }
+        }
+        while (len && out[len - 1] == ' ') out[--len] = '\0';
+    }
     return true;
 }
 
@@ -2223,6 +2235,7 @@ static void keyer_restore(cdc_acm_dev_hdl_t dev)
         text[CAT_KEYER_TEXT_MAX] = '\0';
     }
     char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
+    if (s_keyer_mem.rtty && !text[0]) strlcpy(text, " ", sizeof(text));   // "EM0n;" alone would be a read
     snprintf(cmd, sizeof(cmd), s_keyer_mem.rtty ? "EM0%u%s;" : "KM%u%s;", s_keyer_mem.memory, text);
     char back[CAT_KEYER_TEXT_MAX + 2];
     if (cat_tx_kind(dev, cmd, CAT_LOG_CMD, false, CAT_AUTH_KEYER) == ESP_OK) {
