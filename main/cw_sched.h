@@ -78,6 +78,14 @@ bool cw_queue_line(cw_queue_t *q, int64_t now_us, int64_t *next_us);
  * CW: A-Z, 0-9, space and / ? . , = + - (what the radio's keyer memory plays).
  * RTTY (CW_FLAG_RTTY): A-Z, 0-9, space and - ? : ( ) . , ' / (Baudot, the same in CCITT and US). STOP has no text. */
 #define CW_FLAG_RTTY       0x08   // type 6 only: the RTTY message memory (EM) and encoder (EN), MAIN in RTTY
+/* RTTY FSK (owner 2026-12-21): with CW_FLAG_RTTY | CW_FLAG_FSK the board keys the text itself on the radio's Standard
+ * COM Port, 45.45 baud: [2] is the lines, bits 0-1 the shift line (SHIFT PORT), bits 2-3 the PTT line, each
+ * CW_LINE_RTS or CW_LINE_DTR, not the same one. The line is asserted for space and released for mark. */
+#define CW_FLAG_FSK        0x10
+#define RTTY_BIT_MS        22     // 45.45 baud
+#define RTTY_STOP_MS       33     // 1.5 stop bits
+#define RTTY_CHAR_MS       (6 * RTTY_BIT_MS + RTTY_STOP_MS)
+#define RTTY_FSK_ELEMS_MAX 256    // elements of one 50-character piece, with its shifts, fit with room to spare
 #define CW_TEXT_FRAME_TYPE 6
 #define CW_TEXT_HEADER     5
 #define CW_TEXT_MAX        50
@@ -90,6 +98,16 @@ typedef struct {
 cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame);
 /** How long the text takes at wpm (PARIS: a dot is 1200 / wpm ms; 3 dots between letters, 7 between words) */
 uint32_t cw_text_ms(const char *text, unsigned wpm);
+/** RTTY FSK shift state across the pieces of a session: -1 unknown (the session's start, or after a space,
+ *  which some receivers take as a return to letters), 0 letters, 1 figures */
+typedef struct { int8_t figures; } rtty_fsk_state_t;
+/** The text as FSK elements (each a space run: start_ms from t0_ms, down_ms its length), the LTRS / FIGS shifts
+ *  added; first: the session's start, LTRS CR LF before the text. Returns the count, 0 when it does not fit in
+ *  max; *end_ms is the end of the last stop bit. */
+unsigned rtty_fsk_elems(const char *text, bool first, rtty_fsk_state_t *st, uint32_t t0_ms, cw_elem_t *out,
+                        unsigned max, uint32_t *end_ms);
+/** How long rtty_fsk_elems() keys the text for (the same shifts), in ms */
+uint32_t rtty_fsk_ms(const char *text, bool first, rtty_fsk_state_t st);
 /** How long the radio's RTTY encoder takes for the text: 45.45 baud, 165 ms a character, the LTRS / FIGS shifts,
  *  and the CR LF and shift characters it may add (an estimate on the long side) */
 uint32_t rtty_text_ms(const char *text);

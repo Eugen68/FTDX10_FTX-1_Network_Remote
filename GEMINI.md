@@ -22,6 +22,9 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    for RTTY, owner 2026-12-21) for the CW and RTTY keyer panels' macros and free text, only from the authenticated web
    TX / CW panel, behind the TX password, the heartbeat, the TX time limit and SWR protection (`CAT_AUTH_KEYER`, `KY` /
    `EN` only inside the web keyer session); TX0 on every stop; the memory's own message is read first and put back after.
+   Exception (owner, 2026-12-21): RTTY FSK from the web RTTY keyer panel: the board keys the text on the Standard COM
+   Port, the shift on the RTTY SHIFT PORT line and PTT on the other line, only behind the TX password, the heartbeat,
+   the TX time limit and SWR protection, MAIN in RTTY; both lines low whenever no RTTY FSK session runs, then TX0.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
    Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from

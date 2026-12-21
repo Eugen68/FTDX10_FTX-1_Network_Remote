@@ -25,6 +25,7 @@ int main(void)
         memset(c.rtty_text[i], '/', CW_CFG_TEXT_MAX); c.rtty_text[i][CW_CFG_TEXT_MAX] = 0;
     }
     c.rtty_panel = true;
+    c.rtty_fsk = true; c.rtty_shift = 1;
     const int n = cw_cfg_format(&c, json, sizeof(json));
     assert(n > 0 && (size_t)n < sizeof(json));
     assert(cw_cfg_parse(json, &d) && memcmp(&c, &d, sizeof(c)) == 0);
@@ -39,6 +40,10 @@ int main(void)
                         "{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},"
                         "{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"}]}", &c));
     assert(c.rtty_panel && !strcmp(c.rtty_text[0], "RYRY") && !strcmp(c.title[0], "CQ"));
+    // RTTY FSK: off by default, shift on DTR (PTT on RTS)
+    assert(cw_cfg_parse("{}", &c) && !c.rtty_fsk && c.rtty_shift == 2);
+    assert(cw_cfg_parse("{\"rkey\":\"fsk\",\"rshift\":\"rts\"}", &c) && c.rtty_fsk && c.rtty_shift == 1);
+    assert(cw_cfg_parse("{\"rkey\":\"radio\"}", &c) && !c.rtty_fsk);
 
     // Refused: out of range, unknown key, a key twice, bad characters, too long, wrong macro count, trailing data
     const char *bad[] = {
@@ -46,7 +51,7 @@ int main(void)
         "{\"mode\":\"C\"}", "{\"mode\":\"\"}", "{\"line\":\"usb\"}", "{\"x\":1}", "{\"wpm\":20,\"wpm\":20}",
         "{\"panel\":1}", "{\"keyer\":\"cat\"}", "{\"mem\":0}", "{\"mem\":6}", "{\"keyer\":true}",
         "{\"wpm\":-1}", "{\"rpanel\":1}", "{\"rmacros\":[]}", "{\"wpm\":20", "{\"wpm\":20}x", "",
-        "{\"macros\":[]}",
+        "{\"macros\":[]}", "{\"rkey\":\"cat\"}", "{\"rshift\":\"auto\"}", "{\"rkey\":true}",
         "{\"macros\":[{\"t\":\"A\",\"x\":\"B\"}]}",
         "{\"macros\":[{\"t\":\"A\\\"\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},"
         "{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"}]}",

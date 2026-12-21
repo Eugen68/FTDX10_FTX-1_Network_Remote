@@ -136,8 +136,16 @@
       </form>
       <label class="settings-item" title="Macros M1–M8 and free text sent by the FTDX10's own RTTY encoder (EM / EN, the keyer memory above). Shown on an FTDX10 while TX is enabled on the board. Kept on the board"><input type="checkbox" id="rtkPanelShown"> RTTY keyer panel (FTDX10, under the decoders)</label>
       <form id="rtkForm" class="cwk-form" autocomplete="off">
-        <p class="settings-note">RTTY macros: radio in RTTY (RTTY-L / RTTY-U), the keyer memory above is used and put back after. The
-          radio sends A–Z, 0–9 and - ? : ( ) . , ' /; other characters are left out. {call}, {mycall}, {qth}, {name} as for CW.</p>
+        <div class="settings-row">
+          <label title="Radio encoder: the text is written into the keyer memory above and sent by the FTDX10's own RTTY encoder (CAT, EM / EN). FSK: the board keys the text itself on the Standard COM Port at 45.45 baud, with no CAT delay: the shift on one line, PTT on the other">RTTY transmit
+            <select name="rkey"><option value="radio">Radio encoder (CAT)</option><option value="fsk">FSK (DTR/RTS)</option></select></label>
+          <label title="FSK: the line of the radio's RTTY SHIFT PORT menu (MODE RTTY). PTT goes on the other line: set the radio's RTTY PTT to it">FSK shift
+            <select name="rshift"><option value="dtr">DTR (PTT on RTS)</option><option value="rts">RTS (PTT on DTR)</option></select></label>
+        </div>
+        <p class="settings-note">RTTY macros: radio in RTTY (RTTY-L / RTTY-U). Radio encoder: the keyer memory above is used and put back
+          after. FSK: the radio's RTTY SHIFT PORT on the shift line, its RTTY PTT on the other line; space keys the shift line
+          (swap with POLARITY-TX if the tones come out reversed). Both send A–Z, 0–9 and - ? : ( ) . , ' /; other characters
+          are left out. {call}, {mycall}, {qth}, {name} as for CW.</p>
         <div class="cwk-macros-edit">
           <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="RTTY M1 title" autocomplete="off">
             <input name="x0" maxlength="120" aria-label="RTTY M1 text" autocomplete="off" spellcheck="false"></div>

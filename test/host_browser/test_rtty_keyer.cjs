@@ -159,11 +159,43 @@ function parse(buf) {
   await page.click('#rtkStopBtn');
   board({});
 
+  // FSK (DTR / RTS): the setting is kept on the board; frames carry the FSK flag and the lines (shift, PTT the other)
+  await page.evaluate(() => { const e = document.getElementById('rtkForm').elements.rkey;
+    e.value = 'fsk'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  for (let i = 0; i < 120 && posts.at(-1).rkey !== 'fsk'; ++i) await page.waitForTimeout(50);
+  assert.equal(posts.at(-1).rkey, 'fsk');
+  frames.length = 0;
+  await page.click('[data-rtk-macro="0"]');
+  await page.waitForTimeout(100);
+  assert.deepEqual([frames[0].flags, frames[0].mem, frames[0].wpm, frames[0].text],
+    [1 | 8 | 16, 2 | (1 << 2), 0, 'CQ CQ DE YO9VA YO9VA PSE K'], 'FSK, shift DTR, PTT RTS');
+  assert.match(await page.textContent('#rtkInfo'), /RTTY FSK, shift DTR, PTT RTS/);
+  board({ state: 'KEYED', owner: true, cw: true, cw_line: 'FSK', left_s: 110, cw_queued: 40 });
+  await page.waitForTimeout(100);
+  assert.match(await page.textContent('#rtkState'), /sending · 110 s/);
+  assert.doesNotMatch(await page.textContent('#cwkState'), /keying/, 'an FSK session is not the CW keyer\'s');
+  await page.click('#rtkStopBtn');
+  await page.waitForTimeout(50);
+  assert.deepEqual([frames.at(-1).flags, frames.at(-1).n], [4 | 8 | 16, 0], 'an FSK STOP');
+  board({});
+  await page.evaluate(() => { const e = document.getElementById('rtkForm').elements.rshift;
+    e.value = 'rts'; e.dispatchEvent(new Event('input', { bubbles: true })); });
+  for (let i = 0; i < 120 && posts.at(-1).rshift !== 'rts'; ++i) await page.waitForTimeout(50);
+  frames.length = 0;
+  await page.fill('#rtkText', 'tu');
+  await page.press('#rtkText', 'Enter');
+  await page.waitForTimeout(100);
+  assert.equal(frames[0].mem, 1 | (2 << 2), 'shift RTS, PTT DTR');
+  await page.click('#rtkStopBtn');
+  board({});
+  const lines = await page.evaluate(() => [RttyKeyerCore.lines('dtr'), RttyKeyerCore.lines('rts')]);
+  assert.deepEqual(lines, [6, 9]);
+
   // Another radio: the panel hides
   await page.evaluate(() => { lastCatState = Object.assign({}, lastCatState, { rig: 'FTX-1' }); rtkApplyCfg(); });
   assert.equal(await page.isHidden('#rttyKeySec'), true, 'FTDX10 only');
 
   assert.deepEqual(errors, []);
   await browser.close();
-  console.log('RTTY keyer: RTTY frames, pieces, Baudot characters, STOP, refusal, settings and FTDX10 only passed');
+  console.log('RTTY keyer: RTTY frames, pieces, Baudot characters, STOP, refusal, settings, FSK and FTDX10 only passed');
 })().catch((e) => { console.error(e); process.exit(1); });

@@ -31,7 +31,7 @@ static const char *const s_rtty_texts[CW_CFG_MACROS] = {
 
 void cw_cfg_defaults(cw_cfg_t *cfg)
 {
-    *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50, .memory = 5};
+    *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50, .memory = 5, .rtty_shift = 2};
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         snprintf(cfg->title[i], sizeof(cfg->title[i]), "%s", s_titles[i]);
         snprintf(cfg->text[i], sizeof(cfg->text[i]), "%s", s_texts[i]);
@@ -158,6 +158,19 @@ static bool parse_fields(const char *json, cw_cfg_t *cfg)
             else if (!strcmp(word, "radio")) cfg->radio_keyer = true;
             else return false;
         } else if (!strcmp(key, "mem")) { bit = 1024; if (!parse_uint(&p, 1, 5, &v)) return false; cfg->memory = (uint8_t)v; }
+        else if (!strcmp(key, "rkey")) {
+            bit = 8192;
+            if (!parse_string(&p, word, 5)) return false;
+            if (!strcmp(word, "radio")) cfg->rtty_fsk = false;
+            else if (!strcmp(word, "fsk")) cfg->rtty_fsk = true;
+            else return false;
+        } else if (!strcmp(key, "rshift")) {
+            bit = 16384;
+            if (!parse_string(&p, word, 3)) return false;
+            if (!strcmp(word, "rts")) cfg->rtty_shift = 1;
+            else if (!strcmp(word, "dtr")) cfg->rtty_shift = 2;
+            else return false;
+        }
         else return false;
         if (seen & bit) return false;   // a key given twice
         seen |= bit;
@@ -196,6 +209,9 @@ int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size)
         n += snprintf(out + n, size - n, "%s{\"t\":\"%s\",\"x\":\"%s\"}", i ? "," : "", cfg->rtty_title[i],
                       cfg->rtty_text[i]);
     }
-    if (n >= 0 && (size_t)n < size) n += snprintf(out + n, size - n, "]}");
+    if (n >= 0 && (size_t)n < size) {
+        n += snprintf(out + n, size - n, "],\"rkey\":\"%s\",\"rshift\":\"%s\"}", cfg->rtty_fsk ? "fsk" : "radio",
+                      cfg->rtty_shift == 1 ? "rts" : "dtr");
+    }
     return n >= 0 && (size_t)n < size ? n : -1;
 }

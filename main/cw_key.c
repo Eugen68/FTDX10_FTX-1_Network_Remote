@@ -19,6 +19,9 @@ _Static_assert(CW_LINE_AUTO == CAT_CW_LINE_AUTO && CW_LINE_RTS == CAT_CW_LINE_RT
 #define CW_TEXT_PIECES   16         // radio keyer: text pieces waiting (50 characters each)
 #define CW_TEXT_TAIL_US  300000LL   // after a piece's computed length: the CAT write and the radio's own start
 #define CW_TEXT_SEND_US  2000000LL  // a piece the CAT task has not sent by then stops the session
+#define FSK_LEAD_US      300000LL   // RTTY FSK: mark after the PTT line, before the first start bit
+#define FSK_NEXT_US      20000LL    // a later piece, when the one before has played out
+#define FSK_TAIL_US      150000LL   // planning margin per piece: the gap between pieces
 
 // Lock order: the TX lock, then s_mutex, then the CAT keying-port lock. Nothing here calls tx.c with s_mutex held.
 static SemaphoreHandle_t s_mutex;
@@ -46,6 +49,18 @@ static bool radio_line(cat_cw_line_t line)
 {
     return line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY;
 }
+
+// A text session (radio keyer or RTTY FSK): the paddles stay off, its pieces are in s_pieces
+static bool text_line(cat_cw_line_t line)
+{
+    return radio_line(line) || line == CAT_CW_LINE_FSK;
+}
+
+// RTTY FSK (owner 2026-12-21): the board keys the pieces itself, 45.45 baud, through the element queue
+static cw_elem_t *s_fsk_elems;          // RTTY_FSK_ELEMS_MAX, PSRAM
+static rtty_fsk_state_t s_fsk_state;
+static bool s_fsk_first;                // the session's first piece: LTRS CR LF before it
+static uint16_t s_fsk_burst;
 static int64_t s_handed_at, s_play_until, s_planned_end;
 static uint32_t s_handed_ms;
 
@@ -98,12 +113,46 @@ static void radio_step(int64_t now, int64_t *next, uint32_t *release, const char
 static void set_line(bool down, uint32_t *release, const char **reason)
 {
     if (down == s_down) return;
-    const esp_err_t err = cat_cw_key(down, s_line);
+    // FSK: down is space, on the shift line; its PTT line stays asserted
+    const esp_err_t err = s_line == CAT_CW_LINE_FSK ? cat_fsk_key(down) : cat_cw_key(down, s_line);
     s_down = down;
     if (err != ESP_OK && !*release) {
         *release = s_owner;
         *reason = "CW keying line write failed";
         ESP_LOGW(TAG, "key %s: %s", down ? "down" : "up", esp_err_to_name(err));
+    }
+}
+
+/** RTTY FSK: the next piece into the element queue once there is room for it. Caller holds s_mutex. */
+static void fsk_feed(int64_t now, uint32_t *release, const char **reason)
+{
+    if (!s_piece_count || s_q->count + RTTY_FSK_ELEMS_MAX > CW_QUEUE_MAX) return;
+    const cw_piece_t *p = &s_pieces[s_piece_head];
+    uint32_t end_ms = 0;
+    const unsigned n = rtty_fsk_elems(p->text, s_fsk_first, &s_fsk_state, 0, s_fsk_elems, RTTY_FSK_ELEMS_MAX, &end_ms);
+    const bool first = s_fsk_first;
+    s_fsk_first = false;
+    s_piece_head = (s_piece_head + 1) % CW_TEXT_PIECES;
+    --s_piece_count;
+    if (!n) return;   // nothing to key (cannot happen with a parsed piece)
+    // One burst per piece, in frames of at most CW_FRAME_MAX_ELEMS; after the queued one, never over it
+    const int64_t delay = first ? FSK_LEAD_US : FSK_NEXT_US;
+    ++s_fsk_burst;
+    for (unsigned i = 0; i < n; i += CW_FRAME_MAX_ELEMS) {
+        const unsigned count = n - i < CW_FRAME_MAX_ELEMS ? n - i : CW_FRAME_MAX_ELEMS;
+        const cw_frame_t f = {.flags = (uint8_t)((i == 0 ? CW_FLAG_FIRST : 0) | (i + count == n ? CW_FLAG_LAST : 0)),
+                              .burst = s_fsk_burst, .count = (uint8_t)count};
+        if (cw_queue_add(s_q, &f, s_fsk_elems + i, now, delay) != CW_OK) {
+            *release = s_owner;
+            *reason = "RTTY FSK queue full";
+            return;
+        }
+    }
+    // The last stop bit ends after the last space run: the idle end counts from there
+    s_q->last_up_us += (int64_t)(end_ms - (s_fsk_elems[n - 1].start_ms + s_fsk_elems[n - 1].down_ms)) * 1000;
+    if (s_q->last_up_us > s_deadline && !*release) {
+        *release = s_owner;
+        *reason = "RTTY longer than the TX time left";
     }
 }
 
@@ -125,13 +174,19 @@ static void cw_task(void *arg)
         } else if (s_open) {
             const int64_t now = esp_timer_get_time();
             int64_t next;
+            const bool fsk = s_line == CAT_CW_LINE_FSK;
+            if (fsk) fsk_feed(now, &release, &reason);
             set_line(cw_queue_line(s_q, now, &next), &release, &reason);
-            if (!s_q->count) {
+            if (fsk && s_piece_count) {
+                const int64_t retry = now + 20000;   // room in the queue soon
+                if (retry < next) next = retry;
+            }
+            if (!s_q->count && !(fsk && s_piece_count)) {
                 const int64_t idle_from = s_q->last_up_us > s_opened_at ? s_q->last_up_us : s_opened_at;
                 if (now - idle_from >= CW_IDLE_END_US) {
                     if (!release) {
                         release = s_owner;
-                        reason = "CW sent";
+                        reason = fsk ? "RTTY sent" : "CW sent";
                     }
                 } else {
                     next = idle_from + CW_IDLE_END_US;
@@ -156,7 +211,8 @@ esp_err_t cw_key_init(void)
     s_mutex = xSemaphoreCreateMutex();
     s_q = heap_caps_calloc(1, sizeof(*s_q), MALLOC_CAP_SPIRAM);
     s_pieces = heap_caps_calloc(CW_TEXT_PIECES, sizeof(*s_pieces), MALLOC_CAP_SPIRAM);
-    if (!s_mutex || !s_q || !s_pieces) return ESP_ERR_NO_MEM;
+    s_fsk_elems = heap_caps_calloc(RTTY_FSK_ELEMS_MAX, sizeof(*s_fsk_elems), MALLOC_CAP_SPIRAM);
+    if (!s_mutex || !s_q || !s_pieces || !s_fsk_elems) return ESP_ERR_NO_MEM;
     cw_queue_init(s_q);
     return ESP_OK;
 }
@@ -176,6 +232,8 @@ void cw_key_open(uint32_t owner, cat_cw_line_t line, int64_t deadline_us)
     s_piece_head = s_piece_count = 0;
     s_handed = false;
     s_play_until = s_planned_end = 0;
+    s_fsk_state = (rtty_fsk_state_t){-1};
+    s_fsk_first = true;
     xSemaphoreGive(s_mutex);
 }
 
@@ -241,9 +299,10 @@ const char *cw_key_submit(uint32_t owner, const uint8_t *buf, size_t len)
         xTaskNotifyGive(s_task);
         return NULL;
     }
-    if (session_is(owner) && radio_line(s_line)) {
+    if (session_is(owner) && text_line(s_line)) {
         xSemaphoreGive(s_mutex);
-        return "The radio keyer is sending";   // paddles stay off until its over ends
+        return s_line == CAT_CW_LINE_FSK ? "The RTTY keyer is sending"
+                                         : "The radio keyer is sending";   // paddles stay off until its over ends
     }
     if (!session_is(owner)) {
         xSemaphoreGive(s_mutex);
@@ -289,10 +348,12 @@ cw_key_status_t cw_key_status(uint32_t owner)
     st.open = session_is(owner);
     if (st.open) {
         const bool rts = s_line == CAT_CW_LINE_AUTO ? radio.cw_line == 1 : s_line == CAT_CW_LINE_RTS;
-        st.line = s_line == CAT_CW_LINE_RTTY ? "RTTY" : s_line == CAT_CW_LINE_RADIO ? "RADIO" : rts ? "RTS" : "DTR";
+        st.line = s_line == CAT_CW_LINE_RTTY ? "RTTY" : s_line == CAT_CW_LINE_FSK ? "FSK" :
+                  s_line == CAT_CW_LINE_RADIO ? "RADIO" : rts ? "RTS" : "DTR";
         st.delay_ms = s_delay_ms;
         st.late = s_q->late;
-        st.queued = radio_line(s_line) ? s_piece_count + (s_handed ? 1 : 0) : s_q->count;
+        st.queued = radio_line(s_line) ? s_piece_count + (s_handed ? 1 : 0) :
+                    s_line == CAT_CW_LINE_FSK ? s_piece_count + s_q->count : s_q->count;
     }
     xSemaphoreGive(s_mutex);
     return st;
@@ -311,21 +372,38 @@ const char *cw_key_submit_text(uint32_t owner, const uint8_t *buf, size_t len)
         return "Invalid radio keyer frame";
     }
     const bool rtty = f.flags & CW_FLAG_RTTY;
-    const cat_cw_line_t line = rtty ? CAT_CW_LINE_RTTY : CAT_CW_LINE_RADIO;
+    const bool fsk = f.flags & CW_FLAG_FSK;
+    const cat_cw_line_t line = fsk ? CAT_CW_LINE_FSK : rtty ? CAT_CW_LINE_RTTY : CAT_CW_LINE_RADIO;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
-    const bool radio = session_is(owner) && radio_line(s_line);
+    const bool radio = session_is(owner) && text_line(s_line);
     const bool mine = radio && s_line == line;
     xSemaphoreGive(s_mutex);
     if (f.flags & CW_FLAG_STOP) {
-        // The radio plays a piece on its own: only TX0 stops it, so STOP ends the session (CW or RTTY)
+        // The radio plays a piece on its own: only TX0 stops it, so STOP ends the session (CW or RTTY);
+        // RTTY FSK stops the same way, its lines low first
         if (radio) tx_release(owner, rtty ? "RTTY stopped" : "CW stopped");
         return NULL;
     }
     if (radio && !mine) return rtty ? "The CW radio keyer is sending" : "The RTTY keyer is sending";
     if (!mine) {
         if (!(f.flags & CW_FLAG_FIRST)) return "CW burst not open";
+        if (fsk) {
+            // [2] is the lines (cw_text_parse checked them): shift bits 0-1, PTT bits 2-3, CW_LINE_* = cat_cw_line_t
+            cat_fsk_lines((cat_cw_line_t)(f.memory & 3), (cat_cw_line_t)((f.memory >> 2) & 3));
+        }
         const char *refusal = open_session(owner, line);
         if (refusal) return refusal;
+        if (fsk) {
+            // The PTT line on, the shift line on mark: the radio transmits from here
+            xSemaphoreTake(s_mutex, portMAX_DELAY);
+            const esp_err_t err = session_is(owner) ? cat_fsk_key(false) : ESP_ERR_INVALID_STATE;
+            s_down = false;
+            xSemaphoreGive(s_mutex);
+            if (err != ESP_OK) {
+                tx_release(owner, "RTTY FSK line write failed");
+                return "RTTY FSK line write failed";
+            }
+        }
     }
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     const char *error = NULL;
@@ -339,9 +417,11 @@ const char *cw_key_submit_text(uint32_t owner, const uint8_t *buf, size_t len)
             s_wpm = f.wpm;
         }
         const int64_t now = esp_timer_get_time();
-        const uint32_t ms = rtty ? rtty_text_ms(f.text) : cw_text_ms(f.text, s_wpm);
-        const int64_t from = s_planned_end > now ? s_planned_end : now;
-        s_planned_end = from + (int64_t)ms * 1000 + CW_TEXT_TAIL_US;
+        // FSK: its shifts as from an unknown state (the longer case), after the lead or the gap between pieces
+        const uint32_t ms = fsk ? rtty_fsk_ms(f.text, !mine, (rtty_fsk_state_t){-1}) :
+                            rtty ? rtty_text_ms(f.text) : cw_text_ms(f.text, s_wpm);
+        const int64_t from = s_planned_end > now ? s_planned_end : now + (fsk && !mine ? FSK_LEAD_US : 0);
+        s_planned_end = from + (int64_t)ms * 1000 + (fsk ? FSK_TAIL_US : CW_TEXT_TAIL_US);
         if (s_planned_end > s_deadline) {
             error = rtty ? "RTTY longer than the TX time left" : "CW longer than the TX time left";
         } else {
