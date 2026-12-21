@@ -32,6 +32,9 @@ The drawing is also in [`acc-wiring.svg`](acc-wiring.svg) (for printing). It is 
 
 ## Before you build it
 
+- **The connector** is a **13-pin DIN of normal (full) size**, not a mini-DIN: the same as the Icom IC-7300's
+  ACC socket. A 13-pin DIN plug with wires (an IC-7300 ACC lead) or a 13-pin DIN extension cable fits; the author
+  soldered a shielded 4-wire cable directly to a 13-pin DIN plug, the shield to ground (pin 2).
 - **Check the pin positions** on the socket against the ACC drawing in the FTDX10 operating manual. The drawing
   above shows the signals, not where each pin sits on the plug.
 - Plug and unplug the ACC connector only with the radio's power supply off.
