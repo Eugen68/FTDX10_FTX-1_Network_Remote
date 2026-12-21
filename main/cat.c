@@ -295,6 +295,7 @@ typedef struct {
     const char *ex_rtty_pol;  // ... / POLARITY-RX (FTDX10; the FTX-1 has none); NULL = none
     bool roofing;             // RF0: roofing filter choice (FTDX10; the FTX-1 has no RF command)
     const char *ex_pc_keying; // CW SETTING / MODE CW / PC KEYING (read only, for the web CW keyer)
+    const char *ex_fsk_port;  // RADIO SETTING / MODE RTTY / SHIFT PORT (read only, for RTTY FSK): 0 SHIFT, 1 DTR, 2 RTS
     char pc_keying_rts;       // its answer for RTS; DTR is the next digit
 } rig_profile_t;
 
@@ -328,7 +329,7 @@ static const rig_profile_t s_profiles[] = {
         .rig = CAT_RIG_FTDX10, .name = "FTDX10", .id = "0761",
         .freq_min = 30000U, .freq_max = 75000000U,
         .can_tx = true, .ex_read = {"010415", "010416", "010417", "010113", "010114", "010115", "010213", "010215", "010216",
-                                    "010515", "010507", "020116"},
+                                    "010515", "010507", "020116", "010514"},
         .dual_rx = false, .can_control = true, .c4fm = false, .has_ri = false, .has_by_tx = true,
         .meter_side = '1', .sq_max = 100,
         .ex_data_out = "010413",      // RADIO SETTING / MODE PSK/DATA / DATA OUT LEVEL
@@ -343,6 +344,7 @@ static const rig_profile_t s_profiles[] = {
         .sync_filter = "SH0;RF0;", .roofing = true,
         .ex_rtty_mark = "010515", .ex_rtty_pol = "010507",
         .ex_pc_keying = "020116", .pc_keying_rts = '2',   // 0 OFF, 1 DAKY, 2 RTS, 3 DTR
+        .ex_fsk_port = "010514",
         .resync_vfo = "FA;FB;MD0;MD1;",
     },
 };
@@ -1341,7 +1343,7 @@ static void publish(bool connected, int busy, int s_main, int s_sub,
         s_state.rx_vfo_sub = false;
         s_state.width_code[0] = s_state.width_code[1] = -1;
         s_state.key_pitch = -1;
-        s_state.cw_line = s_state.bk_in = -1;
+        s_state.cw_line = s_state.bk_in = s_state.fsk_line = -1;
         s_state.rtty_mark_code = s_state.rtty_pol_code = -1;
         frontend_unread();
         s_state.scope_level_known = false;
@@ -1682,6 +1684,15 @@ static void handle_cat_packet(const char *pkt)
         const bool ant2op = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030703", 6) == 0;
         const bool tuner_select = s_rig->rig == CAT_RIG_FTX1 && memcmp(pkt + 2, "030104", 6) == 0;
         const bool pc_keying = s_rig->ex_pc_keying && memcmp(pkt + 2, s_rig->ex_pc_keying, 6) == 0;
+        const bool fsk_port = s_rig->ex_fsk_port && memcmp(pkt + 2, s_rig->ex_fsk_port, 6) == 0;
+        if (fsk_port) {
+            if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
+                s_state.fsk_line = pkt[8] == '2' ? 1 : pkt[8] == '1' ? 2 : 0;   // as cw_line: 1 RTS, 2 DTR
+                s_last_answer_us = now_pkt_us;
+                xSemaphoreGive(s_lock);
+            }
+            return;
+        }
         if (pc_keying) {
             if (xSemaphoreTake(s_lock, pdMS_TO_TICKS(10)) == pdTRUE) {
                 s_state.cw_line = pkt[8] == s_rig->pc_keying_rts ? 1 : pkt[8] == s_rig->pc_keying_rts + 1 ? 2 : 0;
@@ -2525,8 +2536,9 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             if (rig->can_control) send_poll(dev, "KP;");
             // Web CW keyer (read only): which line PC KEYING uses, and BK-IN; the Standard COM Port for its lines
             if (rig->can_tx && rig->ex_pc_keying && app_config_tx_enabled()) {
-                char ex[16];
-                snprintf(ex, sizeof(ex), "EX%s;BI;", rig->ex_pc_keying);
+                char ex[32];
+                snprintf(ex, sizeof(ex), "EX%s;BI;%s%s%s", rig->ex_pc_keying, rig->ex_fsk_port ? "EX" : "",
+                         rig->ex_fsk_port ? rig->ex_fsk_port : "", rig->ex_fsk_port ? ";" : "");
                 send_poll(dev, ex);
                 cw_port_open(dev);
             }
@@ -2778,12 +2790,45 @@ static void cw_port_close(void)
     xSemaphoreGive(s_lock);
 }
 
+// RTTY FSK: the session's lines (set by cw_key before the session opens)
+static cat_cw_line_t s_fsk_shift = CAT_CW_LINE_DTR, s_fsk_ptt = CAT_CW_LINE_RTS;
+
+void cat_fsk_lines(cat_cw_line_t shift, cat_cw_line_t ptt)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    s_fsk_shift = shift;
+    s_fsk_ptt = ptt;
+    xSemaphoreGive(s_lock);
+}
+
+esp_err_t cat_fsk_key(bool space)
+{
+    if (!s_cw_lock || !atomic_load(&s_cw_session)) return ESP_ERR_INVALID_STATE;
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const cat_cw_line_t shift = s_fsk_shift, ptt = s_fsk_ptt;
+    xSemaphoreGive(s_lock);
+    if ((shift != CAT_CW_LINE_RTS && shift != CAT_CW_LINE_DTR) || (ptt != CAT_CW_LINE_RTS && ptt != CAT_CW_LINE_DTR) ||
+        shift == ptt) return ESP_ERR_INVALID_STATE;
+    // The write mask (0x0300) with both lines' states: bit 0 DTR, bit 1 RTS
+    uint16_t value = CP210X_MHS_DTR_RTS_LOW | (ptt == CAT_CW_LINE_DTR ? 1 : 2);
+    if (space) value |= shift == CAT_CW_LINE_DTR ? 1 : 2;
+    xSemaphoreTake(s_cw_lock, portMAX_DELAY);
+    const esp_err_t err = s_cw_port && !atomic_load(&s_cw_gone)
+        ? cdc_acm_host_send_custom_request(s_cw_port, CP210X_REQ_OUT, CP210X_SET_MHS, value, s_cw_intf, 0, NULL)
+        : ESP_ERR_INVALID_STATE;
+    xSemaphoreGive(s_cw_lock);
+    return err;
+}
+
 esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
 {
-    if (line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY) return down ? ESP_ERR_INVALID_ARG : ESP_OK;   // no line
+    if (line == CAT_CW_LINE_RADIO || line == CAT_CW_LINE_RTTY || line == CAT_CW_LINE_FSK) {
+        if (down) return ESP_ERR_INVALID_ARG;   // FSK keys with cat_fsk_key(); key up clears its lines below
+        if (line != CAT_CW_LINE_FSK) return ESP_OK;   // no line
+    }
     if (!s_cw_lock) return ESP_ERR_INVALID_STATE;
     uint16_t value = CP210X_MHS_DTR_RTS_LOW;
-    if (down) {
+    if (down) {   // AUTO, RTS or DTR here
         xSemaphoreTake(s_lock, portMAX_DELAY);
         const int8_t menu = s_state.cw_line;
         xSemaphoreGive(s_lock);
@@ -3221,7 +3266,7 @@ esp_err_t cat_init(void)
     // Values not read yet, the same as after a disconnect.
     s_state.width_code[0] = s_state.width_code[1] = -1;
     s_state.key_pitch = -1;
-    s_state.cw_line = s_state.bk_in = -1;
+    s_state.cw_line = s_state.bk_in = s_state.fsk_line = -1;
     s_state.antenna_select = -1;
     s_state.tuner_type[0] = s_state.tuner_type[1] = -1;
     s_state.ant2_op = s_state.tuner_select = s_state.tuner_on = -1;
@@ -3530,6 +3575,25 @@ const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line)
     }
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
+    if (line == CAT_CW_LINE_FSK) {
+        const int8_t port = s_state.fsk_line;
+        if (s_state.rig != CAT_RIG_FTDX10) {
+            reason = "RTTY FSK works on the FTDX10 only";
+        } else if (!s_state.cw_port) {
+            reason = "The radio's Standard COM Port (FSK keying) is not open";
+        } else if (port < 0) {
+            reason = "Waiting for the RTTY SHIFT PORT menu";
+        } else if (port == 0) {
+            reason = "Set RTTY SHIFT PORT to DTR or RTS (MODE RTTY menu)";
+        } else if ((s_fsk_shift == CAT_CW_LINE_RTS) != (port == 1)) {
+            reason = port == 1 ? "RTTY SHIFT PORT is RTS: choose RTS for the shift"
+                               : "RTTY SHIFT PORT is DTR: choose DTR for the shift";
+        } else {
+            reason = tx_mode_error_locked(keyed_at, TX_MODE_RTTY);
+        }
+        xSemaphoreGive(s_lock);
+        return reason;
+    }
     const int8_t menu = s_state.cw_line;
     if (!s_state.cw_port) {
         reason = "The radio's Standard COM Port (CW keying) is not open";

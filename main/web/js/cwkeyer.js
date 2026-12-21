@@ -516,7 +516,7 @@ function cwkTxState(state) {
     cwkState.textContent = '';
     return;
   }
-  cwkSession = state.cw === true && state.cw_line !== 'RTTY';   // an RTTY keyer session is rttykeyer.js's
+  cwkSession = state.cw === true && state.cw_line !== 'RTTY' && state.cw_line !== 'FSK';   // RTTY is rttykeyer.js's
   if (state.error && (cwkMacro || cwkRadioBusy() || performance.now() - cwkLastSend < 2500)) {
     cwkStop(state.error);
   }

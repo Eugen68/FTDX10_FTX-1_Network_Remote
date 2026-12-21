@@ -95,6 +95,7 @@ typedef struct {
     int8_t tuner_on;        /*!< FTX-1 AC readback: 0 OFF, 1 ON, -1 unread */
     int8_t cw_line;         /*!< PC KEYING menu (CW SETTING / MODE CW): 0 OFF or DAKY, 1 RTS, 2 DTR, -1 unread */
     int8_t bk_in;           /*!< BI: 0 break-in off, 1 on, -1 unread */
+    int8_t fsk_line;        /*!< RTTY SHIFT PORT (MODE RTTY, FTDX10): 0 SHIFT (rear jack), 1 RTS, 2 DTR, -1 unread */
     bool cw_port;           /*!< The radio's Standard COM Port (CW keying by DTR / RTS) is open */
     char cw_port_why[64];   /*!< Why it is not open (the last attempt), for the page and the serial log */
     uint8_t s_main;         /*!< S meter, MAIN side, 0-255 */
@@ -208,12 +209,20 @@ const char *cat_data_mode_error(void);
  * the CAT port, is opened for its DTR / RTS lines only; the PC KEYING menu says which one keys the radio. */
 typedef enum { CAT_CW_LINE_AUTO, CAT_CW_LINE_RTS, CAT_CW_LINE_DTR,
                CAT_CW_LINE_RADIO,  /* no line: the FTDX10's own keyer plays the text (cat_keyer_play) */
-               CAT_CW_LINE_RTTY    /* no line: the FTDX10's RTTY encoder sends the text (EM / EN), MAIN in RTTY */
+               CAT_CW_LINE_RTTY,   /* no line: the FTDX10's RTTY encoder sends the text (EM / EN), MAIN in RTTY */
+               CAT_CW_LINE_FSK     /* RTTY FSK keyed by the board: shift and PTT on the two lines (cat_fsk_lines) */
 } cat_cw_line_t;
 /** Raise (down = false) or lower the keying line. AUTO uses the PC KEYING menu. Raising clears both lines. */
 esp_err_t cat_cw_key(bool down, cat_cw_line_t line);
 /** Why CW keying cannot start or must stop, NULL when ready: port, PC KEYING, BK-IN, mode, TX VFO */
 const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line);
+/* RTTY FSK (FTDX10, owner 2026-12-21): the board keys the text itself on the Standard COM Port at 45.45 baud, the
+ * line of the RTTY SHIFT PORT menu asserted for space (released for mark), the other line, the radio's RTTY PTT,
+ * asserted for the whole session. Both lines are low outside it. */
+/** The FSK session's lines (CAT_CW_LINE_RTS or CAT_CW_LINE_DTR each, not the same): set before its session opens */
+void cat_fsk_lines(cat_cw_line_t shift, cat_cw_line_t ptt);
+/** Inside the FSK session: the PTT line asserted, the shift line asserted for space */
+esp_err_t cat_fsk_key(bool space);
 
 /* FTDX10 radio keyer (owner, 2026-12-20): the web CW keyer's text played by the radio's own keyer. Each piece is
  * written into keyer memory 1-5 (KM) and played with KY by the CAT task, only inside the CW session; the memory's

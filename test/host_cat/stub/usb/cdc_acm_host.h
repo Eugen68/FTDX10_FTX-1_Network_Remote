@@ -42,6 +42,8 @@ static inline esp_err_t cdc_acm_host_close(cdc_acm_dev_hdl_t d)
 static inline esp_err_t cdc_acm_host_install(const cdc_acm_host_driver_config_t *c){return 0;}
 static inline esp_err_t cdc_acm_host_send_custom_request(cdc_acm_dev_hdl_t d, uint8_t a, uint8_t b, uint16_t c, uint16_t e, uint16_t f, uint8_t *g)
 {
-    (void)a; (void)c; (void)e;
+    (void)a; (void)e;
+    extern uint16_t g_cdc_request_value;
+    g_cdc_request_value = c;
     return g_cdc_request_hook ? g_cdc_request_hook(d, b, f, g) : ESP_OK;
 }

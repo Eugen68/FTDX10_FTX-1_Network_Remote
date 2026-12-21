@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: GPL-3.0-only
-// ---- RTTY keyer panel (FTDX10): macros M1–M8 and free text sent by the radio's own RTTY encoder. The page sends the
-// text in pieces of at most 50 characters (binary type 6 with the RTTY flag) over the TX WebSocket; the board writes
-// each into the RTTY message memory (EM) and sends it (EN), behind the TX password, the heartbeat, the TX time limit
-// and SWR protection. STOP and every TX stop send TX0. The macros are kept on the board with the CW keyer's (/cwcfg).
+// ---- RTTY keyer panel (FTDX10): macros M1–M8 and free text sent by the radio's own RTTY encoder, or keyed by the
+// board as FSK. The page sends the text in pieces of at most 50 characters (binary type 6 with the RTTY flag) over the
+// TX WebSocket; the board writes each into the RTTY message memory (EM) and sends it (EN), or (FSK flag) keys it at
+// 45.45 baud on the Standard COM Port, the shift on one line and PTT on the other. Behind the TX password, the
+// heartbeat, the TX time limit and SWR protection; STOP and every TX stop end it with TX0 (FSK: the lines low first).
+// The macros are kept on the board with the CW keyer's (/cwcfg).
 
 // Pure part (no DOM): the RTTY character set, the pieces and the frame
 const RttyKeyerCore = (() => {
@@ -25,11 +27,16 @@ const RttyKeyerCore = (() => {
     if (rest) out.push(rest);
     return out.filter((p) => /[A-Z0-9\-?:().,'/]/.test(p));
   }
-  // [6, flags | RTTY, memory 1-5, 0, n, n ASCII characters]; STOP has no text
-  const FLAG_RTTY = 8;
-  function frame(flags, memory, t) {
+  // [6, flags | RTTY, memory 1-5, 0, n, n ASCII characters]; STOP has no text. FSK: [2] is the lines instead, the
+  // shift (1 RTS, 2 DTR) in bits 0-1 and PTT, the other line, in bits 2-3
+  const FLAG_RTTY = 8, FLAG_FSK = 16;
+  function lines(shift) {
+    const s = shift === 'rts' ? 1 : 2;
+    return s | ((3 - s) << 2);
+  }
+  function frame(flags, memory, t, fsk) {
     const b = new Uint8Array(5 + t.length);
-    b.set([6, flags | FLAG_RTTY, memory, 0, t.length]);
+    b.set([6, flags | FLAG_RTTY | (fsk ? FLAG_FSK : 0), memory, 0, t.length]);
     for (let i = 0; i < t.length; i++) b[5 + i] = t.charCodeAt(i);
     return b;
   }
@@ -46,7 +53,7 @@ const RttyKeyerCore = (() => {
     }
     return n * 165;
   }
-  return { text, pieces, frame, ms, PIECES_MAX };
+  return { text, pieces, frame, lines, ms, PIECES_MAX };
 })();
 
 const rtkSec = document.getElementById('rttyKeySec');
@@ -80,7 +87,13 @@ function rtkApplyCfg() {
   if (!rtkForm.contains(document.activeElement)) {
     const f = rtkForm.elements;
     macros.forEach((m, i) => { f[`t${i}`].value = m.t; f[`x${i}`].value = m.x; });
+    f.rkey.value = rtkFsk() ? 'fsk' : 'radio';
+    f.rshift.value = cwkCfg.rshift === 'rts' ? 'rts' : 'dtr';
   }
+}
+
+function rtkFsk() {
+  return cwkCfg?.rkey === 'fsk';
 }
 
 function rtkBusy() {
@@ -116,18 +129,21 @@ function rtkSendText(t) {
   if (!pieces.length) { rtkInfo.textContent = 'Nothing the RTTY encoder can send'; return; }
   if (pieces.length > RttyKeyerCore.PIECES_MAX) { rtkInfo.textContent = 'Text too long for the RTTY keyer'; return; }
   if (rtkRun || rtkSession) rtkStop('');
-  const mem = cwkCfg.mem || 5;
-  pieces.forEach((p, i) => txSocket.send(RttyKeyerCore.frame(i ? 0 : CWK_FLAG_FIRST, mem, p)));
+  const fsk = rtkFsk();
+  const mem = fsk ? RttyKeyerCore.lines(cwkCfg.rshift) : cwkCfg.mem || 5;
+  pieces.forEach((p, i) => txSocket.send(RttyKeyerCore.frame(i ? 0 : CWK_FLAG_FIRST, mem, p, fsk)));
   rtkLastSend = performance.now();
   rtkRun = { until: rtkLastSend + pieces.reduce((sum, p) => sum + RttyKeyerCore.ms(p) + 300, 0) + 3000 };
   if (!txNetworkQuiet) txNetworkQuiet = true;
-  rtkInfo.textContent = `Sending (RTTY, memory ${mem}): ${pieces.join(' ')}`;
+  const shift = cwkCfg.rshift === 'rts' ? 'RTS' : 'DTR';
+  rtkInfo.textContent = fsk ? `Sending (RTTY FSK, shift ${shift}, PTT ${shift === 'RTS' ? 'DTR' : 'RTS'}): ${pieces.join(' ')}`
+    : `Sending (RTTY, memory ${mem}): ${pieces.join(' ')}`;
 }
 
 // STOP: the board sends TX0, which stops the radio's encoder
 function rtkStop(why) {
   if (txSocket?.readyState === WebSocket.OPEN && txAuthenticated) {
-    txSocket.send(RttyKeyerCore.frame(CWK_FLAG_STOP, 0, ''));
+    txSocket.send(RttyKeyerCore.frame(CWK_FLAG_STOP, 0, '', rtkFsk()));
   }
   rtkRun = null;
   if (why !== undefined) rtkInfo.textContent = why;
@@ -141,7 +157,7 @@ function rtkTxState(state) {
     rtkState.textContent = '';
     return;
   }
-  rtkSession = state.cw === true && state.cw_line === 'RTTY';
+  rtkSession = state.cw === true && (state.cw_line === 'RTTY' || state.cw_line === 'FSK');
   if (state.error && (rtkRun || performance.now() - rtkLastSend < 2500)) rtkStop(state.error);
   if (rtkRun && !rtkSession && performance.now() - rtkLastSend > 2500) rtkRun = null;
   rtkState.textContent = rtkSession ? `sending · ${state.left_s} s` +
@@ -175,6 +191,13 @@ rtkPanelBox.addEventListener('change', () => {
 });
 rtkForm.addEventListener('input', (e) => {
   if (!cwkCfg || !rtkMacros()) return;
+  if (e.target.name === 'rkey' || e.target.name === 'rshift') {
+    if (rtkRun || rtkSession) rtkStop('');
+    cwkCfg[e.target.name] = e.target.value;
+    rtkApplyCfg();
+    cwkSave();
+    return;
+  }
   const f = rtkForm.elements;
   const clean = (v, max) => v.replace(/[^A-Za-z0-9 .,?/=+\-'():;@!&{}<>]/g, '').slice(0, max);
   cwkCfg.rmacros = cwkCfg.rmacros.map((m, i) => ({ t: clean(f[`t${i}`].value, 8), x: clean(f[`x${i}`].value, 120) }));

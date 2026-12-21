@@ -1671,6 +1671,22 @@ once the session has ended and the radio is in RX again, checked the same way as
   behind the TX password, the heartbeat, the TX time limit (text longer than the time left is refused) and SWR
   protection. **STOP**, and every TX stop, sends TX0, which stops the encoder at once.
 
+#### RTTY FSK (DTR / RTS)
+
+With **RTTY transmit → FSK (DTR/RTS)** the board keys the text itself on the radio's Standard COM Port, with no CAT
+delay: 45.45 baud (22 ms bits, 1.5 stop bits), the LTRS / FIGS shifts added (a figure after a space says FIGS again,
+for receivers that unshift on space), LTRS CR LF at the start of each over. **FSK shift** picks the line:
+
+- the shift line (DTR or RTS) must be the radio's **RTTY SHIFT PORT** (RADIO SETTING → MODE RTTY); the board reads
+  that menu and refuses another line. Space asserts the line, mark releases it (POLARITY-TX swaps the tones if they
+  come out reversed);
+- PTT goes on the other line, held for the whole over: set the radio's RTTY PTT to it;
+- between pieces and after the text the carrier stays on mark, until 1 s after the last character; then both lines
+  go low and TX0 follows. Both lines are low whenever no RTTY FSK over runs;
+- the same limits as the radio encoder: MAIN (or SUB when it transmits) in RTTY-L / RTTY-U, the TX password, the
+  heartbeat, the TX time limit and SWR protection; STOP and every TX stop drop both lines at once, then TX0. No keyer
+  memory is used.
+
 ### CW keyer panel (paddles and macros)
 
 Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
