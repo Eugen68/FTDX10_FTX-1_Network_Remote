@@ -1627,12 +1627,31 @@ between overs and checked when an over starts. A key-down
 longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
 TX time left or than 512 elements.
 
+### Radio keyer (FTDX10, CAT)
+
+With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10)**, the macros and the free text are played by
+the FTDX10's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
+spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
+and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
+is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
+and writes it back once the radio is in RX again. The paddles always use DTR / RTS, as above; touching a paddle
+stops the text.
+
+- On the radio: **BK-IN ON** and MAIN (or SUB when it transmits) in **CW-U** / **CW-L**; PC KEYING is not needed.
+- The radio's keyer memory plays A–Z, 0–9, space and `/ ? . , = + -`: `<AR>` is sent as `+`, `<BT>` as `=`,
+  another prosign as its letters; other characters are left out.
+- It is one TX session from the first piece to 1 s after the last, behind the TX password, the heartbeat, the
+  TX time limit (text longer than the time left is refused) and SWR protection. **STOP**, and every TX stop,
+  sends TX0, which stops the radio's keyer at once.
+- **Training** plays the sidetone only. On an FTX-1 the page refuses it (the FTX-1 keeps the page keyer).
+
 ### CW keyer panel (paddles and macros)
 
 Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
 board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
-middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING), the delay
+middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
+CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)
@@ -1655,7 +1674,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 - The on-screen paddles show by default on a touch screen (phone, tablet) and are hidden on a PC, where Ctrl left /
   Ctrl right key. **On-screen paddles (this browser)** in Settings → TX / CW shows or hides them; the choice is kept
   in that browser only.
-- **STOP** empties the board's queue and raises the keying line at once.
+- **STOP** empties the board's queue and raises the keying line at once (with the radio keyer: TX0).
 - The **×** at the right of the free text field (shown while it holds text) clears it, ready for the next text.
 - On a phone the buttons are taller for a finger and the **To** field takes its own line across the panel.
 - The sidetone plays at once in this browser; the radio's own monitor arrives the delay later.

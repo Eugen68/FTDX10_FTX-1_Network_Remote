@@ -1796,6 +1796,7 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     uint8_t input[TX_VOICE_PACKET_BYTES];
     if (httpd_ws_recv_frame(req, &frame, 0) != ESP_OK) return ESP_FAIL;
     _Static_assert(sizeof(input) >= CW_FRAME_MAX_BYTES, "a CW keyer frame fits the input buffer");
+    _Static_assert(CW_FRAME_MAX_BYTES >= CW_TEXT_HEADER + CW_TEXT_MAX, "a radio keyer frame passes the size check");
     if (frame.type == HTTPD_WS_TYPE_BINARY) {
         if (!session || !frame.final || frame.len == 0 ||
             (!tx_voice_packet_size_valid(frame.len) && frame.len > CW_FRAME_MAX_BYTES)) return ESP_FAIL;
@@ -1805,6 +1806,11 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
             // CW keyer elements: refusals go back in the TX status, the connection stays
             const char *refusal = cw_key_submit(session->owner, input, frame.len);
             if (!refusal && !(input[1] & CW_FLAG_FIRST)) return ESP_OK;   // one status per burst start
+            return send_tx_status(req, session, refusal ? refusal : "");
+        }
+        if (input[0] == CW_TEXT_FRAME_TYPE) {
+            // Radio keyer text: one status per piece (pieces are few and slow)
+            const char *refusal = cw_key_submit_text(session->owner, input, frame.len);
             return send_tx_status(req, session, refusal ? refusal : "");
         }
         if (!tx_voice_packet_size_valid(frame.len) || !tx_submit_voice(session->owner, input, frame.len)) return ESP_FAIL;

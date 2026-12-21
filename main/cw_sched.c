@@ -104,3 +104,73 @@ bool cw_queue_line(cw_queue_t *q, int64_t now_us, int64_t *next_us)
     *next_us = INT64_MAX;
     return false;
 }
+
+// Morse of the characters the radio keyer is sent: '.' dot, '-' dash
+static const char *morse_of(char c)
+{
+    static const char *const letters[26] = {
+        ".-", "-...", "-.-.", "-..", ".", "..-.", "--.", "....", "..", ".---", "-.-", ".-..", "--",
+        "-.", "---", ".--.", "--.-", ".-.", "...", "-", "..-", "...-", ".--", "-..-", "-.--", "--.."};
+    static const char *const digits[10] = {
+        "-----", ".----", "..---", "...--", "....-", ".....", "-....", "--...", "---..", "----."};
+    if (c >= 'A' && c <= 'Z') return letters[c - 'A'];
+    if (c >= '0' && c <= '9') return digits[c - '0'];
+    switch (c) {
+    case '/': return "-..-.";
+    case '?': return "..--..";
+    case '.': return ".-.-.-";
+    case ',': return "--..--";
+    case '=': return "-...-";
+    case '+': return ".-.-.";
+    case '-': return "-....-";
+    default: return NULL;
+    }
+}
+
+cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame)
+{
+    if (len < CW_TEXT_HEADER || buf[0] != CW_TEXT_FRAME_TYPE || (buf[1] & ~(CW_FLAG_FIRST | CW_FLAG_STOP))) {
+        return CW_ERR_FRAME;
+    }
+    frame->flags = buf[1];
+    frame->memory = buf[2];
+    frame->wpm = buf[3];
+    frame->count = buf[4];
+    if (frame->count > CW_TEXT_MAX || len != CW_TEXT_HEADER + (size_t)frame->count) return CW_ERR_FRAME;
+    if (frame->flags & CW_FLAG_STOP) {
+        frame->text[0] = '\0';
+        return frame->count == 0 ? CW_OK : CW_ERR_FRAME;
+    }
+    if (frame->memory < 1 || frame->memory > 5 || frame->wpm < 4 || frame->wpm > 60 || frame->count == 0) {
+        return CW_ERR_FRAME;
+    }
+    bool letters = false;
+    for (unsigned i = 0; i < frame->count; ++i) {
+        const char c = (char)buf[CW_TEXT_HEADER + i];
+        if (c != ' ' && !morse_of(c)) return CW_ERR_FRAME;
+        letters |= c != ' ';
+        frame->text[i] = c;
+    }
+    frame->text[frame->count] = '\0';
+    return letters ? CW_OK : CW_ERR_FRAME;
+}
+
+uint32_t cw_text_ms(const char *text, unsigned wpm)
+{
+    if (!text || wpm == 0) return 0;
+    uint32_t units = 0;
+    bool after_letter = false, word_space = false;
+    for (const char *c = text; *c; ++c) {
+        const char *m = morse_of(*c);
+        if (!m) {                       // a word space: 7 dots in all, its other 3 come with the next letter
+            if (after_letter && !word_space) units += 4;
+            word_space = true;
+            continue;
+        }
+        if (after_letter) units += 3;   // letter space
+        word_space = false;
+        for (const char *e = m; *e; ++e) units += (*e == '-' ? 3 : 1) + (e[1] ? 1 : 0);
+        after_letter = true;
+    }
+    return (uint32_t)((uint64_t)units * 1200 / wpm);
+}

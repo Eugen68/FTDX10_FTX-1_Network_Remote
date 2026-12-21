@@ -71,3 +71,19 @@ cw_result_t cw_queue_add(cw_queue_t *q, const cw_frame_t *frame, const cw_elem_t
                          int64_t delay_us);
 /** The line state at now_us (true = key down); drops finished elements; *next_us = the next edge, INT64_MAX if none */
 bool cw_queue_line(cw_queue_t *q, int64_t now_us, int64_t *next_us);
+
+/* Radio keyer text (FTDX10, owner 2026-12-20): binary type 6 on the TX WebSocket, played by the radio's own keyer
+ *   [0] 6, [1] flags (CW_FLAG_FIRST, CW_FLAG_STOP), [2] keyer memory 1-5, [3] WPM 4-60, [4] n 0..50, [5..] text
+ * The text is A-Z, 0-9, space and / ? . , = + - (what the radio's keyer memory plays); STOP has no text. */
+#define CW_TEXT_FRAME_TYPE 6
+#define CW_TEXT_HEADER     5
+#define CW_TEXT_MAX        50
+
+typedef struct {
+    uint8_t flags, memory, wpm, count;
+    char text[CW_TEXT_MAX + 1];
+} cw_text_frame_t;
+
+cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame);
+/** How long the text takes at wpm (PARIS: a dot is 1200 / wpm ms; 3 dots between letters, 7 between words) */
+uint32_t cw_text_ms(const char *text, unsigned wpm);

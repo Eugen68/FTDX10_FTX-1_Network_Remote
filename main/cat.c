@@ -202,6 +202,7 @@ typedef enum {
     CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
     CAT_AUTH_PASSTHROUGH,   // Yaesu CAT full access (serial menu f): any command, as the network program sent it
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
+    CAT_AUTH_KEYER,     // FTDX10 radio keyer: KS / KM write and KY, only from the web CW keyer's session
 } cat_auth_t;
 
 // RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
@@ -539,6 +540,21 @@ static uint8_t s_cw_intf;   // the port's interface: 1 on the radio's CP2105 (0 
 static bool s_cw_shared;    // s_cw_port is the CAT handle (same CP2105): never closed here
 static SemaphoreHandle_t s_cw_lock;
 static atomic_bool s_cw_gone, s_cw_session;
+
+// FTDX10 radio keyer (owner, 2026-12-20): cw_key.c hands over one text piece at a time; this task writes it into
+// the keyer memory (KM) and plays it (KY) during the CW session, after reading the memory's own message once.
+static portMUX_TYPE s_keyer_mux = portMUX_INITIALIZER_UNLOCKED;
+static struct {
+    bool pending;
+    uint8_t memory, wpm;
+    char text[CAT_KEYER_TEXT_MAX + 1];
+    int64_t sent_us;    // 0 waiting, > 0 when it went out, -1 failed
+} s_keyer;
+static struct {         // CAT task only
+    bool dirty, unreadable;
+    uint8_t memory;
+    char saved[CAT_KEYER_TEXT_MAX + 2];
+} s_keyer_mem;
 static void cw_port_open(cdc_acm_dev_hdl_t cat_dev);
 
 static void cw_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
@@ -613,6 +629,7 @@ static bool cat_usb_ready(void)
 // the DATA audio output level and the FTX-1 OPTIMA antenna selector, the latter web-only.
 #define CAT_TX_MAX_BYTES    64      // matches out_buffer_size of the CDC port
 #define CAT_CMD_MAX_BYTES   12      // longest allowed command: "FA" + 9 digits + ";"
+#define CAT_KM_MAX_BYTES    (4 + CAT_KEYER_TEXT_MAX + 1)   // radio keyer memory: "KM" n, 50 characters, "}", ";"
 #define CAT_TX_MAX_CMDS     16      // commands in one internal batch
 #define CAT_PASS_CMD_MAX    31      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
 #define PASS_ANSWER_MS      250     // a command that answers nothing in this time was a write
@@ -721,7 +738,8 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         }
         return true;
     }
-    if (len < 3 || len > CAT_CMD_MAX_BYTES || c[len - 1] != ';') {
+    const size_t max_len = (auth == CAT_AUTH_KEYER && c[0] == 'K' && c[1] == 'M') ? CAT_KM_MAX_BYTES : CAT_CMD_MAX_BYTES;
+    if (len < 3 || len > max_len || c[len - 1] != ';') {
         return false;
     }
     const char *p = c + 2;          // parameters, without the ';'
@@ -759,6 +777,20 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
+    case CAT_TWO('K', 'M'):         // FTDX10 keyer memory 1-5: read; write only for the web radio keyer
+        if (rig->rig != CAT_RIG_FTDX10 || p[0] < '1' || p[0] > '5') return false;
+        if (pl == 1) return ctl;
+        if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
+        for (size_t i = 1; i < pl; ++i) {
+            if (p[i] < ' ' || p[i] > '~') return false;
+        }
+        return true;
+    case CAT_TWO('K', 'Y'):         // FTDX10: play keyer memory 1-5 (6-A), only inside the web CW keyer's session
+        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
+               atomic_load(&s_cw_session) && pl == 1 && strchr("6789A", p[0]) != NULL;
+    case CAT_TWO('K', 'S'):         // keyer speed 4-60 WPM, set by the web radio keyer
+        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && pl == 3 && all_digits(p, 3) &&
+               digits_value(p, 3) >= 4 && digits_value(p, 3) <= 60;
     case CAT_TWO('R', 'F'):         // roofing filter: read, or set P2 1 12 kHz, 2 3 kHz, 4 500 Hz, 5 300 Hz
         return ctl && rig->roofing && p[0] == '0' &&
                (pl == 1 || (pl == 2 && (p[1] == '1' || p[1] == '2' || p[1] == '4' || p[1] == '5')));
@@ -2034,6 +2066,78 @@ static void poll_ft8_alc(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_
     query(dev, "RM4;", NULL, 0, ALC_QUERY_MS, true);
 }
 
+/** Radio keyer: write the pending piece into the keyer memory and play it (keyed writes, inside the CW session).
+ *  The memory's own message is read first, once per session, and put back by keyer_restore() after it. */
+static void keyer_run(cdc_acm_dev_hdl_t dev)
+{
+    taskENTER_CRITICAL(&s_keyer_mux);
+    const bool pending = s_keyer.pending;
+    const unsigned m = s_keyer.memory, wpm = s_keyer.wpm;
+    char text[CAT_KEYER_TEXT_MAX + 1];
+    memcpy(text, s_keyer.text, sizeof(text));
+    taskEXIT_CRITICAL(&s_keyer_mux);
+    if (!pending) return;
+    char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
+    if (s_keyer_mem.dirty && s_keyer_mem.memory != m) {
+        // Another memory's message is not put back yet (that happens in RX): do not lose this one's too
+        ESP_LOGW(TAG, "Keyer memory %u not used: memory %u is not put back yet", m, s_keyer_mem.memory);
+        taskENTER_CRITICAL(&s_keyer_mux);
+        s_keyer.pending = false;
+        s_keyer.sent_us = -1;
+        taskEXIT_CRITICAL(&s_keyer_mux);
+        return;
+    }
+    if (!s_keyer_mem.dirty && !s_keyer_mem.unreadable) {
+        char answer[RX_BUF_BYTES];
+        snprintf(cmd, sizeof(cmd), "KM%u;", m);
+        const size_t n = query(dev, cmd, answer, sizeof(answer), NORMAL_ANSWER_MS, true) == QUERY_ANSWER
+            ? strlen(answer) : 0;
+        if (n >= 4 && answer[n - 1] == ';' && n - 4 <= CAT_KEYER_TEXT_MAX + 1) {
+            memcpy(s_keyer_mem.saved, answer + 3, n - 4);   // as it is, put back byte for byte
+            s_keyer_mem.saved[n - 4] = '\0';
+            s_keyer_mem.memory = (uint8_t)m;
+            s_keyer_mem.dirty = true;
+        } else {
+            s_keyer_mem.unreadable = true;   // until the next connection: not tried again
+            ESP_LOGW(TAG, "Keyer memory %u not read: its message is not put back after the radio keyer", m);
+        }
+    }
+    esp_err_t err;
+    snprintf(cmd, sizeof(cmd), "KS%03u;", wpm);
+    err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
+    if (err == ESP_OK) {
+        snprintf(cmd, sizeof(cmd), "KM%u%s};", m, text);
+        err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
+    }
+    if (err == ESP_OK) {
+        snprintf(cmd, sizeof(cmd), "KY%c;", "6789A"[m - 1]);   // 6-A: the text memories 1-5 (1-5 are voice-keyed)
+        err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
+    }
+    taskENTER_CRITICAL(&s_keyer_mux);
+    s_keyer.pending = false;
+    s_keyer.sent_us = err == ESP_OK ? esp_timer_get_time() : -1;
+    taskEXIT_CRITICAL(&s_keyer_mux);
+}
+
+/** After the session (the radio back in RX), the keyer memory gets its own message back */
+static void keyer_restore(cdc_acm_dev_hdl_t dev)
+{
+    if (!s_keyer_mem.dirty) return;
+    s_keyer_mem.dirty = false;
+    char text[CAT_KEYER_TEXT_MAX + 2];
+    strlcpy(text, s_keyer_mem.saved, sizeof(text));
+    const size_t n = strlen(text);
+    if (n < CAT_KEYER_TEXT_MAX && (n == 0 || text[n - 1] != '}')) {   // as the radio keeps it: 50 characters
+        memset(text + n, ' ', CAT_KEYER_TEXT_MAX - n);
+        text[CAT_KEYER_TEXT_MAX] = '\0';
+    }
+    char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
+    snprintf(cmd, sizeof(cmd), "KM%u%s;", s_keyer_mem.memory, text);
+    if (cat_tx_kind(dev, cmd, CAT_LOG_CMD, false, CAT_AUTH_KEYER) != ESP_OK) {
+        ESP_LOGW(TAG, "Keyer memory %u: its message was not put back", s_keyer_mem.memory);
+    }
+}
+
 static void poll_keyed(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_poll_t *poll)
 {
     const int64_t now = esp_timer_get_time();
@@ -2169,11 +2273,13 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
     bool usb_level_applied = false;   // DATA audio output level already set for the current DATA-USB session
 
     ESP_LOGI(TAG, "Polling %s", rig->name);
+    memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
 
     while (!s_disconnected) {
         observe_usb_events();
         if (s_disconnected || !cat_usb_ready()) break;
         if (rig->can_tx && cat_tx_requested()) {
+            keyer_run(dev);
             poll_keyed(dev, rig, &keyed_poll);
             vTaskDelay(pdMS_TO_TICKS(POLL_PERIOD_MS));
             continue;
@@ -2183,6 +2289,7 @@ static void poll_loop(cdc_acm_dev_hdl_t dev)
             send_poll(dev, rig->poll_status);
             keyed_poll = (keyed_poll_t){0};
         }
+        keyer_restore(dev);
         // 1. Process any pending commands in the queue (already checked against the allow-list when queued)
         cat_cmd_item_t item;
         while (s_cmd_queue && !cat_tx_requested() && xQueueReceive(s_cmd_queue, &item, 0) == pdTRUE) {
@@ -2556,6 +2663,7 @@ static void cw_port_close(void)
 
 esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
 {
+    if (line == CAT_CW_LINE_RADIO) return down ? ESP_ERR_INVALID_ARG : ESP_OK;   // no line is used
     if (!s_cw_lock) return ESP_ERR_INVALID_STATE;
     uint16_t value = CP210X_MHS_DTR_RTS_LOW;
     if (down) {
@@ -2577,6 +2685,64 @@ esp_err_t cat_cw_key(bool down, cat_cw_line_t line)
 void cat_cw_session(bool on)
 {
     atomic_store(&s_cw_session, on);
+    if (!on) cat_keyer_cancel();
+}
+
+esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, const char *text)
+{
+    if (memory < 1 || memory > 5 || wpm < 4 || wpm > 60 || !text || !text[0] ||
+        strlen(text) > CAT_KEYER_TEXT_MAX) return ESP_ERR_INVALID_ARG;
+    if (!atomic_load(&s_cw_session)) return ESP_ERR_INVALID_STATE;
+    for (const char *c = text; *c; ++c) {
+        if (*c < ' ' || *c > '~' || *c == ';' || *c == '}') return ESP_ERR_INVALID_ARG;
+    }
+    esp_err_t err = ESP_OK;
+    taskENTER_CRITICAL(&s_keyer_mux);
+    if (s_keyer.pending) {
+        err = ESP_ERR_INVALID_STATE;
+    } else {
+        s_keyer.pending = true;
+        s_keyer.memory = (uint8_t)memory;
+        s_keyer.wpm = (uint8_t)wpm;
+        strlcpy(s_keyer.text, text, sizeof(s_keyer.text));
+        s_keyer.sent_us = 0;
+    }
+    taskEXIT_CRITICAL(&s_keyer_mux);
+    return err;
+}
+
+int64_t cat_keyer_sent(void)
+{
+    taskENTER_CRITICAL(&s_keyer_mux);
+    const int64_t at = s_keyer.sent_us;
+    taskEXIT_CRITICAL(&s_keyer_mux);
+    return at;
+}
+
+void cat_keyer_cancel(void)
+{
+    taskENTER_CRITICAL(&s_keyer_mux);
+    s_keyer.pending = false;
+    taskEXIT_CRITICAL(&s_keyer_mux);
+}
+
+static const char *tx_mode_error_locked(int64_t keyed_at, bool cw);
+
+const char *cat_keyer_error(int64_t keyed_at)
+{
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const char *reason = NULL;
+    if (s_state.rig != CAT_RIG_FTDX10) {
+        reason = "The radio keyer works on the FTDX10 only";
+    } else if (s_state.bk_in < 0) {
+        reason = "Waiting for BK-IN";
+    } else if (s_state.bk_in == 0) {
+        reason = "Turn BK-IN on";
+    } else {
+        reason = tx_mode_error_locked(keyed_at, true);
+    }
+    xSemaphoreGive(s_lock);
+    return reason;
 }
 
 static bool is_cp210x(uint8_t addr)
@@ -3220,6 +3386,7 @@ const char *cat_ptt_mode_error(int64_t keyed_at)
 
 const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line)
 {
+    if (line == CAT_CW_LINE_RADIO) return cat_keyer_error(keyed_at);
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
     const int8_t menu = s_state.cw_line;

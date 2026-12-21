@@ -503,6 +503,79 @@ static void rig_on_reply(const char *cmd, size_t length)
     inject("ID0761;");
 }
 
+static void keyer_reply(const char *cmd, size_t len)
+{
+    if (len == 4 && !memcmp(cmd, "KM5;", 4)) inject("KM5CQ TEST};");
+}
+
+static void test_keyer_allow_list(void)
+{
+    // Radio keyer (owner 2026-12-20): KM write, KS and KY only with CAT_AUTH_KEYER, an FTDX10 and TX enabled;
+    // KY only inside the web CW session; KM read for anyone who may control the radio
+    use("0761");
+    tx_enabled = tx_password = true;
+    atomic_store(&s_cw_session, false);
+    CHECK(cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KM6;", 1, CAT_AUTH_NONE) &&
+          !cat_cmds_allowed("KM;", 1, CAT_AUTH_NONE), "keyer memory read");
+    CHECK(!cat_cmds_allowed("KM5CQ CQ};", 1, CAT_AUTH_NONE) && cat_cmds_allowed("KM5CQ CQ};", 1, CAT_AUTH_KEYER),
+          "keyer memory write only for the radio keyer");
+    CHECK(!cat_cmds_allowed("KS022;", 1, CAT_AUTH_NONE) && cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KS003;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KS061;", 1, CAT_AUTH_KEYER) &&
+          cat_cmds_allowed("KS060;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KS22;", 1, CAT_AUTH_KEYER),
+          "keyer speed 4-60 for the radio keyer");
+    CHECK(!cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER), "KY only inside the CW session");
+    atomic_store(&s_cw_session, true);
+    CHECK(cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) && cat_cmds_allowed("KYA;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KY6;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KY1;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KYB;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY0;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KY6;KY7;", 1, CAT_AUTH_KEYER), "KY plays text memories 1-5 only");
+    char longer[80];
+    snprintf(longer, sizeof longer, "KM1%.*s};", CAT_KEYER_TEXT_MAX, "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE");
+    CHECK(cat_cmds_allowed(longer, 1, CAT_AUTH_KEYER), "50 characters fit a keyer memory");
+    snprintf(longer, sizeof longer, "KM1%.*s};", CAT_KEYER_TEXT_MAX + 1, "EEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEEE");
+    CHECK(!cat_cmds_allowed(longer, 1, CAT_AUTH_KEYER), "51 characters do not");
+    tx_enabled = false;
+    CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER),
+          "no radio keyer with TX disabled");
+    tx_enabled = true;
+    use("0840");
+    CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE),
+          "FTDX10 only");
+    // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
+    use("0761");
+    memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
+    CHECK(cat_keyer_play(5, 22, "CQ") == ESP_OK && cat_keyer_play(5, 22, "DE") == ESP_ERR_INVALID_STATE &&
+          cat_keyer_sent() == 0, "one piece at a time");
+    g_cdc_send_hook = keyer_reply;
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!strcmp(g_sent, "KM5;KS022;KM5CQ};KYA;"),
+          "keyer piece: %s", g_sent);
+    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && !strcmp(s_keyer_mem.saved, "CQ TEST}"), "memory saved");
+    CHECK(cat_keyer_play(5, 22, "DE YO9VA") == ESP_OK, "next piece");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!strcmp(g_sent, "KS022;KM5DE YO9VA};KYA;"), "memory read once per session: %s", g_sent);
+    CHECK(cat_keyer_play(0, 22, "E") == ESP_ERR_INVALID_ARG && cat_keyer_play(5, 61, "E") == ESP_ERR_INVALID_ARG &&
+          cat_keyer_play(5, 22, "E;TX1") == ESP_ERR_INVALID_ARG, "invalid pieces");
+    CHECK(cat_keyer_play(2, 22, "E") == ESP_OK, "another memory");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!g_sent[0] && cat_keyer_sent() < 0, "memory 5 is put back before another memory is used");
+    atomic_store(&s_cw_session, false);
+    CHECK(cat_keyer_play(5, 22, "E") == ESP_ERR_INVALID_STATE, "no piece outside the CW session");
+    g_sent[0] = '\0';
+    keyer_restore((void *)1);
+    CHECK(!strcmp(g_sent, "KM5CQ TEST};"), "memory put back: %s", g_sent);
+    g_sent[0] = '\0';
+    keyer_restore((void *)1);
+    CHECK(!g_sent[0], "put back once");
+    g_cdc_send_hook = NULL;
+    tx_enabled = tx_password = false;
+    use(NULL);
+}
+
 static void test_rig_on(void)
 {
     // The allow-list: PS1 with CAT_AUTH_POWER_ON only while a request is active, for an FTDX10, radio not found
@@ -1950,6 +2023,7 @@ int main(void) {
     test_hot_swap();
     test_slow_radio_power_on();
     test_rig_on();
+    test_keyer_allow_list();
     test_rig_on_console();
     test_rigctl_cat_writes();
     printf(fails ? "%d FAILED\n" : "all tests passed\n", fails);

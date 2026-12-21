@@ -10,11 +10,13 @@ int main(void)
     cw_cfg_t c, d;
     char json[CW_CFG_JSON_BYTES];
     assert(cw_cfg_parse(" {} ", &c));
-    assert(!c.panel && c.wpm == 20 && c.mode == 'B' && c.line == 0 && c.delay_ms == 200 && c.pitch == 600);
+    assert(!c.panel && c.wpm == 20 && c.mode == 'B' && c.line == 0 && c.delay_ms == 200 && c.pitch == 600 &&
+           !c.radio_keyer && c.memory == 5);
     assert(strcmp(c.title[0], "CQ") == 0 && strstr(c.text[0], "{mycall}"));
 
     // Every field changed, all macros at their longest: it fits and comes back the same
     c.panel = true; c.wpm = 35; c.mode = 'S'; c.rev = true; c.line = 2; c.delay_ms = 450; c.pitch = 1000; c.vol = 0;
+    c.radio_keyer = true; c.memory = 1;
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         memset(c.title[i], 'W', CW_CFG_TITLE_MAX); c.title[i][CW_CFG_TITLE_MAX] = 0;
         memset(c.text[i], '?', CW_CFG_TEXT_MAX); c.text[i][CW_CFG_TEXT_MAX] = 0;
@@ -27,12 +29,15 @@ int main(void)
     // Partial: the rest keeps its default
     assert(cw_cfg_parse("{\"wpm\":12,\"line\":\"rts\",\"panel\":true}", &c));
     assert(c.wpm == 12 && c.line == 1 && c.panel && c.mode == 'B');
+    assert(cw_cfg_parse("{\"keyer\":\"radio\",\"mem\":3}", &c) && c.radio_keyer && c.memory == 3);
+    assert(cw_cfg_parse("{\"keyer\":\"page\"}", &c) && !c.radio_keyer && c.memory == 5);
 
     // Refused: out of range, unknown key, a key twice, bad characters, too long, wrong macro count, trailing data
     const char *bad[] = {
         "{\"wpm\":9}", "{\"wpm\":36}", "{\"delay\":125}", "{\"delay\":500}", "{\"pitch\":299}", "{\"vol\":101}",
         "{\"mode\":\"C\"}", "{\"mode\":\"\"}", "{\"line\":\"usb\"}", "{\"x\":1}", "{\"wpm\":20,\"wpm\":20}",
-        "{\"panel\":1}", "{\"wpm\":-1}", "{\"wpm\":20", "{\"wpm\":20}x", "",
+        "{\"panel\":1}", "{\"keyer\":\"cat\"}", "{\"mem\":0}", "{\"mem\":6}", "{\"keyer\":true}",
+        "{\"wpm\":-1}", "{\"wpm\":20", "{\"wpm\":20}x", "",
         "{\"macros\":[]}",
         "{\"macros\":[{\"t\":\"A\",\"x\":\"B\"}]}",
         "{\"macros\":[{\"t\":\"A\\\"\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},"

@@ -16,6 +16,9 @@ _Static_assert(CW_LINE_AUTO == CAT_CW_LINE_AUTO && CW_LINE_RTS == CAT_CW_LINE_RT
 #define TAG "cw_key"
 #define CW_IDLE_END_US  1000000LL   // the session (one over) ends 1 s after its last element
 #define CW_REOPEN_WAIT_MS 1500      // a new burst waits this long for the previous over's TX0 confirmation
+#define CW_TEXT_PIECES   16         // radio keyer: text pieces waiting (50 characters each)
+#define CW_TEXT_TAIL_US  300000LL   // after a piece's computed length: the CAT write and the radio's own start
+#define CW_TEXT_SEND_US  2000000LL  // a piece the CAT task has not sent by then stops the session
 
 // Lock order: the TX lock, then s_mutex, then the CAT keying-port lock. Nothing here calls tx.c with s_mutex held.
 static SemaphoreHandle_t s_mutex;
@@ -27,6 +30,63 @@ static uint32_t s_owner;
 static cat_cw_line_t s_line;
 static int64_t s_deadline, s_opened_at;
 static unsigned s_delay_ms;
+
+// Radio keyer (s_line == CAT_CW_LINE_RADIO): text pieces played one after another by the FTDX10's own keyer
+typedef struct {
+    char text[CW_TEXT_MAX + 1];
+    uint32_t ms;
+} cw_piece_t;
+static cw_piece_t *s_pieces;            // CW_TEXT_PIECES, PSRAM
+static unsigned s_piece_head, s_piece_count;
+static uint8_t s_memory, s_wpm;
+static bool s_handed;                   // a piece is with the CAT task, not sent yet
+static int64_t s_handed_at, s_play_until, s_planned_end;
+static uint32_t s_handed_ms;
+
+/** Radio keyer: hand the next piece to the CAT task once the one before has played. Caller holds s_mutex. */
+static void radio_step(int64_t now, int64_t *next, uint32_t *release, const char **reason)
+{
+    if (s_handed) {
+        const int64_t sent = cat_keyer_sent();
+        if (sent < 0) {
+            *release = s_owner;
+            *reason = "Radio keyer: CAT write failed";
+        } else if (sent > 0) {
+            s_handed = false;
+            s_play_until = sent + (int64_t)s_handed_ms * 1000 + CW_TEXT_TAIL_US;
+            *next = s_play_until;
+        } else if (now - s_handed_at > CW_TEXT_SEND_US) {
+            *release = s_owner;
+            *reason = "Radio keyer: CAT did not send the text";
+        } else {
+            *next = now + 10000;
+        }
+        return;
+    }
+    if (now < s_play_until) {
+        *next = s_play_until;
+        return;
+    }
+    if (s_piece_count) {
+        const cw_piece_t *p = &s_pieces[s_piece_head];
+        if (cat_keyer_play(s_memory, s_wpm, p->text) == ESP_OK) {
+            s_handed = true;
+            s_handed_at = now;
+            s_handed_ms = p->ms;
+            s_piece_head = (s_piece_head + 1) % CW_TEXT_PIECES;
+            --s_piece_count;
+        }
+        *next = now + 10000;
+        return;
+    }
+    const int64_t idle_from = s_play_until > s_opened_at ? s_play_until : s_opened_at;
+    if (now - idle_from >= CW_IDLE_END_US) {
+        *release = s_owner;
+        *reason = "CW sent";
+    } else {
+        *next = idle_from + CW_IDLE_END_US;
+    }
+}
 
 static void set_line(bool down, uint32_t *release, const char **reason)
 {
@@ -47,7 +107,15 @@ static void cw_task(void *arg)
         uint32_t release = 0;
         const char *reason = NULL;
         xSemaphoreTake(s_mutex, portMAX_DELAY);
-        if (s_open) {
+        if (s_open && s_line == CAT_CW_LINE_RADIO) {
+            const int64_t now = esp_timer_get_time();
+            int64_t next = now + 1000000;
+            radio_step(now, &next, &release, &reason);
+            if (!release) {
+                const int64_t ms = (next - now + 999) / 1000;
+                wait = pdMS_TO_TICKS(ms < 1 ? 1 : ms > 1000 ? 1000 : ms);
+            }
+        } else if (s_open) {
             const int64_t now = esp_timer_get_time();
             int64_t next;
             set_line(cw_queue_line(s_q, now, &next), &release, &reason);
@@ -80,7 +148,8 @@ esp_err_t cw_key_init(void)
 {
     s_mutex = xSemaphoreCreateMutex();
     s_q = heap_caps_calloc(1, sizeof(*s_q), MALLOC_CAP_SPIRAM);
-    if (!s_mutex || !s_q) return ESP_ERR_NO_MEM;
+    s_pieces = heap_caps_calloc(CW_TEXT_PIECES, sizeof(*s_pieces), MALLOC_CAP_SPIRAM);
+    if (!s_mutex || !s_q || !s_pieces) return ESP_ERR_NO_MEM;
     cw_queue_init(s_q);
     return ESP_OK;
 }
@@ -97,6 +166,9 @@ void cw_key_open(uint32_t owner, cat_cw_line_t line, int64_t deadline_us)
     s_line = line;
     s_deadline = deadline_us;
     s_opened_at = esp_timer_get_time();
+    s_piece_head = s_piece_count = 0;
+    s_handed = false;
+    s_play_until = s_planned_end = 0;
     xSemaphoreGive(s_mutex);
 }
 
@@ -105,6 +177,9 @@ void cw_key_abort(void)
     if (!s_mutex) return;
     xSemaphoreTake(s_mutex, portMAX_DELAY);
     cw_queue_clear(s_q);
+    s_piece_count = 0;
+    s_handed = false;
+    cat_keyer_cancel();
     s_open = false;
     s_down = false;
     cat_cw_key(false, s_line);   // always written: the line may be down whatever s_down says
@@ -159,6 +234,10 @@ const char *cw_key_submit(uint32_t owner, const uint8_t *buf, size_t len)
         xTaskNotifyGive(s_task);
         return NULL;
     }
+    if (session_is(owner) && s_line == CAT_CW_LINE_RADIO) {
+        xSemaphoreGive(s_mutex);
+        return "The radio keyer is sending";   // paddles stay off until its over ends
+    }
     if (!session_is(owner)) {
         xSemaphoreGive(s_mutex);
         if (!(f.flags & CW_FLAG_FIRST)) return "CW burst not open";
@@ -203,11 +282,70 @@ cw_key_status_t cw_key_status(uint32_t owner)
     st.open = session_is(owner);
     if (st.open) {
         const bool rts = s_line == CAT_CW_LINE_AUTO ? radio.cw_line == 1 : s_line == CAT_CW_LINE_RTS;
-        st.line = rts ? "RTS" : "DTR";
+        st.line = s_line == CAT_CW_LINE_RADIO ? "RADIO" : rts ? "RTS" : "DTR";
         st.delay_ms = s_delay_ms;
         st.late = s_q->late;
-        st.queued = s_q->count;
+        st.queued = s_line == CAT_CW_LINE_RADIO ? s_piece_count + (s_handed ? 1 : 0) : s_q->count;
     }
     xSemaphoreGive(s_mutex);
     return st;
+}
+
+const char *cw_key_submit_text(uint32_t owner, const uint8_t *buf, size_t len)
+{
+    if (!s_mutex || !owner) return "CW keyer unavailable";
+    if (!s_task && xTaskCreatePinnedToCore(cw_task, "cw_key", 3072, NULL, 10, &s_task, 1) != pdPASS) {
+        s_task = NULL;
+        return "CW keyer unavailable";
+    }
+    cw_text_frame_t f;
+    if (cw_text_parse(buf, len, &f) != CW_OK) {
+        tx_release(owner, "Invalid radio keyer frame");
+        return "Invalid radio keyer frame";
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const bool mine = session_is(owner) && s_line == CAT_CW_LINE_RADIO;
+    xSemaphoreGive(s_mutex);
+    if (f.flags & CW_FLAG_STOP) {
+        // The radio plays a piece on its own: only TX0 stops it, so STOP ends the session
+        if (mine) tx_release(owner, "CW stopped");
+        return NULL;
+    }
+    if (!mine) {
+        if (!(f.flags & CW_FLAG_FIRST)) return "CW burst not open";
+        const char *refusal = open_session(owner, CAT_CW_LINE_RADIO);
+        if (refusal) return refusal;
+    }
+    xSemaphoreTake(s_mutex, portMAX_DELAY);
+    const char *error = NULL;
+    if (!session_is(owner) || s_line != CAT_CW_LINE_RADIO) {
+        error = "CW session stopped";
+    } else if (s_piece_count >= CW_TEXT_PIECES) {
+        error = "CW queue full";
+    } else {
+        if (!mine) {                        // the session's memory and speed come from its first piece
+            s_memory = f.memory;
+            s_wpm = f.wpm;
+        }
+        const int64_t now = esp_timer_get_time();
+        const uint32_t ms = cw_text_ms(f.text, s_wpm);
+        const int64_t from = s_planned_end > now ? s_planned_end : now;
+        s_planned_end = from + (int64_t)ms * 1000 + CW_TEXT_TAIL_US;
+        if (s_planned_end > s_deadline) {
+            error = "CW longer than the TX time left";
+        } else {
+            cw_piece_t *p = &s_pieces[(s_piece_head + s_piece_count) % CW_TEXT_PIECES];
+            memcpy(p->text, f.text, sizeof(p->text));
+            p->ms = ms;
+            ++s_piece_count;
+        }
+    }
+    xSemaphoreGive(s_mutex);
+    if (error) {
+        tx_release(owner, error);
+        return error;
+    }
+    tx_heartbeat(owner);
+    xTaskNotifyGive(s_task);
+    return NULL;
 }
