@@ -225,6 +225,8 @@ const char *cat_cw_error(int64_t keyed_at, cat_cw_line_t line);
 esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, bool rtty, const char *text);
 /** When the last queued piece went out: 0 not yet, < 0 the write failed */
 int64_t cat_keyer_sent(void);
+/** True when the last piece was refused because its keyer memory could not be read (it is not overwritten) */
+bool cat_keyer_unread(void);
 /** Drop a piece not sent yet (every stop; also when the CW session ends) */
 void cat_keyer_cancel(void);
 /** Why the radio keyer cannot start or go on (NULL when it can): FTDX10; CW: BK-IN on, MAIN in CW; RTTY: in RTTY */

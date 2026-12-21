@@ -56,7 +56,8 @@ static void radio_step(int64_t now, int64_t *next, uint32_t *release, const char
         const int64_t sent = cat_keyer_sent();
         if (sent < 0) {
             *release = s_owner;
-            *reason = "Radio keyer: CAT write failed";
+            *reason = cat_keyer_unread() ? "Radio keyer: the memory could not be read, nothing sent"
+                                         : "Radio keyer: CAT write failed";
         } else if (sent > 0) {
             s_handed = false;
             s_play_until = sent + (int64_t)s_handed_ms * 1000 + CW_TEXT_TAIL_US;

@@ -1639,7 +1639,8 @@ the FTDX10's own keyer instead of the page's: the page sends the text (in pieces
 spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
 and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
 is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
-and writes it back once the radio is in RX again. The paddles always use DTR / RTS, as above; touching a paddle
+and writes it back once the session has ended and the radio is in RX again, then reads it once more to check it (up to
+three tries). A memory that does not answer the read is not overwritten: nothing is sent. The paddles always use DTR / RTS, as above; touching a paddle
 stops the text.
 
 - On the radio: **BK-IN ON** and MAIN (or SUB when it transmits) in **CW-U** / **CW-L**; PC KEYING is not needed.
@@ -1657,7 +1658,7 @@ is enabled on the board): macros M1–M8, free text, **To** and **STOP**. The ra
 the page sends it in pieces of up to 50 characters, and the board writes each into the RTTY message memory set by
 **Keyer memory** (1–5, the same as the CW radio keyer) and sends it (`EM0{n}{text};`, then `EN0{n};`), one piece
 after the other. Before the first piece the board reads that memory's own message (`EM0{n};`) and writes it back
-once the radio is in RX again.
+once the session has ended and the radio is in RX again, checked the same way as for CW.
 
 - On the radio: MAIN (or SUB when it transmits) in **RTTY-L** or **RTTY-U**. Shift, mark and polarity are the radio's
   own RTTY settings.

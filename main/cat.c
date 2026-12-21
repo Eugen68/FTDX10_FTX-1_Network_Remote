@@ -546,16 +546,21 @@ static atomic_bool s_cw_gone, s_cw_session;
 // RTTY the same way, with the RTTY message memory (EM) and the encoder (EN).
 static portMUX_TYPE s_keyer_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
-    bool pending, rtty;
+    bool pending, rtty, unread;   // unread: the last piece was refused, its memory could not be read
     uint8_t memory, wpm;
     char text[CAT_KEYER_TEXT_MAX + 1];
     int64_t sent_us;    // 0 waiting, > 0 when it went out, -1 failed
 } s_keyer;
 static struct {         // CAT task only
-    bool dirty, unreadable, rtty;
-    uint8_t memory;
+    bool dirty, rtty;
+    uint8_t memory, restore_tries;
+    int64_t restore_at;   // 0: not in RX yet; then the first try, once the radio has settled in RX
     char saved[CAT_KEYER_TEXT_MAX + 2];
 } s_keyer_mem;
+#define KEYER_READ_TRIES     3
+#define KEYER_READ_MS        300      // the radio answers slower while it transmits
+#define KEYER_RESTORE_TRIES  3
+#define KEYER_RESTORE_WAIT_US 1000000LL   // after TX0 the radio refuses writes for a moment
 static void cw_port_open(cdc_acm_dev_hdl_t cat_dev);
 
 static void cw_event_cb(const cdc_acm_host_dev_event_data_t *event, void *arg)
@@ -2079,6 +2084,30 @@ static void poll_ft8_alc(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_
     query(dev, "RM4;", NULL, 0, ALC_QUERY_MS, true);
 }
 
+/** Read keyer memory m ("KMn;" / "EM0n;") into out, the message as the radio keeps it, byte for byte */
+static bool keyer_mem_read(cdc_acm_dev_hdl_t dev, unsigned m, bool rtty, bool keyed, char *out, size_t out_size)
+{
+    char cmd[8], answer[RX_BUF_BYTES];
+    snprintf(cmd, sizeof(cmd), rtty ? "EM0%u;" : "KM%u;", m);
+    const size_t head = rtty ? 4 : 3;   // "EM0n" / "KMn"
+    const size_t n = query(dev, cmd, answer, sizeof(answer), KEYER_READ_MS, keyed) == QUERY_ANSWER
+        ? strlen(answer) : 0;
+    if (n < head + 1 || answer[n - 1] != ';' || n - head - 1 > CAT_KEYER_TEXT_MAX + 1 ||
+        n - head > out_size) return false;
+    memcpy(out, answer + head, n - head - 1);
+    out[n - head - 1] = '\0';
+    return true;
+}
+
+/** Same message, whatever trailing spaces or '}' the radio adds when it keeps it */
+static bool keyer_text_same(const char *a, const char *b)
+{
+    size_t na = strlen(a), nb = strlen(b);
+    while (na && (a[na - 1] == ' ' || a[na - 1] == '}')) --na;
+    while (nb && (b[nb - 1] == ' ' || b[nb - 1] == '}')) --nb;
+    return na == nb && memcmp(a, b, na) == 0;
+}
+
 /** Radio keyer: write the pending piece into the keyer memory and play it (keyed writes, inside the CW session).
  *  The memory's own message is read first, once per session, and put back by keyer_restore() after it. */
 static void keyer_run(cdc_acm_dev_hdl_t dev)
@@ -2100,22 +2129,27 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
         taskEXIT_CRITICAL(&s_keyer_mux);
         return;
     }
-    if (!s_keyer_mem.dirty && !s_keyer_mem.unreadable) {
-        char answer[RX_BUF_BYTES];
-        snprintf(cmd, sizeof(cmd), rtty ? "EM0%u;" : "KM%u;", m);
-        const size_t head = rtty ? 4 : 3;   // "EM0n" / "KMn"
-        const size_t n = query(dev, cmd, answer, sizeof(answer), NORMAL_ANSWER_MS, true) == QUERY_ANSWER
-            ? strlen(answer) : 0;
-        if (n >= head + 1 && answer[n - 1] == ';' && n - head - 1 <= CAT_KEYER_TEXT_MAX + 1) {
-            memcpy(s_keyer_mem.saved, answer + head, n - head - 1);   // as it is, put back byte for byte
-            s_keyer_mem.saved[n - head - 1] = '\0';
-            s_keyer_mem.memory = (uint8_t)m;
-            s_keyer_mem.rtty = rtty;
-            s_keyer_mem.dirty = true;
-        } else {
-            s_keyer_mem.unreadable = true;   // until the next connection: not tried again
-            ESP_LOGW(TAG, "Keyer memory %u not read: its message is not put back after the radio keyer", m);
+    if (!s_keyer_mem.dirty) {
+        // The operator's own message comes first: a memory that cannot be read is not overwritten
+        bool read = false;
+        for (unsigned i = 0; i < KEYER_READ_TRIES && !read && !s_disconnected; ++i) {
+            if (i) vTaskDelay(pdMS_TO_TICKS(100));
+            read = keyer_mem_read(dev, m, rtty, true, s_keyer_mem.saved, sizeof(s_keyer_mem.saved));   // in the session
         }
+        if (!read) {
+            ESP_LOGW(TAG, "Keyer memory %u not read: not overwritten, nothing sent", m);
+            taskENTER_CRITICAL(&s_keyer_mux);
+            s_keyer.pending = false;
+            s_keyer.sent_us = -1;
+            s_keyer.unread = true;
+            taskEXIT_CRITICAL(&s_keyer_mux);
+            return;
+        }
+        s_keyer_mem.memory = (uint8_t)m;
+        s_keyer_mem.rtty = rtty;
+        s_keyer_mem.dirty = true;
+        s_keyer_mem.restore_at = 0;
+        s_keyer_mem.restore_tries = 0;
     }
     esp_err_t err;
     if (rtty) {
@@ -2147,11 +2181,25 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
     taskEXIT_CRITICAL(&s_keyer_mux);
 }
 
-/** After the session (the radio back in RX), the keyer memory gets its own message back */
+/** After the session (the radio back in RX and settled), the keyer memory gets its own message back,
+ *  checked by reading it again; a refused write is tried again a few times. */
 static void keyer_restore(cdc_acm_dev_hdl_t dev)
 {
     if (!s_keyer_mem.dirty) return;
-    s_keyer_mem.dirty = false;
+    // While the keyer session (or a CAT TX) lasts every write but TX0 is refused: wait for its end first
+    xSemaphoreTake(s_lock, portMAX_DELAY);
+    const bool keyed = s_state.tx_cat;
+    xSemaphoreGive(s_lock);
+    if (keyed || atomic_load(&s_cw_session)) {
+        s_keyer_mem.restore_at = 0;
+        return;
+    }
+    const int64_t now = esp_timer_get_time();
+    if (!s_keyer_mem.restore_at) {
+        s_keyer_mem.restore_at = now + KEYER_RESTORE_WAIT_US;
+        return;
+    }
+    if (now < s_keyer_mem.restore_at || in_tx_transition()) return;
     char text[CAT_KEYER_TEXT_MAX + 2];
     strlcpy(text, s_keyer_mem.saved, sizeof(text));
     const size_t n = strlen(text);
@@ -2161,9 +2209,22 @@ static void keyer_restore(cdc_acm_dev_hdl_t dev)
     }
     char cmd[CAT_KM_MAX_BYTES + 8];   // room the compiler can prove; the text is at most 51 characters
     snprintf(cmd, sizeof(cmd), s_keyer_mem.rtty ? "EM0%u%s;" : "KM%u%s;", s_keyer_mem.memory, text);
-    if (cat_tx_kind(dev, cmd, CAT_LOG_CMD, false, CAT_AUTH_KEYER) != ESP_OK) {
-        ESP_LOGW(TAG, "Keyer memory %u: its message was not put back", s_keyer_mem.memory);
+    char back[CAT_KEYER_TEXT_MAX + 2];
+    if (cat_tx_kind(dev, cmd, CAT_LOG_CMD, false, CAT_AUTH_KEYER) == ESP_OK) {
+        vTaskDelay(pdMS_TO_TICKS(50));   // the radio stores it before it answers the read
+        if (keyer_mem_read(dev, s_keyer_mem.memory, s_keyer_mem.rtty, false, back, sizeof(back)) &&
+            keyer_text_same(back, s_keyer_mem.saved)) {
+            s_keyer_mem.dirty = false;
+            return;
+        }
     }
+    if (++s_keyer_mem.restore_tries >= KEYER_RESTORE_TRIES) {
+        s_keyer_mem.dirty = false;
+        ESP_LOGW(TAG, "Keyer memory %u: its message was not put back", s_keyer_mem.memory);
+        diag("Keyer memory %u: its message was not put back", s_keyer_mem.memory);
+        return;
+    }
+    s_keyer_mem.restore_at = now + KEYER_RESTORE_WAIT_US / 2;
 }
 
 static void poll_keyed(cdc_acm_dev_hdl_t dev, const rig_profile_t *rig, keyed_poll_t *poll)
@@ -2735,9 +2796,18 @@ esp_err_t cat_keyer_play(unsigned memory, unsigned wpm, bool rtty, const char *t
         s_keyer.rtty = rtty;
         strlcpy(s_keyer.text, text, sizeof(s_keyer.text));
         s_keyer.sent_us = 0;
+        s_keyer.unread = false;
     }
     taskEXIT_CRITICAL(&s_keyer_mux);
     return err;
+}
+
+bool cat_keyer_unread(void)
+{
+    taskENTER_CRITICAL(&s_keyer_mux);
+    const bool unread = s_keyer.unread;
+    taskEXIT_CRITICAL(&s_keyer_mux);
+    return unread;
 }
 
 int64_t cat_keyer_sent(void)
