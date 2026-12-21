@@ -376,6 +376,8 @@ static void diag_counts(uint8_t devices, uint8_t cp210x, uint8_t answered);
 static TaskHandle_t s_task;
 static char s_rx[RX_BUF_BYTES];        // RX assembler, written only from the CDC driver task
 static size_t s_rx_len;
+static bool s_rx_after_em;             // the last packet was an EM answer ended by its length
+#define EM_ANSWER_BYTES (4 + CAT_KEYER_TEXT_MAX)   // "EM0n" + the 50 characters, no ';'
 static portMUX_TYPE s_query_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef enum { QUERY_TIMEOUT, QUERY_ANSWER, QUERY_REJECTED, QUERY_FAILED } query_result_t;
 static struct {
@@ -507,8 +509,21 @@ static bool rx_cb(const uint8_t *data, size_t len, void *arg)
         if (s_rx_len >= sizeof(s_rx) - 1) {
             s_rx_len = 0;              // overlong garbage: resync
         }
+        if (c == ';' && s_rx_len == 0 && s_rx_after_em) {
+            s_rx_after_em = false;     // a late ';' after an EM answer already taken whole
+            continue;
+        }
+        s_rx_after_em = false;
         s_rx[s_rx_len++] = c;
-        if (c == ';') {
+        // The FTDX10 answers "EM0n;" with "EM0n" and the 50 characters of the memory but no ';' (seen on the
+        // radio, 2026-12-21): that fixed length ends the answer, or it would swallow the next one
+        const bool em_whole = c != ';' && s_rx_len == EM_ANSWER_BYTES && s_rx[0] == 'E' && s_rx[1] == 'M' &&
+                              s_rx[2] == '0' && s_rx[3] >= '1' && s_rx[3] <= '5';
+        if (em_whole) {
+            s_rx[s_rx_len++] = ';';
+            s_rx_after_em = true;
+        }
+        if (c == ';' || em_whole) {
             s_rx[s_rx_len] = '\0';
             log_add('R', is_poll_answer(s_rx) ? CAT_LOG_POLL : CAT_LOG_ANSWER, s_rx, s_rx_len);
             handle_cat_packet(s_rx);
@@ -557,8 +572,8 @@ static struct {         // CAT task only
     int64_t restore_at;   // 0: not in RX yet; then the first try, once the radio has settled in RX
     char saved[CAT_KEYER_TEXT_MAX + 2];
 } s_keyer_mem;
-#define KEYER_READ_TRIES     3
-#define KEYER_READ_MS        300      // the radio answers slower while it transmits
+#define KEYER_READ_TRIES     2        // with the waits, well under the 1.1 s the SWR guard allows without meters
+#define KEYER_READ_MS        200
 #define KEYER_RESTORE_TRIES  3
 #define KEYER_RESTORE_WAIT_US 1000000LL   // after TX0 the radio refuses writes for a moment
 static void cw_port_open(cdc_acm_dev_hdl_t cat_dev);

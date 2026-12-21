@@ -504,15 +504,39 @@ static void rig_on_reply(const char *cmd, size_t length)
 }
 
 // The radio's keyer memories: reads answer what was written last; writes can be ignored (as right after TX)
-static char mem_km5[64] = "KM5CQ TEST};", mem_em02[64] = "EM02RYRYRY CQ;";
-static bool mem_silent, mem_ignore_writes;
+// The FTDX10 keeps an RTTY memory as 50 characters (spaces after the text) and answers "EM0n;" with "EM0n" and
+// those 50 characters without a ';' (seen on the radio, 2026-12-21)
+static char mem_km5[64] = "KM5CQ TEST};", mem_em02[CAT_KEYER_TEXT_MAX + 1];
+static bool mem_silent, mem_ignore_writes, mem_em_semicolon;
+static const char *pad50(const char *text)
+{
+    static char out[4][CAT_KEYER_TEXT_MAX + 1];
+    static int n;
+    char *o = out[n++ % 4];
+    snprintf(o, CAT_KEYER_TEXT_MAX + 1, "%-50s", text);
+    return o;
+}
 static void keyer_reply(const char *cmd, size_t len)
 {
     if (len == 4 && !memcmp(cmd, "KM5;", 4)) { if (!mem_silent) inject(mem_km5); return; }
-    if (len == 5 && !memcmp(cmd, "EM02;", 5)) { if (!mem_silent) inject(mem_em02); return; }
+    if (len == 5 && !memcmp(cmd, "EM02;", 5)) {
+        char answer[64];
+        snprintf(answer, sizeof answer, "EM02%s%s", mem_em02, mem_em_semicolon ? ";" : "");
+        if (!mem_silent) inject(answer);
+        return;
+    }
     if (mem_ignore_writes || len >= sizeof(mem_km5)) return;
     if (len > 4 && !memcmp(cmd, "KM5", 3)) { memcpy(mem_km5, cmd, len); mem_km5[len] = '\0'; }
-    if (len > 5 && !memcmp(cmd, "EM02", 4)) { memcpy(mem_em02, cmd, len); mem_em02[len] = '\0'; }
+    if (len > 5 && !memcmp(cmd, "EM02", 4)) {
+        char text[64];
+        snprintf(text, sizeof text, "%.*s", (int)(len - 5), cmd + 4);
+        strcpy(mem_em02, pad50(text));
+    }
+}
+
+static const char *last_log_text(void)
+{
+    return s_log[s_log_seq % CAT_LOG_LEN].text;
 }
 
 // keyer_restore() waits for the radio to settle in RX first: the first call only starts that wait
@@ -610,12 +634,21 @@ static void test_keyer_allow_list(void)
     CHECK(!cat_cmds_allowed("EM02CQ;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("EN02;", 1, CAT_AUTH_KEYER) &&
           !cat_cmds_allowed("EM02;", 1, CAT_AUTH_NONE), "RTTY keyer: FTDX10 only");
     use("0761");
+    // The EM answer has no ';': its length ends it, and the answer after it is read as it is
+    strcpy(mem_em02, pad50("RYRYRY CQ"));
+    char em[96];
+    snprintf(em, sizeof em, "EM02%sRM6000000;", mem_em02);
+    inject(em);
+    CHECK(!strcmp(last_log_text(), "RM6000000;"), "the answer after an EM answer: %s", last_log_text());
+    snprintf(em, sizeof em, "EM02%s;RM6000001;", mem_em02);
+    inject(em);
+    CHECK(!strcmp(last_log_text(), "RM6000001;"), "a ';' after the 50 characters is not a packet: %s", last_log_text());
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
     CHECK(cat_keyer_play(2, 0, true, "CQ DE YO9VA") == ESP_OK, "an RTTY piece (no speed)");
     g_sent[0] = '\0';
     keyer_run((void *)1);
     CHECK(!strcmp(g_sent, "EM02;EM02CQ DE YO9VA;EN02;"), "RTTY piece: %s", g_sent);
-    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && s_keyer_mem.rtty && !strcmp(s_keyer_mem.saved, "RYRYRY CQ"),
+    CHECK(cat_keyer_sent() > 0 && s_keyer_mem.dirty && s_keyer_mem.rtty && !strcmp(s_keyer_mem.saved, pad50("RYRYRY CQ")),
           "RTTY memory saved");
     CHECK(cat_keyer_play(2, 22, false, "E") == ESP_OK, "CW piece while the RTTY memory is not put back");
     g_sent[0] = '\0';
@@ -627,14 +660,15 @@ static void test_keyer_allow_list(void)
     atomic_store(&s_cw_session, false);
     g_sent[0] = '\0';
     keyer_restore_settled();
-    CHECK(!strcmp(g_sent, "EM02RYRYRY CQ;EM02;") && !strcmp(mem_em02, "EM02RYRYRY CQ;") && !s_keyer_mem.dirty,
+    snprintf(em, sizeof em, "EM02%s;EM02;", pad50("RYRYRY CQ"));
+    CHECK(!strcmp(g_sent, em) && !strcmp(mem_em02, pad50("RYRYRY CQ")) && !s_keyer_mem.dirty,
           "RTTY memory put back as it was: %s", g_sent);
 
     // A write the radio ignored is tried again, after a pause, until the read shows the message back
     atomic_store(&s_cw_session, true);
     CHECK(cat_keyer_play(2, 0, true, "TEST") == ESP_OK, "RTTY piece");
     keyer_run((void *)1);
-    CHECK(!strcmp(mem_em02, "EM02TEST;") && s_keyer_mem.dirty, "memory written with the piece");
+    CHECK(!strcmp(mem_em02, pad50("TEST")) && s_keyer_mem.dirty, "memory written with the piece");
     atomic_store(&s_cw_session, false);
     mem_ignore_writes = true;
     keyer_restore_settled();
@@ -642,7 +676,7 @@ static void test_keyer_allow_list(void)
     mem_ignore_writes = false;
     g_now_us += KEYER_RESTORE_WAIT_US;
     keyer_restore((void *)1);
-    CHECK(!s_keyer_mem.dirty && !strcmp(mem_em02, "EM02RYRYRY CQ;"), "second try put it back: %s", mem_em02);
+    CHECK(!s_keyer_mem.dirty && !strcmp(mem_em02, pad50("RYRYRY CQ")), "second try put it back: %s", mem_em02);
     mem_ignore_writes = true;
     atomic_store(&s_cw_session, true);
     CHECK(cat_keyer_play(2, 0, true, "TEST") == ESP_OK, "RTTY piece");
@@ -658,8 +692,8 @@ static void test_keyer_allow_list(void)
     CHECK(cat_keyer_play(2, 0, true, "TEST") == ESP_OK, "RTTY piece");
     g_sent[0] = '\0';
     keyer_run((void *)1);
-    CHECK(!strcmp(g_sent, "EM02;EM02;EM02;") && cat_keyer_sent() < 0 && cat_keyer_unread() && !s_keyer_mem.dirty,
-          "unreadable memory: three reads, no write: %s", g_sent);
+    CHECK(!strcmp(g_sent, "EM02;EM02;") && cat_keyer_sent() < 0 && cat_keyer_unread() && !s_keyer_mem.dirty,
+          "unreadable memory: two reads, no write: %s", g_sent);
     mem_silent = false;
     atomic_store(&s_cw_session, false);
     g_cdc_send_hook = NULL;
