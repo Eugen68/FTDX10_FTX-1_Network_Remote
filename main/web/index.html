@@ -134,6 +134,29 @@
         </div>
         <output id="cwkSaved" class="settings-note" role="status"></output>
       </form>
+      <label class="settings-item" title="Macros M1–M8 and free text sent by the FTDX10's own RTTY encoder (EM / EN, the keyer memory above). Shown on an FTDX10 while TX is enabled on the board. Kept on the board"><input type="checkbox" id="rtkPanelShown"> RTTY keyer panel (FTDX10, under the decoders)</label>
+      <form id="rtkForm" class="cwk-form" autocomplete="off">
+        <p class="settings-note">RTTY macros: radio in RTTY (RTTY-L / RTTY-U), the keyer memory above is used and put back after. The
+          radio sends A–Z, 0–9 and - ? : ( ) . , ' /; other characters are left out. {call}, {mycall}, {qth}, {name} as for CW.</p>
+        <div class="cwk-macros-edit">
+          <div class="cwk-mrow"><span>M1</span><input name="t0" maxlength="8" size="6" aria-label="RTTY M1 title" autocomplete="off">
+            <input name="x0" maxlength="120" aria-label="RTTY M1 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M2</span><input name="t1" maxlength="8" size="6" aria-label="RTTY M2 title" autocomplete="off">
+            <input name="x1" maxlength="120" aria-label="RTTY M2 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M3</span><input name="t2" maxlength="8" size="6" aria-label="RTTY M3 title" autocomplete="off">
+            <input name="x2" maxlength="120" aria-label="RTTY M3 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M4</span><input name="t3" maxlength="8" size="6" aria-label="RTTY M4 title" autocomplete="off">
+            <input name="x3" maxlength="120" aria-label="RTTY M4 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M5</span><input name="t4" maxlength="8" size="6" aria-label="RTTY M5 title" autocomplete="off">
+            <input name="x4" maxlength="120" aria-label="RTTY M5 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M6</span><input name="t5" maxlength="8" size="6" aria-label="RTTY M6 title" autocomplete="off">
+            <input name="x5" maxlength="120" aria-label="RTTY M6 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M7</span><input name="t6" maxlength="8" size="6" aria-label="RTTY M7 title" autocomplete="off">
+            <input name="x6" maxlength="120" aria-label="RTTY M7 text" autocomplete="off" spellcheck="false"></div>
+          <div class="cwk-mrow"><span>M8</span><input name="t7" maxlength="8" size="6" aria-label="RTTY M8 title" autocomplete="off">
+            <input name="x7" maxlength="120" aria-label="RTTY M8 text" autocomplete="off" spellcheck="false"></div>
+        </div>
+      </form>
     </div>
     <div class="settings-pane" data-pane="network" role="tabpanel" hidden>
       <form id="netForm" class="net-form" autocomplete="off">
@@ -719,6 +742,19 @@
         </div>
         <output id="cwkInfo" class="cwk-info" role="status"></output>
       </details>
+      <!-- RTTY keyer (rttykeyer.js): the FTDX10's RTTY encoder (EM / EN), shown from Settings → TX / CW -->
+      <details class="rx-sec cwk-sec" data-sec="rttyKey" id="rttyKeySec" open hidden>
+        <summary class="button-group-label rx-sec-sum">RTTY KEYER <span id="rtkState" class="qso-log-count"></span></summary>
+        <div class="cwk-macros"><button type="button" class="ft8-btn" data-rtk-macro="0">M1</button><button type="button" class="ft8-btn" data-rtk-macro="1">M2</button><button type="button" class="ft8-btn" data-rtk-macro="2">M3</button><button type="button" class="ft8-btn" data-rtk-macro="3">M4</button></div>
+        <div class="cwk-macros"><button type="button" class="ft8-btn" data-rtk-macro="4">M5</button><button type="button" class="ft8-btn" data-rtk-macro="5">M6</button><button type="button" class="ft8-btn" data-rtk-macro="6">M7</button><button type="button" class="ft8-btn" data-rtk-macro="7">M8</button></div>
+        <div class="cwk-row"><span class="cwk-text-wrap"><input id="rtkText" maxlength="120" placeholder="free text" aria-label="RTTY free text to send" autocomplete="off" spellcheck="false" autocapitalize="characters"></span>
+          <button type="button" class="ft8-btn" id="rtkSend">SEND</button></div>
+        <div class="cwk-row">
+          <button type="button" class="ft8-btn cwk-stop" id="rtkStopBtn">STOP</button>
+          <label class="cwk-to" title="The other station's call, for {call} in the macros">To <input id="rtkCall" size="9" maxlength="12" autocomplete="off" spellcheck="false" autocapitalize="characters"></label>
+        </div>
+        <output id="rtkInfo" class="cwk-info" role="status"></output>
+      </details>
     </div>
 
     <!-- RIGHT: SUB Controls Card -->
@@ -1136,6 +1172,7 @@
 <!-- #include js/hamnoise.js -->
 <!-- #include js/mobile.js -->
 <!-- #include js/cwkeyer.js -->
+<!-- #include js/rttykeyer.js -->
 </script>
 <script type="text/plain" id="ft8-worker-src">
 <!-- #include workers/ft8_worker.js -->
