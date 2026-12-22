@@ -235,7 +235,8 @@ function settingsAboutRows(d) {
     ['IP', d.ip ? `${d.ip} (${location.hostname})` : location.hostname],
     ['NET rigctl', d.rigctld ? `${onOff(d.rigctld)}${d.rigctld.enabled ? ', TCP ' + d.rigctld.port : ''}` : '?'],
     ['Yaesu CAT', d.yaesu_cat ? `${onOff(d.yaesu_cat)}${d.yaesu_cat.enabled ? ', TCP ' + d.yaesu_cat.port : ''}` : '?'],
-    ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` : '?'],
+    ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` +
+      (d.tls_silent ? ` (${d.tls_silent} silent connections closed quickly)` : '') : '?'],
     ['TX', d.tx ? `${d.tx.state}${d.tx.reason ? ' · ' + d.tx.reason : ''}` : '?'],
     ['FT8 clock', d.ft8_tx ? d.ft8_tx.clock : '?'],
     ...settingsTxStops(d.tx && d.tx.stops),

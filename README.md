@@ -1180,6 +1180,15 @@ The `X-Requested-With: ftx1` header is required as CSRF protection (without it t
 
 ## Self-signed certificate
 
+**Silent connections do not hold the server.** The HTTPS server does the TLS handshake of a new connection in its
+single task, and nothing else (the page, its TX connection: PTT, Revoke) is served meanwhile. A browser's speculative
+"preconnect", or a tab left open on another computer that keeps retrying, opens connections that send nothing; each
+used to hold the server for the whole 3 s handshake timeout, and one such laptop delayed PTT and Revoke by 15-18 s
+(2026-12-22). The board now waits at most 0.5 s for a new connection's first byte (a real browser sends it at once)
+and only 0.1 s for an address that did this twice in the last minute; such a connection is closed, and the browser
+opens a new one when it has a request. Settings → About shows how many were closed ("silent connections closed
+quickly") next to the handshake errors.
+
 On the first successful Wi-Fi boot, the board creates an EC P-256 key and a self-signed certificate.
 It saves the pair in NVS and reuses it after power cycles, OTA and serial updates that preserve settings.
 A newly generated certificate covers `<host name>.local`, `<host name>` (the name set with `h` in the serial

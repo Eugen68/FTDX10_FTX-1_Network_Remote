@@ -27,7 +27,7 @@ if(NOT EXISTS "${CERT_FILE}" OR NOT EXISTS "${KEY_FILE}")
     file(CHMOD "${KEY_FILE}" PERMISSIONS OWNER_READ OWNER_WRITE)
 endif()
 
-idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_prefs.c" "qso_adif.c" "qso_log.c" "log_udp.c" "net_cfg.c" "conn_list.c" "board_log.c" "reset_info.c" "main.c" "usb_audio.c" "wifi_sta.c" "web_server.c" "https_identity.c" "ota.c" "cat.c" "cat_tuner.c" "cat_cdc_trace.c" "rigctld.c" "rigctl_protocol.c" "yaesu_catd.c" "yaesu_cat_protocol.c" "tx.c" "cw_key.c" "cw_sched.c" "cw_cfg.c" "tx_swr.c" "tx_tone.c" "tx_voice.c" "ft8_wave.c" "ft8_tx.c" "acc_scope.c" "acc_frame.c" "acc_web.c" "adpcm.c" "http_chunk.c" "tcp_queue.c" "build_info.c"
+idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_prefs.c" "qso_adif.c" "qso_log.c" "log_udp.c" "net_cfg.c" "conn_list.c" "board_log.c" "reset_info.c" "main.c" "usb_audio.c" "wifi_sta.c" "web_server.c" "https_identity.c" "tls_gate.c" "ota.c" "cat.c" "cat_tuner.c" "cat_cdc_trace.c" "rigctld.c" "rigctl_protocol.c" "yaesu_catd.c" "yaesu_cat_protocol.c" "tx.c" "cw_key.c" "cw_sched.c" "cw_cfg.c" "tx_swr.c" "tx_tone.c" "tx_voice.c" "ft8_wave.c" "ft8_tx.c" "acc_scope.c" "acc_frame.c" "acc_web.c" "adpcm.c" "http_chunk.c" "tcp_queue.c" "build_info.c"
                     INCLUDE_DIRS "."
                     PRIV_REQUIRES ft8_lib esp-tls esp_wifi esp_netif esp_event nvs_flash esp_https_server espressif__mdns lwip
                                   app_update esp_app_format mbedtls esp_timer espressif__usb espressif__usb_host_cdc_acm
@@ -36,6 +36,8 @@ idf_component_register(SRCS "web_auth.c" "console_menu.c" "app_config.c" "ui_pre
                     )
 # reset_info.c keeps a crash's reason and backtrace in RTC memory for the next boot (the COM port may speak CAT)
 target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_panic_handler")
+# tls_gate.c: a connection that sends no ClientHello is closed after a short wait, not the 3 s handshake timeout
+target_link_libraries(${COMPONENT_LIB} INTERFACE "-Wl,--wrap=esp_tls_server_session_create")
 
 # Gzipped copies of the pages, sent to browsers that accept gzip (all current ones): the page is about
 # 3.6 times smaller over Wi-Fi or a VPN. Python ships with ESP-IDF, so this works on every build host.

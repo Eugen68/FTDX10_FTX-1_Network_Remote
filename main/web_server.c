@@ -21,6 +21,7 @@
 #include "esp_check.h"
 #include "esp_https_server.h"
 #include "https_identity.h"
+#include "tls_gate.h"
 #include "adpcm.h"
 #include "http_chunk.h"
 #include "stream_backlog.h"
@@ -1000,7 +1001,7 @@ static unsigned lwip_sockets_used(void)
 
 /* GET /status: the JSON's capacity. + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends, restart; + tx_stops (the last TX stops) */
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
-                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 240 + 96 + TX_STOP_HISTORY * 128)
+                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 240 + 96 + TX_STOP_HISTORY * 128 + 24)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1056,7 +1057,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
                       "\"boot_id\":%lu,\"uptime_s\":%lu,\"heap_free\":%lu,\"heap_min\":%lu,\"heap_block\":%lu,"
                       "\"int_free\":%lu,\"int_min\":%lu,\"int_block\":%lu,\"rssi\":%d,\"ip\":\"%s\","
-                      "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,"
+                      "\"conn_opened\":%u,\"conn_closed\":%u,\"tls_handshake_errors\":%u,\"tls_silent\":%lu,"
                       "\"stream\":{\"active\":%s,\"starts\":%lu,\"chunks\":%lu,\"usb_timeouts\":%lu,\"slow_sends\":%lu,\"max_send_ms\":%lu,"
                       "\"buf_ms\":%lu,\"buf_max_ms\":%lu,\"overflows\":%lu,\"backlog_max_ms\":%lu,\"net_drop_ms\":%lu,\"stuck_ends\":%lu,\"rate\":%lu,\"usb_in_hz\":%lu.%lu,"
                       "\"usb_bus_resets\":%lu,\"usb_last_loss\":%s,\"usb_last_reset\":%s,\"rx_paused\":%s},"
@@ -1076,6 +1077,7 @@ static esp_err_t status_handler(httpd_req_t *req)
                       (unsigned long)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL),
                       rssi, ip,
                       atomic_load(&s_tls_opened), atomic_load(&s_tls_closed), atomic_load(&s_tls_handshake_errors),
+                      (unsigned long)tls_gate_silent_total(),
                       atomic_load(&s_stream_active) ? "true" : "false",
                       (unsigned long)s_st_starts, (unsigned long)s_st_chunks,
                       (unsigned long)s_st_usb_timeouts, (unsigned long)s_st_slow_sends,
