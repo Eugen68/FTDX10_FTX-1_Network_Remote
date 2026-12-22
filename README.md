@@ -1661,7 +1661,8 @@ stops the text.
 ### RTTY keyer (FTDX10, CAT)
 
 **Settings → TX / CW → RTTY keyer panel (FTDX10)** shows an RTTY panel under the decoders (on an FTDX10, while TX
-is enabled on the board): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
+is enabled on the board and a receiver uses the **RTTY** decoder; with another decoder, or none, it hides and an RTTY
+over still sending stops): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
 the page sends it in pieces of up to 50 characters, and the board writes each into the RTTY message memory set by
 **Keyer memory** (1–5, the same as the CW radio keyer) and sends it (`EM0{n}{text};`, then `EN0{n};`), one piece
 after the other. Before the first piece the board reads that memory's own message (`EM0{n};`) and writes it back
@@ -1697,7 +1698,7 @@ for receivers that unshift on space), LTRS CR LF at the start of each over. **FS
 ### CW keyer panel (paddles and macros)
 
 Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
-board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
+board and a receiver uses the **CW** decoder (with another decoder, or none, it hides; a CW over still sending stops). Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
 CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay

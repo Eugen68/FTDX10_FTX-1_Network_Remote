@@ -48,6 +48,8 @@ function parse(buf) {
     ws = socket;
     socket.onMessage((m) => { if (typeof m === 'string') texts.push(JSON.parse(m)); else frames.push(parse(m)); });
   });
+  // The RTTY keyer panel shows only while a receiver is on the RTTY decoder (owner, 2026-12-22)
+  await page.addInitScript(() => localStorage.setItem('ftx1.rtty', JSON.stringify({ on: [true, false] })));
   await page.goto('http://localhost/');
   await page.waitForFunction(() => !document.getElementById('rttyKeySec').hidden, null, { timeout: 5000 });
   assert.equal(await page.isHidden('#cwKeySec'), true, 'the CW panel follows its own check box');

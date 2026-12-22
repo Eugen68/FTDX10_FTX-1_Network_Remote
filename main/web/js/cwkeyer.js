@@ -235,7 +235,8 @@ const cwkMacroBtns = [...document.querySelectorAll('[data-cwk-macro]')];
 
 function cwkApplyCfg() {
   if (!cwkCfg) return;
-  cwkSec.hidden = !cwkCfg.panel || txPanel.hidden;
+  // Shown with its check box, TX enabled and a receiver on the CW decoder (owner, 2026-12-22)
+  cwkSec.hidden = !cwkCfg.panel || txPanel.hidden || !document.body.classList.contains('uses-cw');
   cwkPanelBox.checked = cwkCfg.panel;
   cwkKeyer.setWpm(cwkCfg.wpm);
   cwkKeyer.modeB = cwkCfg.mode === 'B';
@@ -622,6 +623,13 @@ cwkPaddlesBox.addEventListener('change', () => {
 cwkPaddlesApply();
 
 // ---- Settings → TX / CW: the panel check box (first in the tab) and the keyer settings ----
+// A decoder chosen or turned off: the panel follows the CW decoder; hidden, nothing keeps sending behind it
+document.addEventListener('decoders-changed', () => {
+  if (!cwkCfg) return;
+  cwkApplyCfg();
+  // CW only: an RTTY over (rtkBusy) is rttykeyer.js's and goes on
+  if (cwkSec.hidden && (cwkSession || cwkMacro !== null || cwkRadioBusy())) cwkStop('');
+});
 cwkPanelBox.addEventListener('change', () => {
   if (!cwkCfg) return;
   cwkCfg.panel = cwkPanelBox.checked;
