@@ -1577,15 +1577,40 @@ static bool parse_token(const char **p, char *out, size_t out_size)
 typedef struct {
     uint32_t owner;
     uint32_t conn;      // its entry in the Clients list
+    // How late the page's messages arrive (board ms minus the page's "at"): the lowest lag of this and the last
+    // window is the link's normal delay, so a message held back by a stalled link shows as lag above it
+    int64_t lag_min, lag_prev, lag_window_ms;
 } tx_ws_session_t;
+
+#define TX_LATE_MS        1000    // a PTT press arriving later than this is not keyed (owner, 2026-12-22)
+#define TX_LAG_WINDOW_MS  30000   // the normal delay is followed in windows, for the two clocks' drift
+
+/** How much later than the link's normal delay this message arrived (0 for the first one) */
+static int64_t tx_message_late_ms(tx_ws_session_t *s, int64_t at)
+{
+    const int64_t now = esp_timer_get_time() / 1000;
+    const int64_t lag = now - at;
+    if (!s->lag_window_ms) {
+        s->lag_min = s->lag_prev = lag;
+        s->lag_window_ms = now;
+        return 0;
+    }
+    if (now - s->lag_window_ms >= TX_LAG_WINDOW_MS) {
+        if (s->lag_min != INT64_MAX) s->lag_prev = s->lag_min;   // a window with no message keeps the last one
+        s->lag_min = INT64_MAX;
+        s->lag_window_ms = now;
+    }
+    if (lag < s->lag_min) s->lag_min = lag;
+    return lag - (s->lag_min < s->lag_prev ? s->lag_min : s->lag_prev);
+}
 
 typedef struct {
     char type[12];
     char pass[APP_CONFIG_PASS_MAX_LEN + 1];
     char message[FT8_TX_TEXT_SIZE];
-    int64_t offset;
+    int64_t offset, at;   // at: the page's own clock (ms) when it sent the message
     unsigned hz, rtt, watts;
-    bool on, odd;
+    bool on, odd, has_at;
     tx_tone_t tone;
     int dbfs;
 } tx_ws_message_t;
@@ -1623,7 +1648,7 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         return false;
     }
     enum { TYPE = 1, PASS = 2, ON = 4, TONE = 8, DBFS = 16,
-           MESSAGE = 32, HZ = 64, ODD = 128, OFFSET = 256, RTT = 512, WATTS = 1024 };
+           MESSAGE = 32, HZ = 64, ODD = 128, OFFSET = 256, RTT = 512, WATTS = 1024, AT = 2048 };
     msg->dbfs = TX_TONE_DEFAULT_DBFS;
     unsigned fields = 0;
     for (;;) {
@@ -1683,6 +1708,13 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
             if (field == HZ) msg->hz = (unsigned)value;
             else if (field == RTT) msg->rtt = (unsigned)value;
             else msg->offset = value;
+        } else if (strcmp(key, "at") == 0) {
+            field = AT;
+            char token[20], *end;
+            if (!parse_token(&p, token, sizeof(token)) || token[0] < '0' || token[0] > '9') return false;
+            msg->at = strtoll(token, &end, 10);
+            if (*end) return false;
+            msg->has_at = true;
         } else if (strcmp(key, "w") == 0) {
             field = WATTS;
             char token[8], *end;
@@ -1725,14 +1757,15 @@ static bool parse_tx_message(const char *p, tx_ws_message_t *msg)
         }
     }
     skip_ws(&p);
-    return *p == '\0' && ((fields == (TYPE | PASS) && strcmp(msg->type, "tx_auth") == 0) ||
-                          ((fields & ~(TONE | DBFS)) == (TYPE | ON) &&
-                           (!(fields & (TONE | DBFS)) || (msg->on && (fields & TONE))) && strcmp(msg->type, "ptt") == 0) ||
-                          ((fields & ~DBFS) == (TYPE | MESSAGE | HZ | ODD) && strcmp(msg->type, "ft8_arm") == 0) ||
-                          (fields == (TYPE | DBFS) && strcmp(msg->type, "ft8_level") == 0) ||
-                          (fields == (TYPE | WATTS) && strcmp(msg->type, "power") == 0) ||
-                          (fields == (TYPE | OFFSET | RTT) && strcmp(msg->type, "ft8_clock") == 0) ||
-                          (fields == TYPE && (strcmp(msg->type, "hb") == 0 || strcmp(msg->type, "status") == 0 ||
+    const unsigned f = fields & ~AT;   // any message may carry the page's send time
+    return *p == '\0' && ((f == (TYPE | PASS) && strcmp(msg->type, "tx_auth") == 0) ||
+                          ((f & ~(TONE | DBFS)) == (TYPE | ON) &&
+                           (!(f & (TONE | DBFS)) || (msg->on && (f & TONE))) && strcmp(msg->type, "ptt") == 0) ||
+                          ((f & ~DBFS) == (TYPE | MESSAGE | HZ | ODD) && strcmp(msg->type, "ft8_arm") == 0) ||
+                          (f == (TYPE | DBFS) && strcmp(msg->type, "ft8_level") == 0) ||
+                          (f == (TYPE | WATTS) && strcmp(msg->type, "power") == 0) ||
+                          (f == (TYPE | OFFSET | RTT) && strcmp(msg->type, "ft8_clock") == 0) ||
+                          (f == TYPE && (strcmp(msg->type, "hb") == 0 || strcmp(msg->type, "status") == 0 ||
                                               strcmp(msg->type, "ft8_ping") == 0 || strcmp(msg->type, "ft8_halt") == 0)));
 }
 
@@ -1836,6 +1869,9 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
         return ESP_FAIL;
     }
     const char *error = "";
+    // A link that stalled delivers its held messages at once: a PTT press among them is long over
+    const int64_t late_ms = session && msg.has_at ? tx_message_late_ms(session, msg.at) : 0;
+    char late_error[48];
     if (strcmp(msg.type, "tx_auth") == 0) {
         if (session) {
             return ESP_FAIL;  // authenticate once per connection
@@ -1887,6 +1923,11 @@ static esp_err_t tx_ws_handler(httpd_req_t *req)
     } else if (!msg.on) {
         ft8_tx_halt(session->owner, "FT8 halted");
         tx_release(session->owner, "PTT released");
+    } else if (late_ms > TX_LATE_MS) {
+        snprintf(late_error, sizeof(late_error), "PTT arrived %d.%d s late: not keyed",
+                 (int)(late_ms / 1000), (int)(late_ms % 1000 / 100));
+        ESP_LOGW(TAG, "%s", late_error);
+        error = late_error;
     } else if (!tx_acquire(session->owner)) {
         error = "TX busy or unavailable";
     } else if (!tx_key_tone(session->owner, msg.tone, msg.dbfs)) {

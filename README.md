@@ -1427,6 +1427,13 @@ longer the radio may go on transmitting after the link is really gone; SWR prote
 the board, next to the radio, and are not affected (owner's decision, 2026-12-16). Settings → Network shows the
 value.
 
+**A late PTT press is not keyed.** A link that stalls (Wi-Fi, VPN, a busy board) can hold the page's messages back
+and then deliver them all at once, seconds later: the press and its release would key the radio long after you let
+go. Every TX control message carries the page's own send time; the board learns the link's normal delay from them
+and refuses a PTT press (voice, tones, PTT only) that arrives more than 1 s later than that, with
+"PTT arrived N s late: not keyed". When the board does not answer a press within 1.5 s, the page shows
+"Board not answering: PTT not confirmed (slow link)".
+
 The serial menu option `s` sets the SWR limit from 1.5:1 to 3.0:1 (default 3.0:1). While keyed, the
 device reads RM5 (power) and RM6 (SWR). When PO reaches 3 on its raw 0–255 scale, the device checks the
 absolute limit and stops on an increase of at least 0.5:1 over a three-sample reference taken after
