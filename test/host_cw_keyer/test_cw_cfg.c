@@ -13,6 +13,7 @@ int main(void)
     assert(!c.panel && c.wpm == 20 && c.mode == 'B' && c.line == 0 && c.delay_ms == 200 && c.pitch == 600 &&
            !c.radio_keyer && c.memory == 5);
     assert(strcmp(c.title[0], "CQ") == 0 && strstr(c.text[0], "{mycall}"));
+    assert(!c.rtty_panel && strcmp(c.rtty_title[1], "ANS") == 0 && strstr(c.rtty_text[0], "PSE K"));
 
     // Every field changed, all macros at their longest: it fits and comes back the same
     c.panel = true; c.wpm = 35; c.mode = 'S'; c.rev = true; c.line = 2; c.delay_ms = 450; c.pitch = 1000; c.vol = 0;
@@ -20,7 +21,10 @@ int main(void)
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         memset(c.title[i], 'W', CW_CFG_TITLE_MAX); c.title[i][CW_CFG_TITLE_MAX] = 0;
         memset(c.text[i], '?', CW_CFG_TEXT_MAX); c.text[i][CW_CFG_TEXT_MAX] = 0;
+        memset(c.rtty_title[i], 'R', CW_CFG_TITLE_MAX); c.rtty_title[i][CW_CFG_TITLE_MAX] = 0;
+        memset(c.rtty_text[i], '/', CW_CFG_TEXT_MAX); c.rtty_text[i][CW_CFG_TEXT_MAX] = 0;
     }
+    c.rtty_panel = true;
     const int n = cw_cfg_format(&c, json, sizeof(json));
     assert(n > 0 && (size_t)n < sizeof(json));
     assert(cw_cfg_parse(json, &d) && memcmp(&c, &d, sizeof(c)) == 0);
@@ -31,13 +35,17 @@ int main(void)
     assert(c.wpm == 12 && c.line == 1 && c.panel && c.mode == 'B');
     assert(cw_cfg_parse("{\"keyer\":\"radio\",\"mem\":3}", &c) && c.radio_keyer && c.memory == 3);
     assert(cw_cfg_parse("{\"keyer\":\"page\"}", &c) && !c.radio_keyer && c.memory == 5);
+    assert(cw_cfg_parse("{\"rpanel\":true,\"rmacros\":[{\"t\":\"A\",\"x\":\"RYRY\"},{\"t\":\"\",\"x\":\"\"},"
+                        "{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},"
+                        "{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"}]}", &c));
+    assert(c.rtty_panel && !strcmp(c.rtty_text[0], "RYRY") && !strcmp(c.title[0], "CQ"));
 
     // Refused: out of range, unknown key, a key twice, bad characters, too long, wrong macro count, trailing data
     const char *bad[] = {
         "{\"wpm\":9}", "{\"wpm\":36}", "{\"delay\":125}", "{\"delay\":500}", "{\"pitch\":299}", "{\"vol\":101}",
         "{\"mode\":\"C\"}", "{\"mode\":\"\"}", "{\"line\":\"usb\"}", "{\"x\":1}", "{\"wpm\":20,\"wpm\":20}",
         "{\"panel\":1}", "{\"keyer\":\"cat\"}", "{\"mem\":0}", "{\"mem\":6}", "{\"keyer\":true}",
-        "{\"wpm\":-1}", "{\"wpm\":20", "{\"wpm\":20}x", "",
+        "{\"wpm\":-1}", "{\"rpanel\":1}", "{\"rmacros\":[]}", "{\"wpm\":20", "{\"wpm\":20}x", "",
         "{\"macros\":[]}",
         "{\"macros\":[{\"t\":\"A\",\"x\":\"B\"}]}",
         "{\"macros\":[{\"t\":\"A\\\"\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},{\"t\":\"A\",\"x\":\"B\"},"

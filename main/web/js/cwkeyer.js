@@ -251,6 +251,7 @@ function cwkApplyCfg() {
     btn.disabled = !cwkCfg.macros[i].x;
   });
   if (cwkForm && !cwkForm.contains(document.activeElement)) cwkFillForm();
+  rtkApplyCfg();   // the RTTY keyer panel (rttykeyer.js) shares these settings
 }
 
 function cwkFillForm() {
@@ -359,7 +360,7 @@ function cwkCanSend() {
 }
 // A CW session open on the board, a burst just sent or a macro running: keep the heartbeat and the network quiet
 function cwkBusy() {
-  return cwkSession || cwkMacro !== null || cwkRadioBusy() || performance.now() - cwkLastSend < 2500;
+  return cwkSession || cwkMacro !== null || cwkRadioBusy() || performance.now() - cwkLastSend < 2500 || rtkBusy();
 }
 function cwkRadioBusy() {
   return cwkRadio !== null && performance.now() < cwkRadio.until;
@@ -507,6 +508,7 @@ function cwkStop(why) {
 
 // The board's TX state (tx.js, each status message; null when the TX connection closes)
 function cwkTxState(state) {
+  rtkTxState(state);
   if (!state) {
     cwkSession = false;
     if (cwkMacro) cwkStop('TX connection lost');
@@ -514,7 +516,7 @@ function cwkTxState(state) {
     cwkState.textContent = '';
     return;
   }
-  cwkSession = state.cw === true;
+  cwkSession = state.cw === true && state.cw_line !== 'RTTY';   // an RTTY keyer session is rttykeyer.js's
   if (state.error && (cwkMacro || cwkRadioBusy() || performance.now() - cwkLastSend < 2500)) {
     cwkStop(state.error);
   }

@@ -18,10 +18,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception (owner, 2026-12-06): CW keying from the web page's CW keyer panel (paddles and macros) through the
    DTR / RTS line of the radio's Standard COM Port (`main/cw_key.c`), only behind the TX password, the heartbeat,
    the TX time limit and SWR protection; the keying line is low whenever no CW session runs.
-   Exception (owner, 2026-12-20): the FTDX10's own keyer over CAT (`KM` write, `KS`, `KY` for CW; later `EM` / `EN`
-   for RTTY) for the CW keyer panel's macros and free text, only from the authenticated web TX / CW panel, behind the
-   TX password, the heartbeat, the TX time limit and SWR protection (`CAT_AUTH_KEYER`, `KY` only inside the web CW
-   session); TX0 on every stop; the keyer memory's own message is read first and put back after.
+   Exception (owner, 2026-12-20): the FTDX10's own keyer over CAT (`KM` write, `KS`, `KY` for CW; `EM` write, `EN`
+   for RTTY, owner 2026-12-21) for the CW and RTTY keyer panels' macros and free text, only from the authenticated web
+   TX / CW panel, behind the TX password, the heartbeat, the TX time limit and SWR protection (`CAT_AUTH_KEYER`, `KY` /
+   `EN` only inside the web keyer session); TX0 on every stop; the memory's own message is read first and put back after.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
    Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from
@@ -38,6 +38,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    The page's CAT console may send `ID;` / `PS1;` by hand in that same state (owner, 2026-12-13); nothing else changes.
    Exception (owner, 2026-12-20): the web radio keyer's `KM{1-5}{text}};` / `KM{1-5}{saved};`, `KS{004-060};` and
    `KY{6-A};` (FTDX10, `CAT_AUTH_KEYER`, see rule 1); `KM{1-5};` reads for anyone who may control the radio.
+   The same for RTTY (owner, 2026-12-21): `EM0{1-5}{text};` / `EM0{1-5}{saved};` and `EN0{1-5};` with
+   `CAT_AUTH_KEYER`; `EM0{1-5};` reads for anyone who may control the radio.
    Exception (owner, 2026-12-03): with Yaesu CAT full access on, that server's commands bypass the allow-list
    (`CAT_AUTH_PASSTHROUGH`); every other path keeps it.
 4. **Network servers are off by default**, configured from the serial menu, LAN/VPN only.

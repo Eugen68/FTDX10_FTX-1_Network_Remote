@@ -1646,7 +1646,8 @@ the FTDX10's own keyer instead of the page's: the page sends the text (in pieces
 spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
 and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
 is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
-and writes it back once the radio is in RX again. The paddles always use DTR / RTS, as above; touching a paddle
+and writes it back once the session has ended and the radio is in RX again, then reads it once more to check it (up to
+three tries). A memory that does not answer the read is not overwritten: nothing is sent. The paddles always use DTR / RTS, as above; touching a paddle
 stops the text.
 
 - On the radio: **BK-IN ON** and MAIN (or SUB when it transmits) in **CW-U** / **CW-L**; PC KEYING is not needed.
@@ -1656,6 +1657,26 @@ stops the text.
   TX time limit (text longer than the time left is refused) and SWR protection. **STOP**, and every TX stop,
   sends TX0, which stops the radio's keyer at once.
 - **Training** plays the sidetone only. On an FTX-1 the page refuses it (the FTX-1 keeps the page keyer).
+
+### RTTY keyer (FTDX10, CAT)
+
+**Settings → TX / CW → RTTY keyer panel (FTDX10)** shows an RTTY panel under the decoders (on an FTDX10, while TX
+is enabled on the board): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
+the page sends it in pieces of up to 50 characters, and the board writes each into the RTTY message memory set by
+**Keyer memory** (1–5, the same as the CW radio keyer) and sends it (`EM0{n}{text};`, then `EN0{n};`), one piece
+after the other. Before the first piece the board reads that memory's own message (`EM0{n};`) and writes it back
+once the session has ended and the radio is in RX again, checked the same way as for CW.
+
+- On the radio: MAIN (or SUB when it transmits) in **RTTY-L** or **RTTY-U**. Shift, mark and polarity are the radio's
+  own RTTY settings.
+- The encoder sends A–Z, 0–9, space and `- ? : ( ) . , ' /` (the characters Baudot has in both its CCITT and US
+  sets); a prosign in angle brackets goes as its letters, other characters are left out.
+- The macros (title up to 8 characters, text up to 120) are edited under the panel's check box in Settings → TX / CW
+  and kept on the board with the CW keyer's. `{call}` is the panel's **To** (a call clicked in a decoder's text fills
+  it), `{mycall}`, `{qth}`, `{name}` and `{rig}` as for CW.
+- It is one TX session from the first piece to 1 s after the last (an estimate: 165 ms a character at 45.45 baud),
+  behind the TX password, the heartbeat, the TX time limit (text longer than the time left is refused) and SWR
+  protection. **STOP**, and every TX stop, sends TX0, which stops the encoder at once.
 
 ### CW keyer panel (paddles and macros)
 

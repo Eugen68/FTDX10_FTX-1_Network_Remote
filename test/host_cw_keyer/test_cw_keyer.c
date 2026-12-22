@@ -144,6 +144,26 @@ int main(void)
     assert(cw_text_ms("E", 12) == 100 && cw_text_ms("T", 12) == 300 && cw_text_ms("EE", 12) == 500);
     assert(cw_text_ms("E E", 12) == 900 && cw_text_ms("E  E", 12) == 900 && cw_text_ms("E ", 12) == 500 && cw_text_ms("", 20) == 0 && cw_text_ms("E", 0) == 0);
 
+    // RTTY text frames: CW_FLAG_RTTY, no speed, the Baudot characters
+    const uint8_t r1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST | CW_FLAG_RTTY, 2, 0, 9, 'C', 'Q', ' ', '5', '9', '9', ' ', '(', ')'};
+    assert(cw_text_parse(r1, sizeof(r1), &tf) == CW_OK && (tf.flags & CW_FLAG_RTTY) && !strcmp(tf.text, "CQ 599 ()"));
+    uint8_t r2[sizeof(r1)];
+    memcpy(r2, r1, sizeof(r1)); r2[3] = 22; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);   // no WPM
+    memcpy(r2, r1, sizeof(r1)); r2[5] = '='; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);  // CCITT only
+    memcpy(r2, r1, sizeof(r1)); r2[5] = '+'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[5] = ';'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[5] = 'q'; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    memcpy(r2, r1, sizeof(r1)); r2[2] = 6; assert(cw_text_parse(r2, sizeof(r2), &tf) == CW_ERR_FRAME);
+    const uint8_t rcw[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST, 2, 20, 1, ':'};
+    assert(cw_text_parse(rcw, sizeof(rcw), &tf) == CW_ERR_FRAME);                // ':' is RTTY only
+    const uint8_t rstop[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_STOP | CW_FLAG_RTTY, 0, 0, 0};
+    assert(cw_text_parse(rstop, sizeof(rstop), &tf) == CW_OK);
+    // 165 ms a character, the shifts, and 4 more (CR LF and shifts the encoder adds)
+    assert(rtty_text_ms("CQ") == (2 + 4) * 165);
+    assert(rtty_text_ms("CQ 599") == (6 + 1 + 4) * 165);                       // FIGS before 5
+    assert(rtty_text_ms("599 K") == (5 + 2 + 4) * 165);                        // FIGS, then LTRS before K
+    assert(rtty_text_ms("") == 4 * 165 && rtty_text_ms(NULL) == 0);
+
     puts("CW keyer frames and timeline: all checks passed");
     return 0;
 }

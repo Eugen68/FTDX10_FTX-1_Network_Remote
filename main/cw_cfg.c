@@ -16,12 +16,27 @@ static const char *const s_texts[CW_CFG_MACROS] = {
     "TNX FOR QSO BI BI DE {mycall} SK",
 };
 
+// RTTY: the usual contest-free exchange, with the To call, My call, QTH and Name of the page
+static const char *const s_rtty_titles[CW_CFG_MACROS] = {"CQ", "ANS", "RST", "73", "QRZ", "AGN", "TU", "KN"};
+static const char *const s_rtty_texts[CW_CFG_MACROS] = {
+    "CQ CQ CQ DE {mycall} {mycall} {mycall} PSE K",
+    "{call} {call} DE {mycall} {mycall} {mycall} K",
+    "{call} DE {mycall} UR RST 599 599 NAME {name} QTH {qth} BTU {call} DE {mycall} K",
+    "{call} TNX FOR QSO 73 GL DE {mycall} SK",
+    "QRZ? DE {mycall} K",
+    "AGN PSE AGN DE {mycall} K",
+    "{call} TU DE {mycall} QRZ?",
+    "{call} DE {mycall} KN",
+};
+
 void cw_cfg_defaults(cw_cfg_t *cfg)
 {
     *cfg = (cw_cfg_t){.wpm = 20, .mode = 'B', .delay_ms = 200, .pitch = 600, .vol = 50, .memory = 5};
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         snprintf(cfg->title[i], sizeof(cfg->title[i]), "%s", s_titles[i]);
         snprintf(cfg->text[i], sizeof(cfg->text[i]), "%s", s_texts[i]);
+        snprintf(cfg->rtty_title[i], sizeof(cfg->rtty_title[i]), "%s", s_rtty_titles[i]);
+        snprintf(cfg->rtty_text[i], sizeof(cfg->rtty_text[i]), "%s", s_rtty_texts[i]);
     }
 }
 
@@ -82,16 +97,16 @@ static bool parse_bool(const char **p, bool *out)
     return false;
 }
 
-static bool parse_macros(const char **p, cw_cfg_t *cfg)
+static bool parse_macros(const char **p, char (*title)[CW_CFG_TITLE_MAX + 1], char (*text)[CW_CFG_TEXT_MAX + 1])
 {
     if (!expect(p, '[')) return false;
     for (int i = 0; i < CW_CFG_MACROS; i++) {
         if (i && !expect(p, ',')) return false;
         char key[4];
         if (!expect(p, '{') || !parse_string(p, key, 1) || strcmp(key, "t") || !expect(p, ':') ||
-            !parse_string(p, cfg->title[i], CW_CFG_TITLE_MAX) || !expect(p, ',') ||
+            !parse_string(p, title[i], CW_CFG_TITLE_MAX) || !expect(p, ',') ||
             !parse_string(p, key, 1) || strcmp(key, "x") || !expect(p, ':') ||
-            !parse_string(p, cfg->text[i], CW_CFG_TEXT_MAX) || !expect(p, '}')) return false;
+            !parse_string(p, text[i], CW_CFG_TEXT_MAX) || !expect(p, '}')) return false;
     }
     return expect(p, ']');
 }
@@ -130,7 +145,12 @@ static bool parse_fields(const char *json, cw_cfg_t *cfg)
             cfg->delay_ms = (uint16_t)v;
         } else if (!strcmp(key, "pitch")) { bit = 64; if (!parse_uint(&p, 300, 1000, &v)) return false; cfg->pitch = (uint16_t)v; }
         else if (!strcmp(key, "vol")) { bit = 128; if (!parse_uint(&p, 0, 100, &v)) return false; cfg->vol = (uint8_t)v; }
-        else if (!strcmp(key, "macros")) { bit = 256; if (!parse_macros(&p, cfg)) return false; }
+        else if (!strcmp(key, "macros")) { bit = 256; if (!parse_macros(&p, cfg->title, cfg->text)) return false; }
+        else if (!strcmp(key, "rpanel")) { bit = 2048; if (!parse_bool(&p, &cfg->rtty_panel)) return false; }
+        else if (!strcmp(key, "rmacros")) {
+            bit = 4096;
+            if (!parse_macros(&p, cfg->rtty_title, cfg->rtty_text)) return false;
+        }
         else if (!strcmp(key, "keyer")) {
             bit = 512;
             if (!parse_string(&p, word, 5)) return false;
@@ -168,6 +188,13 @@ int cw_cfg_format(const cw_cfg_t *cfg, char *out, size_t size)
                      cfg->radio_keyer ? "radio" : "page", cfg->memory);
     for (int i = 0; i < CW_CFG_MACROS && n >= 0 && (size_t)n < size; i++) {
         n += snprintf(out + n, size - n, "%s{\"t\":\"%s\",\"x\":\"%s\"}", i ? "," : "", cfg->title[i], cfg->text[i]);
+    }
+    if (n >= 0 && (size_t)n < size) {
+        n += snprintf(out + n, size - n, "],\"rpanel\":%s,\"rmacros\":[", cfg->rtty_panel ? "true" : "false");
+    }
+    for (int i = 0; i < CW_CFG_MACROS && n >= 0 && (size_t)n < size; i++) {
+        n += snprintf(out + n, size - n, "%s{\"t\":\"%s\",\"x\":\"%s\"}", i ? "," : "", cfg->rtty_title[i],
+                      cfg->rtty_text[i]);
     }
     if (n >= 0 && (size_t)n < size) n += snprintf(out + n, size - n, "]}");
     return n >= 0 && (size_t)n < size ? n : -1;
