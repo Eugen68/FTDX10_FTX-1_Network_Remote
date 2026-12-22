@@ -867,9 +867,15 @@ function showTransmitState(onAir, txVfo) {
   freqSubDisplay.classList.toggle('is-transmitting', onAir && txVfo === 'sub');
 }
 
+// Every control message carries this page's send time: the board refuses a PTT press that a stalled link delivered
+// late (it measures the link's normal delay from these)
 function sendTx(message) {
-  if (txSocket?.readyState === WebSocket.OPEN) txSocket.send(JSON.stringify(message));
+  if (txSocket?.readyState === WebSocket.OPEN) {
+    txSocket.send(JSON.stringify({...message, at: Math.round(performance.now())}));
+  }
 }
+let txLastReplyAt = 0;   // when the board's last TX status arrived (performance.now)
+const PTT_ANSWER_MS = 1500;
 
 // Release tail: after the operator lets go, TX stays on for about the audio's own delay (the time the
 // radio took to come on the air after the press, PTT_TAIL_MIN_MS to PTT_TAIL_MAX_MS), so the last words
@@ -945,6 +951,14 @@ async function pressPtt() {
   txKeyRequested = true;
   muteReceptionForTx(true);
   sendTx({t: 'ptt', on: true, tone, dbfs});
+  // The board answers every message at once: no answer means the link (or the board) is stalled, and the press
+  // may reach it late (it is then refused there)
+  const sentAt = performance.now();
+  setTimeout(() => {
+    if (txLastReplyAt < sentAt && socket === txSocket) {
+      txInfo.textContent = 'Board not answering: PTT not confirmed (slow link)';
+    }
+  }, PTT_ANSWER_MS);
 }
 
 // Authorize TX holds while the page stays open: when the TX connection closes (the phone suspended the browser with
@@ -1025,6 +1039,7 @@ function txOpen(typed) {
     const state = JSON.parse(event.data);
     if (state.t === 'ft8_pong') { ft8Pong(state.mono); return; }
     if (state.t !== 'tx') return;
+    txLastReplyAt = performance.now();
     txAuthenticated = state.auth;
     if (state.auth && socket === txSocket && !txRevoked) {
       if (typed) txRememberedPass = typed;
