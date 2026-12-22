@@ -76,7 +76,10 @@ function rtkMacros() {
 function rtkApplyCfg() {
   const macros = rtkMacros();
   if (!cwkCfg || !macros) { rtkSec.hidden = true; return; }
-  rtkSec.hidden = !cwkCfg.rpanel || txPanel.hidden || lastCatState?.rig !== 'FTDX10';
+  // Shown with its check box, TX enabled, an FTDX10 and a receiver on the RTTY decoder (owner, 2026-12-22)
+  rtkSec.hidden = !cwkCfg.rpanel || txPanel.hidden || lastCatState?.rig !== 'FTDX10' ||
+    !document.body.classList.contains('uses-rtty');
+  if (rtkSec.hidden && (rtkRun || rtkSession)) rtkStop('');
   rtkPanelBox.checked = !!cwkCfg.rpanel;
   rtkMacroBtns.forEach((btn) => {
     const i = Number(btn.dataset.rtkMacro);

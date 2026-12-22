@@ -33,6 +33,8 @@ const cw = { panel: true, wpm: 20, mode: 'B', rev: false, line: 'auto', delay: 2
         return route.fulfill({ status: 404, body: '' });
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{}' });
     });
+    // The keyer panel shows only while a receiver is on the CW decoder (owner, 2026-12-22)
+    await page.addInitScript(() => localStorage.setItem('ftx1.cw', JSON.stringify({ on: [true, false] })));
     await page.goto('http://localhost/');
     await page.waitForFunction(() => !document.getElementById('cwKeySec').hidden, null, { timeout: 8000 });
     const r = await page.evaluate(() => {
