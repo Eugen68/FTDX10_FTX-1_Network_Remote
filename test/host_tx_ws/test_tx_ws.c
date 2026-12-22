@@ -126,7 +126,8 @@ void ft8_tx_set_level(uint32_t owner, int dbfs)
     ++ft8_levels;
 }
 static uint32_t ft8_owner;
-int64_t esp_timer_get_time(void) { return 7300000; }
+static int64_t fake_now_us = 7300000;
+int64_t esp_timer_get_time(void) { return fake_now_us; }
 const char *ft8_tx_arm(uint32_t owner, const char *msg, unsigned hz, bool odd, int dbfs)
 {
     assert(owner && strcmp(msg, "CQ K1ABC FN42") == 0 && hz == 1500 && odd && dbfs == -24);
@@ -214,6 +215,42 @@ int main(void)
     assert(tx_ws_handler(&req) == ESP_FAIL && key_requests == 1);
     message = "{\"t\":\"ptt\",\"on\":false,\"tone\":\"dual\"}";
     assert(tx_ws_handler(&req) == ESP_FAIL && key_requests == 1);
+    // A press held back by a stalled link (owner, 2026-12-22): the page stamps each message with its own clock,
+    // the board learns the link's normal delay and refuses a press that comes more than 1 s later than that
+    mode_refused = false;
+    message = "{\"t\":\"status\",\"at\":1000}";             // board 7300 ms: lag 6300 ms, the baseline
+    assert(tx_ws_handler(&req) == ESP_OK);
+    fake_now_us = 7550000;
+    message = "{\"t\":\"status\",\"at\":1240}";             // lag 6310 ms: 10 ms late
+    assert(tx_ws_handler(&req) == ESP_OK);
+    fake_now_us = 23000000;                                       // 15 s stall: the held messages arrive at once
+    message = "{\"t\":\"status\",\"at\":1500}";
+    assert(tx_ws_handler(&req) == ESP_OK);
+    message = "{\"t\":\"ptt\",\"on\":true,\"tone\":\"single\",\"dbfs\":-24,\"at\":1600}";
+    assert(tx_ws_handler(&req) == ESP_OK && key_requests == 1);
+    assert(strstr(reply, "\"error\":\"PTT arrived 15.1 s late: not keyed\""));
+    message = "{\"t\":\"ptt\",\"on\":false,\"at\":1700}";   // its release still releases
+    released_owner = 0;
+    assert(tx_ws_handler(&req) == ESP_OK && released_owner == acquired_owner);
+    message = "{\"t\":\"ptt\",\"on\":true,\"tone\":\"single\",\"dbfs\":-24,\"at\":16500}";   // on time again
+    assert(tx_ws_handler(&req) == ESP_OK && key_requests == 2 && strstr(reply, "\"error\":\"\""));
+    message = "{\"t\":\"ptt\",\"on\":true,\"tone\":\"single\",\"dbfs\":-24,\"at\":15800}";   // 0.9 s late: keyed
+    assert(tx_ws_handler(&req) == ESP_OK && key_requests == 3);
+    message = "{\"t\":\"status\",\"at\":-5}";
+    assert(tx_ws_handler(&req) == ESP_FAIL);
+    message = "{\"t\":\"status\",\"at\":1,\"at\":2}";
+    assert(tx_ws_handler(&req) == ESP_FAIL);
+    // The clocks' drift: after a window the baseline follows the newer, higher delay
+    fake_now_us = 60000000;
+    message = "{\"t\":\"status\",\"at\":52000}";            // lag 8000 ms, 1.7 s above the baseline
+    assert(tx_ws_handler(&req) == ESP_OK);
+    fake_now_us = 95000000;
+    message = "{\"t\":\"status\",\"at\":87000}";
+    assert(tx_ws_handler(&req) == ESP_OK);
+    message = "{\"t\":\"ptt\",\"on\":true,\"tone\":\"single\",\"dbfs\":-24,\"at\":87000}";
+    assert(tx_ws_handler(&req) == ESP_OK && key_requests == 4);
+    mode_refused = true;
+    fake_now_us = 7300000;
     sending_binary = true;
     assert(tx_ws_handler(&req) == ESP_OK && voice_owner == acquired_owner && voice_owner != 0 && receive_yields == 1);
     // CW keyer frames (type 5): a status reply on the first frame of a burst and on a refusal only
