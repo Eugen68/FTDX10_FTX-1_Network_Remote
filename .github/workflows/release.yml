@@ -1,0 +1,81 @@
+# SPDX-License-Identifier: GPL-3.0-only
+# Publishes a GitHub Release with the firmware when the version in main/build_info.h changes on main
+# (the maintainer's version PR), or by hand (Actions → Release → Run workflow). The tag is v<version>, for example
+# v1.9.223; a version already released is skipped. Only the release job may write (contents), with GITHUB_TOKEN.
+name: Release
+on:
+  push:
+    branches: [main]
+    paths: [main/build_info.h]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      new: ${{ steps.v.outputs.new }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        name: Version and whether it is released already
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -eu
+          version=$(sed -nE 's/^#define FTX1_VERSION "([0-9]+\.[0-9]+\.[0-9]+)[^"]*".*/\1/p' main/build_info.h)
+          if [ -z "$version" ]; then echo "::error::FTX1_VERSION not found in main/build_info.h"; exit 1; fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "v$version is released already"
+            echo "new=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "new=true" >> "$GITHUB_OUTPUT"
+          fi
+  build:
+    needs: version
+    if: needs.version.outputs.new == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    container: espressif/idf:v6.1
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the firmware and the merged image
+        shell: bash
+        run: |
+          set -eu
+          . "$IDF_PATH/export.sh"
+          idf.py build
+          idf.py merge-bin -o network_remote-merged.bin
+          mkdir -p release
+          cp build/network_remote-merged.bin build/ota_data_initial.bin tools/scrie_firmware.bat release/
+          cp build/network_remote.bin release/network_remote_ota.bin
+          (cd release && sha256sum -- * > SHA256SUMS && cat SHA256SUMS)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: firmware
+          path: release/
+          if-no-files-found: error
+  release:
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: firmware
+          path: release
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -eu
+          gh release create "v$VERSION" release/* --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
+            --title "$VERSION" --notes-file .github/release-notes.md --generate-notes

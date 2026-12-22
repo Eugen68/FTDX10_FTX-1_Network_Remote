@@ -287,6 +287,13 @@ If your module is different, change the following.
 
 ### 1. Build and flash
 
+**Ready-made firmware:** each version is published on the repository's
+[Releases](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases) page: `network_remote-merged.bin` for a
+new board (written at `0x0`, it erases the settings), `network_remote_ota.bin` + `ota_data_initial.bin` to update a
+board that is set up (the settings are kept), `scrie_firmware.bat` for Windows, and `SHA256SUMS`. With these you do not
+need ESP-IDF; continue with "2. Interactive setup" below. The Release workflow (`.github/workflows/release.yml`) builds
+and publishes them when the version in `main/build_info.h` changes on `main`.
+
 Credentials (Wi-Fi password and OTA password) do not have to be built in. You can build and flash as is.
 
 Connect **only the USB-UART port** of the ESP32-S3 to the PC, then run the following. Replace `PORT` with the name of the ESP32-S3's serial port as seen from the PC.
@@ -308,7 +315,7 @@ idf.py -p PORT flash monitor
 
 #### Flashing on Windows with a double click
 
-[`tools/scrie_firmware.bat`](tools/scrie_firmware.bat) (Romanian prompts) installs esptool if needed, lists the COM ports, and either updates the app while **keeping** the Wi-Fi and passwords (`ota_data_initial.bin` at 0xf000 and the app at 0x20000) or writes the whole merged image (which **erases** the settings, for a new board). Put it in the folder with the `.bin` files from `build/`, with `network_remote-merged.bin` from the merge command below and a copy of `network_remote.bin` named `network_remote_ota.bin`.
+[`tools/scrie_firmware.bat`](tools/scrie_firmware.bat) installs esptool if needed, lists the COM ports, and either updates the app while **keeping** the Wi-Fi and passwords (`ota_data_initial.bin` at 0xf000 and the app at 0x20000) or writes the whole merged image (which **erases** the settings, for a new board). Put it in the folder with the `.bin` files from `build/`, with `network_remote-merged.bin` from the merge command below and a copy of `network_remote.bin` named `network_remote_ota.bin`.
 
 > Writing the merged image at 0x0 also overwrites the NVS partition (0x9000), so the settings are lost. To update a configured board, write only the app, or use OTA.
 
