@@ -285,6 +285,9 @@ If your module is different, change the following.
 
 ## First-time setup and flashing
 
+> **New board, step by step:** [docs/install-new-board.md](docs/install-new-board.md) walks through a first
+> install on Windows with the released firmware, from the hardware to the first page (no ESP-IDF needed).
+
 ### 1. Build and flash
 
 **Ready-made firmware:** each version is published on the repository's
