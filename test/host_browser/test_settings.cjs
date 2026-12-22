@@ -8,6 +8,7 @@ const html = require('../page.cjs');
 
 const status = { ip: '192.168.1.42', version: '1.9.150-yo9va', build: 'Dec  2 2026', uptime_s: 3720, rssi: -61, int_free: 74455, int_min: 40088,
   int_block: 31732, heap_free: 5769299, conn_opened: 21, conn_closed: 17, tls_handshake_errors: 3,
+  tls_err_peers: [{ ip: '192.168.1.7', n: 1, ago_s: 40 }, { ip: '192.168.1.20', n: 2, ago_s: 1 }],
   stream: { active: true, rate: 16000 }, acc: { enabled: true, fps: 25, clients: 1 },
   rigctld: { enabled: true, clients: 1, port: 4532 }, yaesu_cat: { enabled: false, clients: 0, port: 4533 },
   tx: { state: 'IDLE', reason: '' }, ft8_tx: { clock: 'sntp' },
@@ -96,6 +97,8 @@ const status = { ip: '192.168.1.42', version: '1.9.150-yo9va', build: 'Dec  2 20
   await page.waitForFunction(() => /1\.9\.150-yo9va/.test(document.getElementById('settingsAbout').textContent));
   const about = await page.textContent('#settingsAbout');
   assert.match(about, /Internal RAM72\.7 KB free, lowest 39\.1 KB, largest block 31\.0 KB/);
+  // Where the failed TLS handshakes come from, most first (owner, 2026-12-22)
+  assert.match(about, /Handshake errors from192\.168\.1\.20: 2 \(last 1 s ago\) · 192\.168\.1\.7: 1 \(last 40 s ago\)/);
   assert.match(about, /NET rigctlon, 1 client, TCP 4532/);
   assert.match(about, /Yaesu CAToff/);
   assert.match(about, /ACC scope25 fps, 1 clientIP192\.168\.1\.42 \(localhost\)/);
