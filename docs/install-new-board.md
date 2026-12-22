@@ -23,8 +23,8 @@ without building anything. It takes about 20 minutes. More detail on each step i
 
 ## 2. Download the firmware
 
-1. Open the repository's [Releases](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases) page and take
-   the latest version.
+1. Open the latest release: **<https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases/latest>**. Older versions are on the
+   [Releases](https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases) page.
 2. Download these files into **one empty folder**:
    - `network_remote-merged.bin`: the complete image for a new board;
    - `network_remote_ota.bin` and `ota_data_initial.bin`: used for later updates;

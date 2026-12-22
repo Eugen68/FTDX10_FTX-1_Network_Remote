@@ -287,6 +287,7 @@ If your module is different, change the following.
 
 > **New board, step by step:** [docs/install-new-board.md](docs/install-new-board.md) walks through a first
 > install on Windows with the released firmware, from the hardware to the first page (no ESP-IDF needed).
+> Download the firmware from the latest release: <https://github.com/Eugen68/FTDX10_FTX-1_Network_Remote/releases/latest>.
 
 ### 1. Build and flash
 
