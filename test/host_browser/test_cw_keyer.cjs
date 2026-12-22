@@ -49,6 +49,8 @@ function parseFrame(buf) {
     ws = socket;
     socket.onMessage((m) => { if (typeof m === 'string') texts.push(JSON.parse(m)); else frames.push(parseFrame(m)); });
   });
+  // The keyer panel shows only while a receiver is on the CW decoder (owner, 2026-12-22)
+  await page.addInitScript(() => localStorage.setItem('ftx1.cw', JSON.stringify({ on: [true, false] })));
   await page.goto('http://localhost/');
   await page.waitForFunction(() => !document.getElementById('cwKeySec').hidden, null, { timeout: 5000 });
 

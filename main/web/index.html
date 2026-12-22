@@ -86,7 +86,7 @@
       <p class="settings-note">The TX password, TX limit, SWR limit and the network servers are set from the serial menu.</p>
     </div>
     <div class="settings-pane" data-pane="cw" role="tabpanel" hidden>
-      <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
+      <label class="settings-item" title="Paddles, macros M1–M8 and free text, keyed on the radio's Standard COM Port. Shown while TX is enabled on the board and a receiver uses the CW decoder. Kept on the board"><input type="checkbox" id="cwkPanelShown"> CW keyer panel (under the decoders)</label>
       <label class="settings-item" title="DIT / DAH buttons on the screen. By default shown on a touch screen (phone, tablet) and hidden on a PC, where Ctrl left / right (or a USB paddle adapter) key. Kept in this browser"><input type="checkbox" id="cwkPaddlesShown"> On-screen paddles (this browser)</label>
       <form id="cwkForm" class="cwk-form" autocomplete="off">
         <div class="settings-row">
@@ -134,7 +134,7 @@
         </div>
         <output id="cwkSaved" class="settings-note" role="status"></output>
       </form>
-      <label class="settings-item" title="Macros M1–M8 and free text sent by the FTDX10's own RTTY encoder (EM / EN, the keyer memory above). Shown on an FTDX10 while TX is enabled on the board. Kept on the board"><input type="checkbox" id="rtkPanelShown"> RTTY keyer panel (FTDX10, under the decoders)</label>
+      <label class="settings-item" title="Macros M1–M8 and free text sent by the FTDX10's own RTTY encoder (EM / EN, the keyer memory above). Shown on an FTDX10 while TX is enabled on the board and a receiver uses the RTTY decoder. Kept on the board"><input type="checkbox" id="rtkPanelShown"> RTTY keyer panel (FTDX10, under the decoders)</label>
       <form id="rtkForm" class="cwk-form" autocomplete="off">
         <div class="settings-row">
           <label title="Radio encoder: the text is written into the keyer memory above and sent by the FTDX10's own RTTY encoder (CAT, EM / EN). FSK: the board keys the text itself on the Standard COM Port at 45.45 baud, with no CAT delay: the shift on one line, PTT on the other">RTTY transmit
