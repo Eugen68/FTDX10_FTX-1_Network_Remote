@@ -7,25 +7,32 @@
 // spectrogram, CTC tokens, OverlapMerger and ITA2 come from DeepRTTY's examples/nodejs/rtty_stream.mjs.
 // The model is trained for 45.45 baud, 170 Hz shift, centred on 800 Hz at 3200 samples/s, mark low.
 
-CW_ASSETS.rtty = { path: '/gh/e04/DeepRTTY@8374bf8c41babdbbcedcc92196036fc2f51f3317/model.onnx',
-                   sha: '0a77a50dbb08f17ff62643e6c91312e153e4d2b086c79303ef79ae1581b6c8e6' };
+// The 12 Dec 2026 model: 6 s windows, FFT 256 (25 bins), about 3 dB better than the November one on RTTY macros
+CW_ASSETS.rtty = { path: '/gh/e04/DeepRTTY@9cc243b730f96ac1804386e21b8fc96b869c4df9/model.onnx',
+                   sha: '84b80f2cdea5b8bc21564ab2aa42839ee81d25b614a98309d9bef0ef1230bfa7' };
 
 const RT_IN_RATE = 9600;          // what the page sends
 const RT_RATE = 3200, RT_DECIM = RT_IN_RATE / RT_RATE, RT_CENTER = 800;
-const RT_FFT = 128, RT_WIN = 96, RT_HOP = 24, RT_OUT_HOP = 48;
-const RT_START_BIN = 26, RT_BINS = 13;   // 650 - 950 Hz
+const RT_FFT = 256, RT_WIN = 96, RT_HOP = 24, RT_OUT_HOP = 48;
+const RT_START_BIN = 52, RT_BINS = 25;   // 650 - 950 Hz in 12.5 Hz bins
 const RT_BLANK = 32;
 const RT_NOISE_Q = 0.25, RT_SILENT_REF_Q = 0.9, RT_SILENT_REL = 0.01, RT_RAYLEIGH = 0.7585276164409321;
 const RT_NOISE_MIN_REL_PEAK = 0.001, RT_NOISE_MIN = 0.00001;
-const RT_WINDOW = 12 * RT_RATE;                     // 12 s windows
+const RT_WINDOW = 6 * RT_RATE;                      // 6 s windows
 const RT_EDGE = RT_RATE / 2;                        // 0.5 s unreliable edge
 const RT_TOL = 0.45 * 7.5 / 45.45 * RT_RATE;        // 0.45 of a character
-const RT_STEP_S = { fast: 2, normal: 4, precise: 8 };
+// Window step (RttyDecoder: Turbo / Rapid / Normal; with this model the step changes only the delay).
+// Precise, saved by the 12 s model's pages, is Normal
+const RT_STEP_S = { turbo: 0.5, fast: 2, normal: 4, precise: 4 };
 const RT_PREVIEW_MS = 2000;
 const RT_BUF = RT_WINDOW + 20 * RT_RATE;            // kept audio: a window and the steps behind it
 const RT_RETUNE_HZ = 20;                            // a larger move of the tones restarts the stream
 const RT_GAP = 2 * RT_RATE;                         // no character for 2 s: the next text starts after a space
-const rtHop = (s) => Math.min(Math.max(Math.round(s * RT_RATE / RT_OUT_HOP), 1), RT_WINDOW / RT_OUT_HOP) * RT_OUT_HOP;
+// The overlap of two windows less both edges must hold two characters: at most 4.665 s with 6 s windows
+const RT_MAX_HOP = Math.floor((RT_WINDOW - 2 * RT_EDGE - 15 / 45.45 * RT_RATE) / RT_OUT_HOP) * RT_OUT_HOP;
+const rtHop = (s) => Math.min(Math.max(Math.round(s * RT_RATE / RT_OUT_HOP), 1) * RT_OUT_HOP, RT_MAX_HOP);
+// The grey text every 2 s, or every step when the step is shorter (Turbo)
+const rtPreviewMs = () => Math.min(RT_PREVIEW_MS, rtHop(RT_STEP_S[rtCfg.stream] || RT_STEP_S.normal) * 1000 / RT_RATE);
 
 // ---- Front end (port of RttyFrontEnd.cs): the pair centred on `centre` Hz -> complex baseband, low-pass
 // ~1000 Hz and decimate 9600 -> 3200 in one FIR, then up to 800 Hz. REV (mark high) conjugates the baseband.
@@ -76,17 +83,17 @@ class RtFrontEnd {
   }
 }
 
-// ---- Spectrogram (DeepRTTY's spectrogramData: centred STFT, periodic Hann 96 in 128, hop 24, bins 26..38,
-// "noise_q25_active_log1p" normalization)
+// ---- Spectrogram (DeepRTTY's spectrogramData: centred STFT, periodic Hann 96 in 256, hop 24, bins 52..76,
+// "noise_q25_active_log1p" normalization). The Hann window is zero outside its 96 centred samples, so (as in
+// RttyDecoder) only those are summed, with the window folded into the tables: the same values, 2.7x less work
+const RT_WIN_OFF = (RT_FFT - RT_WIN) >> 1;
 const rtWindowTab = (() => {
-  const w = new Float64Array(RT_FFT), off = (RT_FFT - RT_WIN) >> 1;
-  for (let i = 0; i < RT_WIN; i++) w[off + i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / RT_WIN);
-  const cos = new Float64Array(RT_BINS * RT_FFT), sin = new Float64Array(RT_BINS * RT_FFT);
-  for (let b = 0; b < RT_BINS; b++) for (let n = 0; n < RT_FFT; n++) {
-    const a = -2 * Math.PI * (RT_START_BIN + b) * n / RT_FFT;
-    cos[b * RT_FFT + n] = Math.cos(a); sin[b * RT_FFT + n] = Math.sin(a);
+  const cos = new Float64Array(RT_BINS * RT_WIN), sin = new Float64Array(RT_BINS * RT_WIN);
+  for (let b = 0; b < RT_BINS; b++) for (let i = 0; i < RT_WIN; i++) {
+    const w = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / RT_WIN), a = -2 * Math.PI * (RT_START_BIN + b) * (RT_WIN_OFF + i) / RT_FFT;
+    cos[b * RT_WIN + i] = w * Math.cos(a); sin[b * RT_WIN + i] = w * Math.sin(a);
   }
-  return { w, cos, sin };
+  return { cos, sin };
 })();
 
 function rtSpectrogram(audio) {
@@ -96,12 +103,12 @@ function rtSpectrogram(audio) {
   p.set(audio, pad);
   for (let i = 0; i < pad; i++) { p[i] = audio[pad - i]; p[pad + audio.length + i] = audio[audio.length - 2 - i]; }
   const frames = 1 + Math.floor((p.length - RT_FFT) / RT_HOP), mag = new Float32Array(frames * RT_BINS);
-  const v = new Float64Array(RT_FFT), { w, cos, sin } = rtWindowTab;
+  const { cos, sin } = rtWindowTab;
   for (let t = 0; t < frames; t++) {
-    for (let n = 0; n < RT_FFT; n++) v[n] = p[t * RT_HOP + n] * w[n];
+    const o = t * RT_HOP + RT_WIN_OFF;
     for (let b = 0; b < RT_BINS; b++) {
       let re = 0, im = 0;
-      for (let n = 0, k = b * RT_FFT; n < RT_FFT; n++, k++) { re += v[n] * cos[k]; im += v[n] * sin[k]; }
+      for (let i = 0, k = b * RT_WIN; i < RT_WIN; i++, k++) { re += p[o + i] * cos[k]; im += p[o + i] * sin[k]; }
       mag[t * RT_BINS + b] = Math.hypot(re, im);
     }
   }
@@ -245,7 +252,7 @@ function rtMirror(x, length) {
 }
 
 // ---- One stream per receiver
-const rtCfg = { stream: 'normal', usos: true };
+const rtCfg = { stream: 'fast', usos: true };
 const rtChans = [0, 1].map((idx) => ({ idx, enabled: false, centre: 2210, rev: false, gen: 0,
   buf: new Float32Array(RT_BUF), len: 0, lastRun: 0, lastPreview: 0 }));
 let rtBusy = false;
@@ -312,7 +319,7 @@ async function rtProcess(c) {
     return;
   }
   // Preview (port of DeepRttyStream.Preview): the merger's tokens not confirmed yet, then a window
-  // mirror-padded to 12 s over the tail
+  // mirror-padded to a whole window over the tail
   c.lastPreview = Date.now();
   const start = Math.max(c.lastWin >= 0 ? c.lastWin : c.base, total - RT_WINDOW, c.base);
   const after = Math.max(c.merger.cutoff, c.lastCommitted + RT_TOL);
@@ -331,7 +338,7 @@ async function rtPump() {
   if (rtBusy || !cwSessions.rtty) return;
   const now = Date.now();
   const due = rtChans.filter((c) => c.enabled && (c.nextWin + RT_WINDOW <= c.base + c.len || c.nextWin < c.base ||
-                                   (c.len >= RT_RATE && now - c.lastPreview >= RT_PREVIEW_MS)))
+                                   (c.len >= RT_RATE && now - c.lastPreview >= rtPreviewMs())))
                     .sort((a, b) => a.lastRun - b.lastRun)[0];
   if (!due) return;
   rtBusy = true;
