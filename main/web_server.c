@@ -958,6 +958,38 @@ static char safe_mode_char(char c)
 
 static atomic_uint s_tls_opened, s_tls_closed, s_tls_handshake_errors;
 
+// Who the failed TLS handshakes come from (owner, 2026-12-22: 460 in 8 minutes, and the TX connection's messages
+// reached the board 15 s late). Each one can hold the single httpd task up to tls_handshake_timeout_ms. Written
+// and read only in the httpd task (the user callback and /status), so no lock.
+#define TLS_ERR_PEERS 4
+static struct { uint32_t ip; uint32_t count; int64_t last_us; } s_tls_err_peers[TLS_ERR_PEERS];
+
+static void note_tls_error_peer(esp_tls_t *tls)
+{
+    int fd = -1;
+    struct sockaddr_storage addr;
+    socklen_t len = sizeof(addr);
+    if (!tls || esp_tls_get_conn_sockfd(tls, &fd) != ESP_OK || fd < 0 ||
+        getpeername(fd, (struct sockaddr *)&addr, &len) != 0) return;
+    uint32_t ip = 0;
+    if (addr.ss_family == AF_INET) {
+        ip = ((struct sockaddr_in *)&addr)->sin_addr.s_addr;
+    } else if (addr.ss_family == AF_INET6) {
+        const struct sockaddr_in6 *a6 = (const struct sockaddr_in6 *)&addr;
+        memcpy(&ip, &a6->sin6_addr.s6_addr[12], sizeof(ip));   // an IPv4-mapped address
+    }
+    // Its own entry, else an empty one, else the one with the fewest errors
+    int slot = 0;
+    for (int i = 0; i < TLS_ERR_PEERS; ++i) {
+        if (s_tls_err_peers[i].ip == ip && s_tls_err_peers[i].count) { slot = i; break; }
+        if (!s_tls_err_peers[i].count || s_tls_err_peers[i].count < s_tls_err_peers[slot].count) slot = i;
+    }
+    if (s_tls_err_peers[slot].ip != ip) s_tls_err_peers[slot].count = 0;
+    s_tls_err_peers[slot].ip = ip;
+    ++s_tls_err_peers[slot].count;
+    s_tls_err_peers[slot].last_us = esp_timer_get_time();
+}
+
 static void count_tls_events(esp_https_server_user_cb_arg_t *event)
 {
     switch (event->user_cb_state) {
@@ -969,6 +1001,7 @@ static void count_tls_events(esp_https_server_user_cb_arg_t *event)
         break;
     case HTTPD_SSL_USER_CB_SESS_ERROR:
         atomic_fetch_add(&s_tls_handshake_errors, 1);
+        note_tls_error_peer(event->tls);
         break;
     default:
         break;
@@ -1000,7 +1033,8 @@ static unsigned lwip_sockets_used(void)
 
 /* GET /status: the JSON's capacity. + cat_last_rejected, usb_last_loss / usb_last_reset, acc diagnostics, ip, stuck_ends, restart; + tx_stops (the last TX stops) */
 #define STATUS_JSON_BYTES (1280 + 11 * CONFIG_UAC_FREQ_NUM_MAX + 832 + 160 + 400 + 2 * RIGCTL_LINE_SIZE + 736 + \
-                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 240 + 96 + TX_STOP_HISTORY * 128)
+                           2 * YAESU_CAT_CMD_MAX + 256 + 64 + 2 * CAT_LOG_TEXT_LEN + 2 * 112 + 192 + 32 + 24 + 240 + 96 + TX_STOP_HISTORY * 128 + \
+                           20 + TLS_ERR_PEERS * 56)
 
 static esp_err_t status_handler(httpd_req_t *req)
 {
@@ -1051,6 +1085,17 @@ static esp_err_t status_handler(httpd_req_t *req)
                          (unsigned long)ev[i].int_free, (unsigned long)ev[i].int_min);
             }
         }
+        // Where the failed TLS handshakes come from: up to TLS_ERR_PEERS addresses, with how long ago the last one was
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, ",\"tls_err_peers\":[");
+        for (int i = 0, first = 1; i < TLS_ERR_PEERS && n < STATUS_JSON_BYTES; ++i) {
+            if (!s_tls_err_peers[i].count) continue;
+            const uint8_t *b = (const uint8_t *)&s_tls_err_peers[i].ip;
+            n += snprintf(json + n, STATUS_JSON_BYTES - n, "%s{\"ip\":\"%u.%u.%u.%u\",\"n\":%lu,\"ago_s\":%lu}",
+                          first ? "" : ",", b[0], b[1], b[2], b[3], (unsigned long)s_tls_err_peers[i].count,
+                          (unsigned long)((esp_timer_get_time() - s_tls_err_peers[i].last_us) / 1000000));
+            first = 0;
+        }
+        n += snprintf(json + n, STATUS_JSON_BYTES - n, "]");
         // heap_* include PSRAM when it is enabled; int_* are the internal RAM only
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
                       ",\"cert_covers_ip\":%s,\"cert_covers_host\":%s,\"cert_sha256\":\"%s\",\"cert_source\":\"%s\","
