@@ -164,6 +164,64 @@ int main(void)
     assert(rtty_text_ms("599 K") == (5 + 2 + 4) * 165);                        // FIGS, then LTRS before K
     assert(rtty_text_ms("") == 4 * 165 && rtty_text_ms(NULL) == 0);
 
+    // RTTY FSK frames: the lines byte instead of the memory (shift and PTT, RTS / DTR, different)
+    const uint8_t f1[] = {CW_TEXT_FRAME_TYPE, CW_FLAG_FIRST | CW_FLAG_RTTY | CW_FLAG_FSK,
+                          CW_LINE_DTR | (CW_LINE_RTS << 2), 0, 2, 'C', 'Q'};
+    assert(cw_text_parse(f1, sizeof(f1), &tf) == CW_OK && (tf.flags & CW_FLAG_FSK) && tf.memory == 0x06);
+    uint8_t fbad[sizeof(f1)];
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[2] = CW_LINE_DTR | (CW_LINE_DTR << 2);
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // shift and PTT on one line
+    fbad[2] = CW_LINE_DTR;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // no PTT line
+    fbad[2] = 0x16;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // stray bits
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[1] = CW_FLAG_FIRST | CW_FLAG_FSK;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // FSK is RTTY
+    memcpy(fbad, f1, sizeof(f1));
+    fbad[3] = 22;
+    assert(cw_text_parse(fbad, sizeof(fbad), &tf) == CW_ERR_FRAME);              // no speed
+
+    // The elements decode back to the Baudot codes, shifts included, 165 ms a character
+    {
+        rtty_fsk_state_t st = {-1};
+        cw_elem_t e[RTTY_FSK_ELEMS_MAX];
+        uint32_t end = 0;
+        unsigned n = rtty_fsk_elems("CQ 5", true, &st, 100, e, RTTY_FSK_ELEMS_MAX, &end);
+        const unsigned want[] = {0x1f, 0x08, 0x02, 0x0e, 0x17, 0x04, 0x1b, 0x10};
+        const unsigned nch = sizeof(want) / sizeof(want[0]);
+        assert(n > 0 && end == 100 + nch * RTTY_CHAR_MS && st.figures == 1);
+        assert(rtty_fsk_ms("CQ 5", true, (rtty_fsk_state_t){-1}) == nch * RTTY_CHAR_MS);
+        for (unsigned i = 1; i < n; ++i) assert(e[i].start_ms >= e[i - 1].start_ms + e[i - 1].down_ms + RTTY_BIT_MS);
+        for (unsigned ch = 0; ch < nch; ++ch) {
+            const uint32_t t0 = 100 + ch * RTTY_CHAR_MS;
+            unsigned code = 0;
+            bool start_space = false;
+            for (int bit = 0; bit < 7; ++bit) {
+                const uint32_t mid = t0 + (uint32_t)bit * RTTY_BIT_MS + RTTY_BIT_MS / 2;
+                bool space = false;
+                for (unsigned i = 0; i < n; ++i) space |= mid >= e[i].start_ms && mid < e[i].start_ms + e[i].down_ms;
+                if (bit == 0) start_space = space;
+                else if (bit <= 5) code |= (space ? 0u : 1u) << (bit - 1);
+                else assert(!space);                                               // stop bit: mark
+            }
+            assert(start_space && code == want[ch]);
+        }
+        // The next piece goes on from figures: LTRS before K; after a space a figure says FIGS again
+        n = rtty_fsk_elems("K", false, &st, 0, e, RTTY_FSK_ELEMS_MAX, &end);
+        assert(n > 0 && end == 2 * RTTY_CHAR_MS && st.figures == 0);
+        st.figures = 1;
+        assert(rtty_fsk_ms("5 5", false, st) == 4 * RTTY_CHAR_MS);                  // 5, space, FIGS, 5
+        st.figures = 0;
+        assert(rtty_fsk_ms("5 5", false, st) == 5 * RTTY_CHAR_MS);                  // FIGS first too
+        assert(rtty_fsk_elems("CQ CQ CQ", true, &st, 0, e, 3, &end) == 0);          // does not fit
+        // 50 characters of the worst kind fit in one piece's elements
+        st.figures = -1;
+        assert(rtty_fsk_elems("T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5T5", true, &st, 0, e,
+                              RTTY_FSK_ELEMS_MAX, &end) > 0);
+    }
+
     puts("CW keyer frames and timeline: all checks passed");
     return 0;
 }

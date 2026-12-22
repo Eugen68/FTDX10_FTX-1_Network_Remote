@@ -136,7 +136,8 @@ static bool baudot_ok(char c)
 cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame)
 {
     if (len < CW_TEXT_HEADER || buf[0] != CW_TEXT_FRAME_TYPE ||
-        (buf[1] & ~(CW_FLAG_FIRST | CW_FLAG_STOP | CW_FLAG_RTTY))) {
+        (buf[1] & ~(CW_FLAG_FIRST | CW_FLAG_STOP | CW_FLAG_RTTY | CW_FLAG_FSK)) ||
+        ((buf[1] & CW_FLAG_FSK) && !(buf[1] & CW_FLAG_RTTY))) {
         return CW_ERR_FRAME;
     }
     frame->flags = buf[1];
@@ -149,7 +150,15 @@ cw_result_t cw_text_parse(const uint8_t *buf, size_t len, cw_text_frame_t *frame
         return frame->count == 0 ? CW_OK : CW_ERR_FRAME;
     }
     const bool rtty = frame->flags & CW_FLAG_RTTY;
-    if (frame->memory < 1 || frame->memory > 5 || frame->count == 0 ||
+    if (frame->flags & CW_FLAG_FSK) {
+        // [2] is the lines: shift and PTT, each RTS or DTR, not the same one
+        const unsigned shift = frame->memory & 3, ptt = (frame->memory >> 2) & 3;
+        if ((frame->memory & ~0x0f) || (shift != CW_LINE_RTS && shift != CW_LINE_DTR) ||
+            (ptt != CW_LINE_RTS && ptt != CW_LINE_DTR) || shift == ptt) return CW_ERR_FRAME;
+    } else if (frame->memory < 1 || frame->memory > 5) {
+        return CW_ERR_FRAME;
+    }
+    if (frame->count == 0 ||
         (rtty ? frame->wpm != 0 : frame->wpm < 4 || frame->wpm > 60)) {
         return CW_ERR_FRAME;
     }
@@ -198,4 +207,115 @@ uint32_t rtty_text_ms(const char *text)
         ++chars;
     }
     return chars * 165u;   // 45.45 baud: 1 start, 5 data, 1.5 stop bits of 22 ms
+}
+
+// ITA2 / US Baudot: the 5-bit code of a character and whether it is in figures; -1 if it has none
+#define BAUDOT_LTRS 0x1f
+#define BAUDOT_FIGS 0x1b
+#define BAUDOT_CR   0x08
+#define BAUDOT_LF   0x02
+#define BAUDOT_SPACE 0x04
+static int baudot_code(char c, bool *figures)
+{
+    static const uint8_t letters[26] = {
+        0x03, 0x19, 0x0e, 0x09, 0x01, 0x0d, 0x1a, 0x14, 0x06, 0x0b, 0x0f, 0x12, 0x1c,
+        0x0c, 0x18, 0x16, 0x17, 0x0a, 0x05, 0x10, 0x07, 0x1e, 0x13, 0x1d, 0x15, 0x11};
+    static const uint8_t digits[10] = {0x16, 0x17, 0x13, 0x01, 0x0a, 0x10, 0x15, 0x07, 0x06, 0x18};
+    *figures = false;
+    if (c >= 'A' && c <= 'Z') return letters[c - 'A'];
+    *figures = true;
+    if (c >= '0' && c <= '9') return digits[c - '0'];
+    switch (c) {
+    case '-': return 0x03;
+    case '?': return 0x19;
+    case ':': return 0x0e;
+    case '(': return 0x0f;
+    case ')': return 0x12;
+    case '.': return 0x1c;
+    case ',': return 0x0c;
+    case '\'': return 0x05;
+    case '/': return 0x1d;
+    default: return -1;
+    }
+}
+
+// One character: start bit (space), 5 data bits LSB first (1 mark, 0 space), 1.5 stop bits (mark)
+static bool fsk_char(unsigned code, uint32_t *t, cw_elem_t *out, unsigned max, unsigned *n)
+{
+    int run_from = -1;
+    for (int bit = 0; bit <= 6; ++bit) {   // 0 the start bit, 1-5 the data, 6 the stop (ends any run)
+        const bool space = bit == 0 || (bit <= 5 && !((code >> (bit - 1)) & 1));
+        if (space && run_from < 0) run_from = bit;
+        if (!space && run_from >= 0) {
+            if (*n >= max) return false;
+            out[*n].start_ms = *t + (uint32_t)run_from * RTTY_BIT_MS;
+            out[*n].down_ms = (uint16_t)((bit - run_from) * RTTY_BIT_MS);
+            ++*n;
+            run_from = -1;
+        }
+    }
+    *t += RTTY_CHAR_MS;
+    return true;
+}
+
+// The codes of the text with its shifts, given to emit(); false when emit() refuses one
+static bool fsk_codes(const char *text, bool first, rtty_fsk_state_t *st,
+                      bool (*emit)(unsigned code, void *ctx), void *ctx)
+{
+    if (first) {
+        if (!emit(BAUDOT_LTRS, ctx) || !emit(BAUDOT_CR, ctx) || !emit(BAUDOT_LF, ctx)) return false;
+        st->figures = 0;
+    }
+    for (const char *c = text; *c; ++c) {
+        if (*c == ' ') {
+            if (!emit(BAUDOT_SPACE, ctx)) return false;
+            if (st->figures == 1) st->figures = -1;   // unshift on space, or not: the next figure says it again
+            continue;
+        }
+        bool fig;
+        const int code = baudot_code(*c, &fig);
+        if (code < 0) continue;
+        if (st->figures != (fig ? 1 : 0)) {
+            if (!emit(fig ? BAUDOT_FIGS : BAUDOT_LTRS, ctx)) return false;
+            st->figures = fig ? 1 : 0;
+        }
+        if (!emit((unsigned)code, ctx)) return false;
+    }
+    return true;
+}
+
+typedef struct {
+    uint32_t t;
+    cw_elem_t *out;
+    unsigned max, n;
+} fsk_ctx_t;
+
+static bool fsk_emit(unsigned code, void *ctx)
+{
+    fsk_ctx_t *c = ctx;
+    return fsk_char(code, &c->t, c->out, c->max, &c->n);
+}
+
+static bool fsk_count(unsigned code, void *ctx)
+{
+    (void)code;
+    ++*(uint32_t *)ctx;
+    return true;
+}
+
+unsigned rtty_fsk_elems(const char *text, bool first, rtty_fsk_state_t *st, uint32_t t0_ms, cw_elem_t *out,
+                        unsigned max, uint32_t *end_ms)
+{
+    fsk_ctx_t c = {.t = t0_ms, .out = out, .max = max};
+    if (!text || !fsk_codes(text, first, st, fsk_emit, &c)) return 0;
+    if (end_ms) *end_ms = c.t;
+    return c.n;
+}
+
+uint32_t rtty_fsk_ms(const char *text, bool first, rtty_fsk_state_t st)
+{
+    uint32_t chars = 0;
+    if (!text) return 0;
+    fsk_codes(text, first, &st, fsk_count, &chars);
+    return chars * RTTY_CHAR_MS;
 }

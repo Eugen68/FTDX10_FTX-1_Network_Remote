@@ -25,6 +25,7 @@ int g_usb_count;
 esp_err_t (*g_cdc_open_hook)(const cdc_acm_host_open_config_t *, cdc_acm_dev_hdl_t *);
 esp_err_t (*g_cdc_close_hook)(cdc_acm_dev_hdl_t);
 esp_err_t (*g_cdc_request_hook)(cdc_acm_dev_hdl_t, uint8_t, uint16_t, uint8_t *);
+uint16_t g_cdc_request_value;
 uint32_t g_write_timeout_ms;
 int64_t g_write_duration_us;
 esp_err_t g_write_result;
@@ -547,6 +548,61 @@ static void keyer_restore_settled(void)
     keyer_restore((void *)1);
     g_now_us += KEYER_RESTORE_WAIT_US;
     keyer_restore((void *)1);
+}
+
+// RTTY FSK (owner 2026-12-21): the SHIFT PORT menu, the two lines of the Standard COM Port, the checks before keying
+static void test_fsk_lines(void)
+{
+    use("0761");
+    handle_cat_packet("EX0105142;");
+    CHECK(s_state.fsk_line == 1, "SHIFT PORT RTS");
+    handle_cat_packet("EX0105141;");
+    CHECK(s_state.fsk_line == 2, "SHIFT PORT DTR");
+    handle_cat_packet("EX0105140;");
+    CHECK(s_state.fsk_line == 0, "SHIFT PORT SHIFT (rear jack)");
+    CHECK(cat_cmds_allowed("EX010514;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("EX0105141;", 1, CAT_AUTH_NONE),
+          "SHIFT PORT read only");
+
+    s_cw_lock = xSemaphoreCreateMutex();
+    s_cw_port = (cdc_acm_dev_hdl_t)2;
+    atomic_store(&s_cw_gone, false);
+    s_state.cw_port = true;
+    cat_fsk_lines(CAT_CW_LINE_DTR, CAT_CW_LINE_RTS);
+    atomic_store(&s_cw_session, false);
+    CHECK(cat_fsk_key(false) == ESP_ERR_INVALID_STATE, "no FSK line outside the session");
+    atomic_store(&s_cw_session, true);
+    g_cdc_request_value = 0;
+    CHECK(cat_fsk_key(false) == ESP_OK && g_cdc_request_value == 0x0302, "mark: PTT (RTS) only: %04x", g_cdc_request_value);
+    CHECK(cat_fsk_key(true) == ESP_OK && g_cdc_request_value == 0x0303, "space: PTT and shift (DTR): %04x", g_cdc_request_value);
+    cat_fsk_lines(CAT_CW_LINE_RTS, CAT_CW_LINE_DTR);
+    CHECK(cat_fsk_key(false) == ESP_OK && g_cdc_request_value == 0x0301, "mark: PTT (DTR) only: %04x", g_cdc_request_value);
+    CHECK(cat_fsk_key(true) == ESP_OK && g_cdc_request_value == 0x0303, "space: both: %04x", g_cdc_request_value);
+    CHECK(cat_cw_key(false, CAT_CW_LINE_FSK) == ESP_OK && g_cdc_request_value == 0x0300, "the end: both lines low");
+    CHECK(cat_cw_key(true, CAT_CW_LINE_FSK) == ESP_ERR_INVALID_ARG, "FSK keys only with cat_fsk_key");
+    cat_fsk_lines(CAT_CW_LINE_RTS, CAT_CW_LINE_RTS);
+    CHECK(cat_fsk_key(false) == ESP_ERR_INVALID_STATE, "shift and PTT on one line refused");
+
+    // Before keying: the SHIFT PORT menu must name the shift line
+    const cat_rig_t rig_was = s_state.rig;
+    s_state.rig = CAT_RIG_FTDX10;
+    cat_fsk_lines(CAT_CW_LINE_DTR, CAT_CW_LINE_RTS);
+    s_state.fsk_line = -1;
+    CHECK(!strcmp(cat_cw_error(0, CAT_CW_LINE_FSK), "Waiting for the RTTY SHIFT PORT menu"), "menu unread");
+    s_state.fsk_line = 0;
+    CHECK(strstr(cat_cw_error(0, CAT_CW_LINE_FSK), "Set RTTY SHIFT PORT") != NULL, "SHIFT jack");
+    s_state.fsk_line = 1;
+    CHECK(strstr(cat_cw_error(0, CAT_CW_LINE_FSK), "choose RTS") != NULL, "menu RTS, shift on DTR");
+    s_state.fsk_line = 2;
+    const char *why = cat_cw_error(0, CAT_CW_LINE_FSK);
+    CHECK(!why || !strstr(why, "SHIFT PORT"), "menu DTR, shift on DTR: %s", why ? why : "ready");
+    s_state.cw_port = false;
+    CHECK(strstr(cat_cw_error(0, CAT_CW_LINE_FSK), "Standard COM Port") != NULL, "port closed");
+    s_state.rig = CAT_RIG_FTX1;
+    CHECK(strstr(cat_cw_error(0, CAT_CW_LINE_FSK), "FTDX10 only") != NULL, "FTDX10 only");
+    s_state.rig = rig_was;
+    atomic_store(&s_cw_session, false);
+    s_cw_port = NULL;
+    use(NULL);
 }
 
 static void test_keyer_allow_list(void)
@@ -2173,6 +2229,7 @@ int main(void) {
     test_slow_radio_power_on();
     test_rig_on();
     test_keyer_allow_list();
+    test_fsk_lines();
     test_rig_on_console();
     test_rigctl_cat_writes();
     printf(fails ? "%d FAILED\n" : "all tests passed\n", fails);
