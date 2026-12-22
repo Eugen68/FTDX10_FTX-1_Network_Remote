@@ -1436,6 +1436,13 @@ longer the radio may go on transmitting after the link is really gone; SWR prote
 the board, next to the radio, and are not affected (owner's decision, 2026-12-16). Settings → Network shows the
 value.
 
+**A late PTT press is not keyed.** A link that stalls (Wi-Fi, VPN, a busy board) can hold the page's messages back
+and then deliver them all at once, seconds later: the press and its release would key the radio long after you let
+go. Every TX control message carries the page's own send time; the board learns the link's normal delay from them
+and refuses a PTT press (voice, tones, PTT only) that arrives more than 1 s later than that, with
+"PTT arrived N s late: not keyed". When the board does not answer a press within 1.5 s, the page shows
+"Board not answering: PTT not confirmed (slow link)".
+
 The serial menu option `s` sets the SWR limit from 1.5:1 to 3.0:1 (default 3.0:1). While keyed, the
 device reads RM5 (power) and RM6 (SWR). When PO reaches 3 on its raw 0–255 scale, the device checks the
 absolute limit and stops on an increase of at least 0.5:1 over a three-sample reference taken after
@@ -1670,7 +1677,8 @@ stops the text.
 ### RTTY keyer (FTDX10, CAT)
 
 **Settings → TX / CW → RTTY keyer panel (FTDX10)** shows an RTTY panel under the decoders (on an FTDX10, while TX
-is enabled on the board): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
+is enabled on the board and a receiver uses the **RTTY** decoder; with another decoder, or none, it hides and an RTTY
+over still sending stops): macros M1–M8, free text, **To** and **STOP**. The radio's own RTTY encoder sends the text:
 the page sends it in pieces of up to 50 characters, and the board writes each into the RTTY message memory set by
 **Keyer memory** (1–5, the same as the CW radio keyer) and sends it (`EM0{n}{text};`, then `EN0{n};`), one piece
 after the other. Before the first piece the board reads that memory's own message (`EM0{n};`) and writes it back
@@ -1706,7 +1714,7 @@ for receivers that unshift on space), LTRS CR LF at the start of each over. **FS
 ### CW keyer panel (paddles and macros)
 
 Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box there); it appears under the decoders while TX is enabled on the
-board. Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
+board and a receiver uses the **CW** decoder (with another decoder, or none, it hides; a CW over still sending stops). Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
 CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay

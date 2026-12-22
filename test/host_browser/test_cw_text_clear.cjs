@@ -23,6 +23,8 @@ const CFG = { panel: true, wpm: 20, mode: 'B', rev: false, line: 'auto', delay: 
       if (url.pathname === '/cwcfg') return route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(CFG) });
       return route.fulfill({ status: 200, contentType: 'application/json', body: '{"tx_enabled":true,"connected":true,"rig":"FTX-1"}' });
     });
+    // The keyer panel shows only while a receiver is on the CW decoder (owner, 2026-12-22)
+    await page.addInitScript(() => localStorage.setItem('ftx1.cw', JSON.stringify({ on: [true, false] })));
     await page.goto('http://localhost/');
     await page.waitForFunction(() => !document.getElementById('cwKeySec').hidden, null, { timeout: 5000 });
     await page.locator('#cwkText').scrollIntoViewIfNeeded();

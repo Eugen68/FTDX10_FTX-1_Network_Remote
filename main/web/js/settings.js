@@ -237,6 +237,9 @@ function settingsAboutRows(d) {
     ['Yaesu CAT', d.yaesu_cat ? `${onOff(d.yaesu_cat)}${d.yaesu_cat.enabled ? ', TCP ' + d.yaesu_cat.port : ''}` : '?'],
     ['HTTPS', d.conn_opened !== undefined ? `${d.conn_opened - d.conn_closed} open, ${d.tls_handshake_errors} handshake errors` +
       (d.tls_silent ? ` (${d.tls_silent} silent connections closed quickly)` : '') : '?'],
+    // Where the failed handshakes come from: each can hold the board's web server up to 3 s
+    ...(d.tls_err_peers && d.tls_err_peers.length ? [['Handshake errors from', d.tls_err_peers
+      .slice().sort((a, b) => b.n - a.n).map(p => `${p.ip}: ${p.n} (last ${p.ago_s} s ago)`).join(' · ')]] : []),
     ['TX', d.tx ? `${d.tx.state}${d.tx.reason ? ' · ' + d.tx.reason : ''}` : '?'],
     ['FT8 clock', d.ft8_tx ? d.ft8_tx.clock : '?'],
     ...settingsTxStops(d.tx && d.tx.stops),
