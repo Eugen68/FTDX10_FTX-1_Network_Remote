@@ -393,6 +393,9 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // the button offers TAKE AUDIO (streamTake, streamBusy: audio.js).
 function streamBusyShow(text) {
   streamBusy = !!text;
+  const from = /\(([^()]+)\)\s*$/.exec(text || '');
+  streamBusyFrom = from ? from[1] : '';
+  txAudioHint();
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.title = streamBusy ? text + ': click to move the audio to this browser' : '';
 }
@@ -417,6 +420,7 @@ async function start() {
   }, 500);
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.classList.add('running');
+  txAudioHint();
   try {
     // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
     const compressed = streamCodecSel.value === 'adpcm';
@@ -693,6 +697,7 @@ function stop() {
   mediaSessionUpdate(false);
   btnPlay.textContent = 'PLAY ON';
   btnPlay.classList.remove('running');
+  txAudioHint();
   ledRx.classList.remove('on-green');
   scopeRateIdle();
 }

@@ -583,7 +583,9 @@ link) and are kept in that browser:
   shows **TAKE AUDIO** (its tooltip names that address); a click on it, or on PLAY ON, moves the audio to this
   browser. The other page then waits too and does not take it back on its own; meanwhile it asks only every 2 s
   and its ACC scope pauses ("paused: the audio is in another browser"), so the board does not keep sending the
-  spectrum to a page nobody uses.
+  spectrum to a page nobody uses. A browser that has TX authorized but does not hear the radio says so under PTT:
+  "No audio here: the radio is heard on <address>" (the address may be IPv6), or "Audio is off here" when PLAY is
+  off. Keying stays possible, e.g. listening on the phone and keying from the PC.
 - **About:** the board's state from `/status` in a few lines (firmware, uptime, Wi-Fi, internal RAM, streams, its IP address,
   NET rigctl / Yaesu CAT, HTTPS connections, TX, FT8 clock), refreshed every 3 s while it is open, and a link to
   the full JSON. **TX stops** lists the last 5 transmissions the board stopped, newest first: how long ago, what was

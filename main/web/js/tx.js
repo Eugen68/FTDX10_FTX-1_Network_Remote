@@ -570,7 +570,23 @@ function txPowerApply(d) {
   txPowerVal.textContent = d.tx_power + ' W';
 }
 
+// TX authorized in a browser that does not hear the radio: the audio went to another device (TAKE AUDIO) or is off
+// here. Keying stays possible (listening on one device and keying from another is allowed); the page says so.
+function txAudioHint() {
+  const el = document.getElementById('txNoAudio');
+  if (!el) return;
+  let text = '', authorized = false;
+  try { authorized = txAuthenticated; } catch (e) { /* rx.js calls this before tx.js has run */ }
+  if (authorized) {
+    if (streamBusy) text = 'No audio here: the radio is heard on ' + (streamBusyFrom || 'another device');
+    else if (!abort) text = 'Audio is off here: press PLAY to hear the radio';
+  }
+  el.textContent = text;
+  el.hidden = !text;
+}
+
 function updateTxControls() {
+  txAudioHint();
   const voice = txTone.value === 'voice';
   tuneButton.disabled = !txTuneEnabled || tuneUnsupported || tuneActive || txHeld || txKeyed || txStopping;
   ptt.disabled = !txAuthenticated || tuneActive || txStopping || ft8Pending || ft8Armed ||
