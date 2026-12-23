@@ -758,6 +758,8 @@
   #txPanel #txTune:disabled { opacity: .45; cursor: default; }
   #txTuneInfo { color: #94a3b8; }
   #txTuneInfo.is-tuning { color: #fbbf24; font-weight: 700; }
+  .tx-no-audio { display: block; color: #fbbf24; font-weight: 700; }
+  .tx-no-audio[hidden] { display: none; }
   .tx-card #txPtt.is-transmitting { background: #b91c1c; border-color: #ef4444; color: #fff; }
   .tx-card #txMicControls:not([hidden]) { display: flex; flex-direction: column; gap: .35rem; }
   #txMicOptions { display: inline-flex; flex-wrap: wrap; gap: .2rem .7rem; font-size: .8rem; color: #cbd5e1; }
