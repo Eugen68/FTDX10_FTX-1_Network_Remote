@@ -141,8 +141,8 @@ typedef struct {
 
 static const char *TAG = "web_server";
 static atomic_bool s_stream_active;
-static char s_stream_ip[16];          // httpd task only: the address of the current / last audio stream
-static char s_stream_taker[16];       // httpd task only: the address that took the stream over from another one,
+static char s_stream_ip[CONN_PEER_TEXT_LEN];      // httpd task only: the address of the current / last audio stream
+static char s_stream_taker[CONN_PEER_TEXT_LEN];   // httpd task only: the address that took the stream over from another one,
 static int64_t s_stream_taken_us;     // and when: the slot is kept for it a few seconds (STREAM_TAKE_HOLD_US)
 static bool s_stream_headers_sent;    // stream_task only: the response headers have gone out
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
@@ -792,8 +792,9 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         httpd_query_key_value(query, "take", value, sizeof(value)) == ESP_OK && strcmp(value, "1") == 0) {
         take = true;
     }
-    char ip[16];
-    conn_list_peer(httpd_req_to_sockfd(req), ip);
+    // IPv6 too: a PC on the LAN often reaches the board over IPv6, and an unknown address could never take the audio
+    char ip[CONN_PEER_TEXT_LEN];
+    conn_list_peer_text(httpd_req_to_sockfd(req), ip);
     const bool known = strcmp(ip, "?") != 0;
     const int64_t now_us = esp_timer_get_time();
     if (s_stream_taker[0] && now_us - s_stream_taken_us < STREAM_TAKE_HOLD_US && strcmp(ip, s_stream_taker) != 0 && !take) {
@@ -810,7 +811,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         // screen is off may never run the page's retry timer), so httpd goes on with the TX WebSocket meanwhile.
         const bool same = known && strcmp(ip, s_stream_ip) == 0;
         if (!(same || (take && known))) {
-            char busy[64];
+            char busy[96];
             snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
             httpd_resp_set_status(req, "503 Service Unavailable");
             return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);
@@ -821,7 +822,7 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         }
         if (!conn_list_kick(s_ctx.conn)) {
             atomic_store(&s_stream_waiting, false);
-            char busy[64];
+            char busy[96];
             snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
             httpd_resp_set_status(req, "503 Service Unavailable");
             return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);

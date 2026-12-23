@@ -82,6 +82,21 @@ void conn_list_peer(int fd, char ip[16])
     if (!v4 || !inet_ntop(AF_INET, v4, ip, 16)) strcpy(ip, "?");
 }
 
+void conn_list_peer_text(int fd, char ip[CONN_PEER_TEXT_LEN])
+{
+    char v4[16];
+    conn_list_peer(fd, v4);
+    if (strcmp(v4, "?") != 0) {
+        memcpy(ip, v4, sizeof(v4));
+        return;
+    }
+    strcpy(ip, "?");
+    struct sockaddr_storage ss;
+    socklen_t len = sizeof(ss);
+    if (fd < 0 || getpeername(fd, (struct sockaddr *)&ss, &len) != 0 || ss.ss_family != AF_INET6) return;
+    if (!inet_ntop(AF_INET6, &((const struct sockaddr_in6 *)&ss)->sin6_addr, ip, CONN_PEER_TEXT_LEN)) strcpy(ip, "?");
+}
+
 uint32_t conn_list_add(conn_kind_t kind, int fd)
 {
     if (fd < 0 || kind >= CONN_KINDS) return 0;

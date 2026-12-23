@@ -62,8 +62,28 @@ int main(void)
         assert(s6 >= 0);
         conn_list_peer(s6, ip);
         assert(!strcmp(ip, "127.0.0.1"));
+        char text[CONN_PEER_TEXT_LEN];
+        conn_list_peer_text(s6, text);
+        assert(!strcmp(text, "127.0.0.1"));
         close(s6);
         close(c6);
+        // A real IPv6 browser (a PC on the LAN): "?" in the IPv4 form, its IPv6 address for the stream take-over
+        struct sockaddr_in6 to6 = {.sin6_family = AF_INET6, .sin6_port = a6.sin6_port, .sin6_addr = in6addr_loopback};
+        const int c7 = socket(AF_INET6, SOCK_STREAM, 0);
+        if (c7 >= 0 && connect(c7, (struct sockaddr *)&to6, sizeof(to6)) == 0) {
+            const int s7 = accept(l6, NULL, NULL);
+            assert(s7 >= 0);
+            conn_list_peer(s7, ip);
+            assert(!strcmp(ip, "?"));
+            conn_list_peer_text(s7, text);
+            assert(!strcmp(text, "::1"));
+            close(s7);
+        } else {
+            printf("  (no IPv6 loopback on this host: the IPv6 peer text is not checked)\n");
+        }
+        if (c7 >= 0) close(c7);
+        conn_list_peer_text(-1, text);
+        assert(!strcmp(text, "?"));
         close(l6);
     }
     conn_list_test_now_ms = 1000;
