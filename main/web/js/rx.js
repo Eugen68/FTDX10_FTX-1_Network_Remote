@@ -316,6 +316,13 @@ scopeRateIdle();
 // Null when this browser cannot run it (no AudioWorklet, or the module fails): start() then schedules buffers.
 let rxPlayer = null;
 const rxPlayerModules = new WeakMap();
+// The playback graph of the current stream (mixer, splitter, speaker gains, limiter, scope analysers)
+let rxGraph = null;
+function rxGraphTeardown() {
+  if (!rxGraph) return;
+  rxGraph.forEach((node) => { try { node.disconnect(); } catch (e) {} });
+  rxGraph = null;
+}
 function rxPlayerStop() {
   if (!rxPlayer) return;
   try { rxPlayer.port.postMessage({ type: 'stop' }); rxPlayer.disconnect(); } catch (e) {}
@@ -386,6 +393,15 @@ document.addEventListener('visibilitychange', () => { if (document.visibilitySta
 // the button offers TAKE AUDIO (streamTake, streamBusy: audio.js).
 function streamBusyShow(text) {
   streamBusy = !!text;
+  const from = /\(([^()]+)\)\s*$/.exec(text || '');
+  streamBusyFrom = from ? from[1] : '';
+  // TX follows the audio (owner, 2026-12-23): the audio this page had went to another device, so this page no
+  // longer hears the radio. Not for a page that never had it (it only shows the warning under PTT).
+  if (streamBusy && streamHad) {
+    streamHad = false;
+    txAudioTaken(streamBusyFrom);
+  }
+  txAudioHint();
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.title = streamBusy ? text + ': click to move the audio to this browser' : '';
 }
@@ -410,6 +426,7 @@ async function start() {
   }, 500);
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.classList.add('running');
+  txAudioHint();
   try {
     // Compressed: ADPCM, and one channel on a one-receiver radio (the FTDX10). An older firmware ignores both.
     const compressed = streamCodecSel.value === 'adpcm';
@@ -427,6 +444,7 @@ async function start() {
       return;
     }
     streamTake = false;
+    streamHad = true;
     if (streamBusy) streamBusyShow('');
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
@@ -447,6 +465,7 @@ async function start() {
     // Playback bus: the source is split per channel (left = MAIN, right = SUB;
     // mono feeds both). Each channel is tapped by its own analyser (pre-mute, so
     // scope keeps running) and then passes a per-channel mute gain to the speakers.
+    rxGraphTeardown();   // a reconnect keeps the context: the last stream's nodes would stay connected and running
     const mix = ctx.createGain();
     const splitter = ctx.createChannelSplitter(2);
     mix.connect(splitter);
@@ -478,6 +497,7 @@ async function start() {
       splitter.connect(an, ch >= 2 ? i : 0);
       return an;
     });
+    rxGraph = [mix, splitter, merger, limiter, ...speakerGains, ...scopeAnalysers];
     currentAudioRate = rate;
     // The playout engine (an AudioWorklet, see rx_player_worklet.js); without it, one buffer source per block
     const player = await rxPlayerStart(ctx, ch);
@@ -668,7 +688,7 @@ function scheduleReconnect() {
 
 function stop() {
   isUserStopped = true;
-  streamTake = streamBusy = false;
+  streamTake = streamBusy = streamHad = false;
   btnPlay.title = '';
   rxDiagCarry = null;
   try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
@@ -676,6 +696,7 @@ function stop() {
   if (abort) { abort.abort(); abort = null; }
   closePlaybackElement();
   rxPlayerStop();
+  rxGraphTeardown();
   if (ctx) { ctx.close(); ctx = null; scopeAnalysers = [null, null]; speakerGains = [null, null]; }
   hnBus = null;
   hnRebuild();
@@ -683,6 +704,7 @@ function stop() {
   mediaSessionUpdate(false);
   btnPlay.textContent = 'PLAY ON';
   btnPlay.classList.remove('running');
+  txAudioHint();
   ledRx.classList.remove('on-green');
   scopeRateIdle();
 }

@@ -225,8 +225,13 @@ async function hnRoute(i) {
 }
 
 function hnRebuild() {
-  // The old context's nodes are gone with it
-  hnChan.forEach((chan) => { chan.node = null; chan.target = null; chan.bus = null; chan.failed = null; });
+  // A reconnect keeps the context: a denoiser left connected would go on running (its worklet never ends), one
+  // more after every reconnect. Disconnect it, and drop a model still loading for the old bus.
+  hnChan.forEach((chan) => {
+    ++chan.gen;
+    if (chan.node) hnDetach(chan.node, chan.bus);
+    chan.node = null; chan.target = null; chan.bus = null; chan.failed = null;
+  });
   [0, 1].forEach(hnRoute);
 }
 
