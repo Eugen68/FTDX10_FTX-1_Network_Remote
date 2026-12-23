@@ -83,15 +83,42 @@ for (const [inHz, nor, rev] of [[2125, 715, 885], [2295, 885, 715]]) {
 }
 
 // 4. Window steps on the 48-sample output grid
-same([2, 4, 8].map(api.rtHop), [6384, 12816, 25584]);   // as HopFor in the owner's C
-for (const s of [1, 2, 3, 4, 8, 12]) assert.equal(api.rtHop(s) % 48, 0);
+// Turbo / Rapid / Normal as HopFor in the owner's C#; longer steps stop at the overlap limit (4.665 s)
+same([0.5, 2, 4, 8].map(api.rtHop), [1584, 6384, 12816, 14928]);
+for (const s of [0.5, 1, 2, 3, 4, 8, 12]) assert.equal(api.rtHop(s) % 48, 0);
+assert.equal(api.RT_WINDOW, 6 * api.RT_RATE);
+assert.match(api.CW_ASSETS.rtty.path, /@9cc243b730f96ac1804386e21b8fc96b869c4df9\//, 'the 12 Dec 2026 model');
 
 // 5. Merger: a character seen by two windows comes out once
 {
   const m = new api.RtMerger(api.RT_EDGE, api.RT_TOL), R = api.RT_RATE;
-  assert.equal(m.push(0, api.RT_WINDOW, [{ sample: 9 * R, code: 1, score: 0.6 }]).length, 0);
-  const out = m.push(4 * R, api.RT_WINDOW, [{ sample: 9 * R + 20, code: 1, score: 0.9 }, { sample: 14 * R, code: 3, score: 0.9 }]);
+  assert.equal(m.push(0, api.RT_WINDOW, [{ sample: 4.5 * R, code: 1, score: 0.6 }]).length, 0);
+  const out = m.push(3 * R, api.RT_WINDOW, [{ sample: 4.5 * R + 20, code: 1, score: 0.9 }, { sample: 7.5 * R, code: 3, score: 0.9 }]);
   same(out.map((t) => [t.code, t.score]), [[1, 0.9]]);
+}
+
+// 5b. Spectrogram: 25 bins of 12.5 Hz (650 - 950 Hz) from the 96 Hann samples; the same magnitudes as the
+// full 256-point DFT of the zero-padded window (DeepRTTY's spectrogramData), up to the one noise scale
+{
+  let seed = 11;
+  const rnd = () => { seed = (seed * 1103515245 + 12345) >>> 0; return seed / 4294967296 - 0.5; };
+  const a = new Float32Array(api.RT_WINDOW);
+  for (let i = 0; i < a.length; i++) a[i] = 0.3 * Math.sin(2 * Math.PI * (Math.floor(i / 70) % 2 ? 715 : 885) * i / 3200) + rnd();
+  const sp = api.rtSpectrogram(a), F = 256, H = 24, pad = 128;
+  const p = new Float32Array(a.length + 2 * pad); p.set(a, pad);
+  for (let i = 0; i < pad; i++) { p[i] = a[pad - i]; p[pad + a.length + i] = a[a.length - 2 - i]; }
+  const frames = 1 + Math.floor((p.length - F) / H);
+  same(sp.dims, [1, 1, frames, 25]);
+  const w = new Float64Array(F);
+  for (let i = 0; i < 96; i++) w[80 + i] = 0.5 - 0.5 * Math.cos(2 * Math.PI * i / 96);
+  let lo = Infinity, hi = 0;
+  for (const t of [0, 7, 400, frames - 1]) for (let b = 0; b < 25; b++) {
+    let re = 0, im = 0;
+    for (let n = 0; n < F; n++) { const v = p[t * H + n] * w[n], ang = -2 * Math.PI * (52 + b) * n / F; re += v * Math.cos(ang); im += v * Math.sin(ang); }
+    const r = Math.expm1(sp.data[t * 25 + b]) / Math.hypot(re, im);
+    lo = Math.min(lo, r); hi = Math.max(hi, r);
+  }
+  assert.ok(hi / lo < 1 + 1e-4, 'spectrogram matches the full DFT (' + lo + ' .. ' + hi + ')');
 }
 
 // 6. Mirror pad

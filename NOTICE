@@ -159,7 +159,7 @@ CTC token, overlap merger and ITA2 code from examples/nodejs/rtty_stream.mjs. Th
 RTTY pair to the model's 800 Hz), the stream with its preview and the A-TUNE pair search are ports of
 the owner's RttyDecoder (C#).
 
-  Projects  : https://github.com/e04/DeepRTTY (commit 8374bf8c41babdbbcedcc92196036fc2f51f3317)
+  Projects  : https://github.com/e04/DeepRTTY (commit 9cc243b730f96ac1804386e21b8fc96b869c4df9)
               Copyright (c) 2026 e04, MIT License (the full text is the same as in section 5)
               https://github.com/Eugen68/RttyDecoder
               Copyright (c) 2026 Eugen Trifu, YO9VA, MIT License

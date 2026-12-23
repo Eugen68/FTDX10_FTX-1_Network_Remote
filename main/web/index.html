@@ -615,15 +615,15 @@
             <label class="ft8-dtcorr-label dec-any-cw" title="CW, narrow model with AUTO off: the audio tone to decode, normally the radio's CW pitch">Hz
               <input type="number" class="ft8-dtcorr cw-pitch" id="cwPitch" min="300" max="1200" step="10" value="700"></label>
             <button type="button" class="ft8-btn dec-any-cw" id="cwRigBtn" title="CW, narrow model with AUTO off: decode the radio's CW pitch (read from the radio)">RIG</button>
-            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY, MAIN and SUB: how soon the text is confirmed. Fixed 12 s windows every 2 / 4 / 8 s; text confirmed after about 4 / 7 / 13 s (Normal: practically the same text as Precise)">Stream
-              <select class="cw-select" id="rttyStream"><option value="fast">Rapid</option><option value="normal">Normal</option><option value="precise">Precise</option></select></label>
+            <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY, MAIN and SUB: how soon the text is confirmed. Fixed 6 s windows every 0.5 / 2 / 4 s; text confirmed after about 1.3 / 3.5 / 6.5 s, practically the same text. Turbo needs about 4 times the computing of Rapid">Stream
+              <select class="cw-select" id="rttyStream"><option value="turbo">Turbo</option><option value="fast" selected>Rapid</option><option value="normal">Normal</option></select></label>
             <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY: the lower tone of the pair in the audio (Mark in NOR), normally the radio's MARK FREQUENCY. 45.45 baud, 170 Hz shift">Mark
               <input type="number" class="ft8-dtcorr rtty-mark" id="rttyMark" min="300" max="2800" step="5" value="2125"></label>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRevBtn" title="RTTY: reverse (Mark is the higher tone). With RIG it is relative to the radio's POLARITY-RX">REV</button>
             <button type="button" class="ft8-btn dec-any-rtty" id="rttyRigBtn" title="RTTY: use the radio's MARK FREQUENCY (and POLARITY-RX on the FTDX10), read from the radio">RIG</button>
             <label class="ft8-dtcorr-label dec-any-text" title="Your callsign is excluded from the received-station score. Saved in this browser">My call
               <input type="text" class="ft8-dtcorr dec-mycall" id="decMyCall" maxlength="20" autocomplete="off" spellcheck="false"></label>
-            <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 5.7 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
+            <span class="ft8-dtcorr-label dec-any-rtty" id="rttyStatus" role="status" title="The RTTY model (DeepRTTY, 14 MB) and the runtime are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <span class="ft8-dtcorr-label dec-any-cw" id="cwStatus" role="status" title="The CW decoder runtime and model are downloaded from cdn.jsdelivr.net on first use, checked and kept by the browser">OFF</span>
             <button type="button" class="ft8-btn dec-ft8" id="ft8ClearBtnMain">CLEAR</button>
             <button type="button" class="ft8-btn dec-cw" id="cwClearBtnMain">CLEAR</button>

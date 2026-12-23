@@ -1082,12 +1082,14 @@ For technical evaluations, memory estimations on on-device FT8 decoding on the E
 ## RTTY decoder
 
 Choose `RTTY` in the DECODER list of a receiver. It uses [DeepRTTY](https://github.com/e04/DeepRTTY) by e04
-(MIT License), a neural decoder that copies about 4 dB below where fldigi or MMTTY start to fail, with the
+(MIT License), a neural decoder that copies about 3 dB (random letters) to 7 dB (usual RTTY macros) below where fldigi or MMTTY start to fail, with the
 front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68/RttyDecoder). It only listens.
 
 - **45.45 baud, 170 Hz shift** only (what the model was trained on), ITA2 with LTRS / FIGS and USOS.
-- Text is confirmed in fixed 12 s windows: grey until then. **Stream** `Rapid` / `Normal` / `Precise`: a window
-  every 2 / 4 / 8 s, text confirmed after about 4 / 7 / 13 s (`Normal` gives practically the same text as `Precise`).
+- Text is confirmed in fixed 6 s windows (the DeepRTTY model of 12 Dec 2026): grey until then. **Stream** `Turbo` /
+  `Rapid` (default) / `Normal`: a window every 0.5 / 2 / 4 s, text confirmed after about 1.3 / 3.5 / 6.5 s, practically
+  the same text (as measured in RttyDecoder). `Turbo` also refreshes the grey text every 0.5 s and needs about 4 times
+  the computing of `Rapid`; a slow phone may fall behind. `Precise`, saved by earlier versions, becomes `Normal`.
 - A pause on air of more than 2 s (no character) starts the next text after a space, so a new over does not
   run into the last word (`YO3YX` then `RST 599` no longer gives `YO3YXRST 599`).
 - Callsigns recognized by HamCallsign are marked directly in the confirmed (white) text: green means present in `MASTER.SCP`, gold means valid format but not found there (possibly a decoding error), and orange means your own callsign. The current sender is additionally **bold**, scored from the last 400 confirmed characters since QSY, decoder change or `CLEAR`. Provisional grey text is never marked; `599`, `5NN`, `73`, `QTH` and other non-callsign tokens remain plain text.
@@ -1112,7 +1114,7 @@ front end and the stream of the owner's [RttyDecoder](https://github.com/Eugen68
   the VFO goes on the pair's Mark (the upper RF tone), so the pair lands on the decoder's tones (RIG / Mark). On the audio
   scope A-TUNE only moves the decoder and never changes the radio's frequency.
 - Changing frequency (150 Hz or more), mode or VFO starts a new line and forgets a tuned pair.
-- Like the CW decoder, the model (5.7 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
+- Like the CW decoder, the model (14 MB) and the ONNX runtime are downloaded from `cdn.jsdelivr.net` at fixed
   versions on first use, checked against their SHA-256 and kept in the browser's cache.
 
 ## AI noise reduction
