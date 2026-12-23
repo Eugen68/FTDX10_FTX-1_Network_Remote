@@ -395,6 +395,12 @@ function streamBusyShow(text) {
   streamBusy = !!text;
   const from = /\(([^()]+)\)\s*$/.exec(text || '');
   streamBusyFrom = from ? from[1] : '';
+  // TX follows the audio (owner, 2026-12-23): the audio this page had went to another device, so this page no
+  // longer hears the radio. Not for a page that never had it (it only shows the warning under PTT).
+  if (streamBusy && streamHad) {
+    streamHad = false;
+    txAudioTaken(streamBusyFrom);
+  }
   txAudioHint();
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.title = streamBusy ? text + ': click to move the audio to this browser' : '';
@@ -438,6 +444,7 @@ async function start() {
       return;
     }
     streamTake = false;
+    streamHad = true;
     if (streamBusy) streamBusyShow('');
     const rate = +res.headers.get('X-Sample-Rate');
     const ch = +res.headers.get('X-Channels');
@@ -681,7 +688,7 @@ function scheduleReconnect() {
 
 function stop() {
   isUserStopped = true;
-  streamTake = streamBusy = false;
+  streamTake = streamBusy = streamHad = false;
   btnPlay.title = '';
   rxDiagCarry = null;
   try { sessionStorage.removeItem(RX_DIAG_SAVE_KEY); } catch (e) {}
