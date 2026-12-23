@@ -986,11 +986,27 @@ let txRememberedPass = '';
 let txReauthTimer = null;
 let txReauthTries = 0;
 let txRevoked = false;
+let txRevokeWhy = '';   // shown instead of "TX authorization revoked" when the board's audio moved away
 const TX_REAUTH_DELAYS = [500, 2000, 5000, 10000];
 
 function txConnectLabel() {
   txConnect.textContent = txRememberedPass || txAuthenticated ? 'Revoke TX' : 'Authorize TX';
 }
+// The audio this page had was taken by another device: revoke TX as the Revoke button does (the password is forgotten,
+// no automatic re-authorization), so nobody keys the radio from a browser that cannot hear it
+function txAudioTaken(from) {
+  if (!txSocket && !txRememberedPass) return;
+  txRevoked = true;
+  txRevokeWhy = 'TX revoked: the audio moved to ' + (from || 'another device') + '. Authorize TX again to key from here';
+  txForget();
+  if (txSocket) {
+    releasePtt();
+    txSocket.close();
+  } else {
+    txInfo.textContent = txRevokeWhy;
+  }
+}
+
 function txForget() {
   txRememberedPass = '';
   clearTimeout(txReauthTimer);
@@ -1019,6 +1035,7 @@ txConnect.addEventListener('click', () => {
   if (txSocket || txRememberedPass) {
     // Revoke TX: close the connection and forget the password
     txRevoked = true;
+    txRevokeWhy = '';
     txForget();
     if (txSocket) {
       releasePtt();
@@ -1041,6 +1058,7 @@ function txOpen(typed) {
   const socket = new WebSocket(url);
   txSocket = socket;
   txRevoked = false;
+  txRevokeWhy = '';
   const again = typed === txRememberedPass;
   // Disabled while the first authorization runs; a reconnection can be revoked at once
   txConnect.disabled = !again;
@@ -1176,7 +1194,7 @@ function txOpen(typed) {
     ptt.disabled = true;
     txConnect.disabled = false;
     txConnectLabel();
-    if (txRevoked) txInfo.textContent = 'TX authorization revoked';
+    if (txRevoked) txInfo.textContent = txRevokeWhy || 'TX authorization revoked';
     else if (txRememberedPass) txInfo.textContent = 'TX connection lost · reconnecting';
     else if (txInfo.textContent === 'Connecting…') txInfo.textContent = 'TX connection failed';
     else if (txInfo.textContent === 'Authorizing TX…') txInfo.textContent = 'TX authorization connection closed';
