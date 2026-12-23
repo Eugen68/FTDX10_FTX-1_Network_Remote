@@ -136,16 +136,21 @@ typedef struct {
     uint8_t out_channels;       // ?ch=1: only the left channel (MAIN), otherwise fmt.channels
     bool adpcm;                 // ?codec=adpcm: IMA ADPCM blocks (adpcm.h), a quarter of the data
     uint32_t conn;              // its entry in the Clients list
+    bool wait_old;              // the previous stream was told to end: wait for it in this task, not in httpd
 } stream_ctx_t;
 
 static const char *TAG = "web_server";
 static atomic_bool s_stream_active;
-static char s_stream_ip[16];          // httpd task only: the address of the current / last audio stream
-static char s_stream_taker[16];       // httpd task only: the address that took the stream over from another one,
+static char s_stream_ip[CONN_PEER_TEXT_LEN];      // httpd task only: the address of the current / last audio stream
+static char s_stream_taker[CONN_PEER_TEXT_LEN];   // httpd task only: the address that took the stream over from another one,
 static int64_t s_stream_taken_us;     // and when: the slot is kept for it a few seconds (STREAM_TAKE_HOLD_US)
 static bool s_stream_headers_sent;    // stream_task only: the response headers have gone out
 static atomic_uint s_scope_clients;   // open /scope.bin streams (ACC scope)
 static stream_ctx_t s_ctx;
+// A request that ended the previous stream waits for it in its own task (s_next_ctx, at most one at a time): the
+// httpd task, which also carries the TX WebSocket (PTT, heartbeat), is never held for it
+static stream_ctx_t s_next_ctx;
+static atomic_bool s_stream_waiting;
 static uint8_t s_chunk_buf[CHUNK_HEAD + STREAM_CHUNK_BYTES + CHUNK_TAIL] __attribute__((aligned(4)));
 static uint8_t *const s_chunk = s_chunk_buf + CHUNK_HEAD;
 static adpcm_state_t s_adpcm_state[ADPCM_MAX_CHANNELS];
@@ -519,6 +524,30 @@ static void stream_task(void *arg)
 {
     stream_ctx_t *ctx = (stream_ctx_t *)arg;
     httpd_req_t *req = ctx->req;
+    if (ctx->wait_old) {
+        // The old stream notices its closed socket within a send, a few hundred ms
+        bool got = false;
+        for (int i = 0; i < STREAM_REPLACE_WAIT_MS / 20 && !got; ++i) {
+            vTaskDelay(pdMS_TO_TICKS(20));
+            bool expected = false;
+            got = atomic_compare_exchange_strong(&s_stream_active, &expected, true);
+        }
+        if (!got) {
+            web_auth_set_common_headers(req);
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
+            conn_list_remove(ctx->conn);
+            httpd_req_async_handler_complete(req);
+            atomic_store(&s_stream_waiting, false);
+            vTaskDelete(NULL);
+            return;
+        }
+        // The old task has left s_ctx for good (it releases s_stream_active last)
+        s_ctx = *ctx;
+        s_ctx.wait_old = false;
+        ctx = &s_ctx;
+        atomic_store(&s_stream_waiting, false);
+    }
     char rate_s[12], ch_s[4], width_s[4];
     const uint32_t frame_bytes = ctx->fmt.channels * ctx->fmt.subframe_size;
     const uint32_t chunk_bytes = (STREAM_CHUNK_BYTES / frame_bytes) * frame_bytes;
@@ -763,8 +792,9 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         httpd_query_key_value(query, "take", value, sizeof(value)) == ESP_OK && strcmp(value, "1") == 0) {
         take = true;
     }
-    char ip[16];
-    conn_list_peer(httpd_req_to_sockfd(req), ip);
+    // IPv6 too: a PC on the LAN often reaches the board over IPv6, and an unknown address could never take the audio
+    char ip[CONN_PEER_TEXT_LEN];
+    conn_list_peer_text(httpd_req_to_sockfd(req), ip);
     const bool known = strcmp(ip, "?") != 0;
     const int64_t now_us = esp_timer_get_time();
     if (s_stream_taker[0] && now_us - s_stream_taken_us < STREAM_TAKE_HOLD_US && strcmp(ip, s_stream_taker) != 0 && !take) {
@@ -773,56 +803,60 @@ static esp_err_t start_stream(httpd_req_t *req, bool wav)
         httpd_resp_set_status(req, "503 Service Unavailable");
         return httpd_resp_send(req, "Another client is already streaming", HTTPD_RESP_USE_STRLEN);
     }
-    bool expected = false;
+    bool expected = false, wait_old = false;
     if (!atomic_compare_exchange_strong(&s_stream_active, &expected, true)) {
         // The same address asks again: its browser gave up the old stream (a reload, a stall it reconnects from, a
         // phone switching to its background <audio> when the screen goes off) while the board still feeds it. Or
-        // another address pressed PLAY. End that stream and wait for it here (it notices within a send, a few
-        // hundred ms): a phone whose screen is off may never run the page's retry timer.
+        // another address pressed PLAY. End that stream; this request waits for it in its own task (a phone whose
+        // screen is off may never run the page's retry timer), so httpd goes on with the TX WebSocket meanwhile.
         const bool same = known && strcmp(ip, s_stream_ip) == 0;
-        bool replaced = false;
-        if ((same || (take && known)) && conn_list_kick(s_ctx.conn)) {
-            if (!same) {
-                memcpy(s_stream_taker, ip, sizeof(ip));
-                s_stream_taken_us = now_us;
-                ESP_LOGI(TAG, "Audio stream taken over by %s from %s", ip, s_stream_ip);
-            } else {
-                ESP_LOGI(TAG, "Audio stream asked again by %s: the previous one is closed", ip);
-            }
-            for (int i = 0; i < STREAM_REPLACE_WAIT_MS / 20 && !replaced; ++i) {
-                vTaskDelay(pdMS_TO_TICKS(20));
-                expected = false;
-                replaced = atomic_compare_exchange_strong(&s_stream_active, &expected, true);
-            }
-            if (!replaced) {
-                httpd_resp_set_status(req, "503 Service Unavailable");
-                return httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
-            }
-        } else {
-            char busy[64];
+        if (!(same || (take && known))) {
+            char busy[96];
             snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
             httpd_resp_set_status(req, "503 Service Unavailable");
             return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);
         }
+        if (atomic_exchange(&s_stream_waiting, true)) {
+            httpd_resp_set_status(req, "503 Service Unavailable");   // another request is already waiting
+            return httpd_resp_send(req, "Replacing the previous stream, retry", HTTPD_RESP_USE_STRLEN);
+        }
+        if (!conn_list_kick(s_ctx.conn)) {
+            atomic_store(&s_stream_waiting, false);
+            char busy[96];
+            snprintf(busy, sizeof(busy), "Another client is already streaming (%s)", s_stream_ip);
+            httpd_resp_set_status(req, "503 Service Unavailable");
+            return httpd_resp_send(req, busy, HTTPD_RESP_USE_STRLEN);
+        }
+        if (!same) {
+            memcpy(s_stream_taker, ip, sizeof(ip));
+            s_stream_taken_us = now_us;
+            ESP_LOGI(TAG, "Audio stream taken over by %s from %s", ip, s_stream_ip);
+        } else {
+            ESP_LOGI(TAG, "Audio stream asked again by %s: the previous one is closed", ip);
+        }
+        wait_old = true;
+    } else {
+        s_stream_taker[0] = '\0';
     }
-    s_stream_taker[0] = '\0';
 
     httpd_req_t *async_req = NULL;
     if (httpd_req_async_handler_begin(req, &async_req) != ESP_OK) {
-        atomic_store(&s_stream_active, false);
+        if (wait_old) atomic_store(&s_stream_waiting, false);
+        else atomic_store(&s_stream_active, false);
         return httpd_resp_send_500(req);
     }
 
     memcpy(s_stream_ip, ip, sizeof(ip));
-    s_ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
-                            .out_channels = out_channels, .adpcm = adpcm,
-                            .conn = conn_list_add(CONN_AUDIO, httpd_req_to_sockfd(async_req))};
-    // TLS record encryption runs in this task, so it needs more stack than plain HTTP
-    // Core 1: keep TLS encryption and sending away from Wi-Fi / USB, which run on core 0
-    if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, &s_ctx, 5, NULL, WEB_CORE) != pdPASS) {
-        conn_list_remove(s_ctx.conn);
+    stream_ctx_t *ctx = wait_old ? &s_next_ctx : &s_ctx;
+    *ctx = (stream_ctx_t) {.req = async_req, .wav = wav, .fmt = fmt, .out_rate = out_rate, .decim = decim,
+                           .out_channels = out_channels, .adpcm = adpcm, .wait_old = wait_old,
+                           .conn = conn_list_add(CONN_AUDIO, httpd_req_to_sockfd(async_req))};
+    // TLS record encryption runs in this task, so it needs more stack than plain HTTP. WEB_CORE (0), with httpd.
+    if (xTaskCreatePinnedToCore(stream_task, "stream", 8192, ctx, 5, NULL, WEB_CORE) != pdPASS) {
+        conn_list_remove(ctx->conn);
         httpd_req_async_handler_complete(async_req);
-        atomic_store(&s_stream_active, false);
+        if (wait_old) atomic_store(&s_stream_waiting, false);
+        else atomic_store(&s_stream_active, false);
         return ESP_FAIL;
     }
     return ESP_OK;

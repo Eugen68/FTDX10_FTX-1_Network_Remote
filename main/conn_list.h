@@ -49,3 +49,8 @@ size_t conn_list_json(const char *you, const char *extra, char *out, size_t size
 
 /** The IPv4 address of a socket's peer as text ("?" if unknown) */
 void conn_list_peer(int fd, char ip[16]);
+/** As conn_list_peer, but an IPv6 peer (a PC on the LAN reaching the board over IPv6) is given as its IPv6 address
+ *  instead of "?": for telling one browser from another (the audio stream's take-over). `ip` holds
+ *  CONN_PEER_TEXT_LEN bytes. */
+#define CONN_PEER_TEXT_LEN 46
+void conn_list_peer_text(int fd, char ip[CONN_PEER_TEXT_LEN]);
