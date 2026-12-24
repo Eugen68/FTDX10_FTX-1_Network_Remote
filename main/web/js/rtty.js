@@ -684,7 +684,7 @@ async function hamCallFetchAsset(key) {
   return new TextDecoder('utf-8').decode(buf);
 }
 function hamCallRefreshVisible() {
-  if (typeof cwChans !== 'undefined') cwChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
+  if (typeof cwChans !== 'undefined') cwChans.forEach(cwRender);
   if (typeof rttyChans !== 'undefined') rttyChans.forEach((c) => decRenderConfirmed(c.doneEl, c.doneEl.textContent, c.idx));
 }
 function hamCallEnsureData() {
@@ -757,9 +757,10 @@ function decFindCalls(text) {
   const sender = explicit && explicit.score >= 4 ? explicit.call : best && best.score >= 4 ? best.call : null;
   return { sender, calls };
 }
-function decRenderConfirmed(el, confirmedText, idx) {
+// from: where the sender score starts in this text, when it is not the decoded text (CW FIX)
+function decRenderConfirmed(el, confirmedText, idx, from) {
   const text = String(confirmedText || '');
-  const scoreStart = Math.max(decCallState[idx].from, text.length - 400);
+  const scoreStart = Math.max(from == null ? decCallState[idx].from : from, text.length - 400);
   const sender = decFindCalls(text.slice(scoreStart)).sender;
   const parts = hamCallSplitText(text, decMyCall(), hamCallData);
   const fragment = document.createDocumentFragment();

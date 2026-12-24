@@ -48,8 +48,8 @@ function decChoose(idx, kind) {
   const current = decCurrent(idx);
   if (current !== kind) {
     const text = kind === 'rtty' ? rttyChans[idx].doneEl.textContent
-      : kind === 'cw' ? cwChans[idx].doneEl.textContent
-      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].doneEl.textContent;
+      : kind === 'cw' ? cwChans[idx].raw
+      : current === 'rtty' ? rttyChans[idx].doneEl.textContent : cwChans[idx].raw;
     decResetCall(idx, text);
   }
   const f = ft8Chans[idx];

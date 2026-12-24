@@ -29,3 +29,4 @@ if [ "$download_ok" -eq 0 ]; then
   echo "host_calls: offline or download failed; database and/or Android golden parity will be explicitly skipped"
 fi
 node "$here/test_calls.cjs"
+node "$here/test_cw_repair.cjs"
