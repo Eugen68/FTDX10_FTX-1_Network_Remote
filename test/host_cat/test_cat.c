@@ -2221,9 +2221,12 @@ int main(void) {
           "full access off: passthrough refused");
     yaesu_full = true;
     CHECK(cat_cmds_allowed("TX1;", 1, CAT_AUTH_PASSTHROUGH) && cat_cmds_allowed("EX0104161;", 1, CAT_AUTH_PASSTHROUGH) &&
-          cat_cmds_allowed("MW00001014074000+000000210000000;", 1, CAT_AUTH_PASSTHROUGH) == false &&
           cat_cmds_allowed("MW0001014074000+00000021000000;", 1, CAT_AUTH_PASSTHROUGH),
-          "full access: any well-formed command up to 31 bytes");
+          "full access: any well-formed command");
+    // Up to 55 bytes: a keyer memory write with 50 characters, its spaces kept (owner, 2026-12-25)
+    CHECK(cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 123456789};", 1, CAT_AUTH_PASSTHROUGH) &&
+          !cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 1234567890};", 1, CAT_AUTH_PASSTHROUGH),
+          "full access: up to 55 bytes (a 50-character keyer memory write)");
     CHECK(!cat_cmds_allowed("tx1;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("TX1", 1, CAT_AUTH_PASSTHROUGH) &&
           !cat_cmds_allowed("TX1;TX0;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("T\x01;", 1, CAT_AUTH_PASSTHROUGH),
           "full access: malformed commands still refused");
