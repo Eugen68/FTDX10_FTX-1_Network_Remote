@@ -615,6 +615,7 @@
             <label class="ft8-dtcorr-label dec-any-cw" title="CW, narrow model with AUTO off: the audio tone to decode, normally the radio's CW pitch">Hz
               <input type="number" class="ft8-dtcorr cw-pitch" id="cwPitch" min="300" max="1200" step="10" value="700"></label>
             <button type="button" class="ft8-btn dec-any-cw" id="cwRigBtn" title="CW, narrow model with AUTO off: decode the radio's CW pitch (read from the radio)">RIG</button>
+            <button type="button" class="ft8-btn dec-any-cw" id="cwFixBtn" title="CW: show the text repaired: glued words split (CQDEF6 → CQ DE F6), broken callsigns joined (F6 BI I → F6BII), a spoiled repeat replaced by the callsign repeated around it. A callsign in MASTER.SCP is never replaced. Display only: off shows the text as decoded">FIX</button>
             <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY, MAIN and SUB: how soon the text is confirmed. Fixed 6 s windows every 0.5 / 2 / 4 s; text confirmed after about 1.3 / 3.5 / 6.5 s, practically the same text. Turbo needs about 4 times the computing of Rapid">Stream
               <select class="cw-select" id="rttyStream"><option value="turbo">Turbo</option><option value="fast" selected>Rapid</option><option value="normal">Normal</option></select></label>
             <label class="ft8-dtcorr-label dec-any-rtty" title="RTTY: the lower tone of the pair in the audio (Mark in NOR), normally the radio's MARK FREQUENCY. 45.45 baud, 170 Hz shift">Mark
@@ -1172,6 +1173,7 @@
 <!-- #include js/tx.js -->
 <!-- #include js/freqhist.js -->
 <!-- #include js/ft8.js -->
+<!-- #include js/cwrepair.js -->
 <!-- #include js/cw.js -->
 <!-- #include js/rtty.js -->
 <!-- #include js/decoders.js -->

@@ -7,13 +7,14 @@ const CW_SAMPLE_RATE = 9600;
 const CW_PREFS_KEY = 'ftx1.cw';
 const CW_MAX_TEXT = 6000;   // characters kept per panel
 const CW_STREAMS = { gap: 'Pauses', fast: 'Rapid', normal: 'Normal', precise: 'Precise' };
-const cwSettings = { model: 'narrow', auto: true, pitch: 700, rig: true, stream: 'gap', on: [false, false] };
+const cwSettings = { model: 'narrow', auto: true, pitch: 700, rig: true, stream: 'gap', repair: true, on: [false, false] };
 try {
   const saved = JSON.parse(localStorage.getItem(CW_PREFS_KEY) || '{}');
   if (saved.model === 'narrow' || saved.model === 'wide') cwSettings.model = saved.model;
   if (typeof saved.auto === 'boolean') cwSettings.auto = saved.auto;
   if (saved.pitch >= 300 && saved.pitch <= 1200) cwSettings.pitch = Math.round(saved.pitch);
   if (typeof saved.rig === 'boolean') cwSettings.rig = saved.rig;
+  if (typeof saved.repair === 'boolean') cwSettings.repair = saved.repair;
   if (Object.prototype.hasOwnProperty.call(CW_STREAMS, saved.stream)) cwSettings.stream = saved.stream;
   if (Array.isArray(saved.on)) cwSettings.on = [saved.on[0] === true, saved.on[1] === true];
 } catch (e) {}
@@ -23,12 +24,14 @@ const cwStreamSel = document.getElementById('cwStream');
 const cwAutoBtn = document.getElementById('cwAutoBtn');
 const cwPitchInput = document.getElementById('cwPitch');
 const cwRigBtn = document.getElementById('cwRigBtn');
+const cwFixBtn = document.getElementById('cwFixBtn');
 const cwStatusEl = document.getElementById('cwStatus');
 const cwChans = ['Main', 'Sub'].map((name, idx) => {
   const box = document.getElementById('cwText' + name);
   return {
     name, idx, box,
     doneEl: box.querySelector('.cw-done'),
+    raw: '',   // the confirmed text as decoded; the panel shows it repaired (FIX, cwrepair.js)
     pendingEl: box.querySelector('.cw-pending'),
     toneEl: document.getElementById('cwTone' + name),
     clearBtn: document.getElementById('cwClearBtn' + name),
@@ -66,7 +69,7 @@ function cwOnMessage(m) {
     const c = cwChans[m.ch];
     if (!c || !cwSettings.on[c.idx]) return;
     const nearBottom = c.box.scrollHeight - c.box.scrollTop - c.box.clientHeight < 24;
-    let done = c.doneEl.textContent;
+    let done = c.raw;
     if (m.brk && done && !done.endsWith('\n')) done = done.trimEnd() + '\n';
     if (m.commit) done += (done && !/\s$/.test(done) ? ' ' : '') + m.commit;
     if (done.length > CW_MAX_TEXT) {
@@ -74,8 +77,8 @@ function cwOnMessage(m) {
       done = done.slice(trimmed);
       decCallState[c.idx].from = Math.max(0, decCallState[c.idx].from - trimmed);
     }
-    if (done !== c.doneEl.textContent) c.doneEl.textContent = done;
-    decRenderConfirmed(c.doneEl, done, c.idx);
+    c.raw = done;
+    cwRender(c);
     c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) ? ' ' : '') + m.pending : '';
     c.hz = m.hz || null;
     cwShowTone(c);
@@ -84,6 +87,16 @@ function cwOnMessage(m) {
   } else if (m.type === 'perf') {
     cwChans[m.ch].toneEl.title = 'Tone being decoded. Last decode took ' + m.ms + ' ms (Stream: ' + CW_STREAMS[cwSettings.stream] + ')';
   }
+}
+
+// The confirmed text, repaired for display with FIX (CwTextRepair): the part before the last QSY / decoder change
+// and the part after it apart, so the sender score keeps starting at that point
+function cwRender(c) {
+  const raw = c.raw;
+  if (!cwSettings.repair) { decRenderConfirmed(c.doneEl, raw, c.idx); return; }
+  const from = Math.min(decCallState[c.idx].from, raw.length);
+  const head = cwrRepairText(raw.slice(0, from));
+  decRenderConfirmed(c.doneEl, head + cwrRepairText(raw.slice(from)), c.idx, head.length);
 }
 
 function cwShowInfo() {
@@ -152,7 +165,7 @@ const CW_QSY_BREAK_HZ = 150;
 function cwQsy(idx) {
   if (!cwReady || !cwSettings.on[idx] || !cwWorker) return;
   const c = cwChans[idx];
-  decResetCall(idx, c.doneEl.textContent);
+  decResetCall(idx, c.raw);
   c.fixedHz = null;          // a tone chosen on the scope belonged to the old station
   c.hz = null;
   c.pendingEl.textContent = '';
@@ -202,6 +215,7 @@ function cwApply() {
     : cwSettings.rig ? 'Radio pitch not read yet: this manual value is used'
     : "CW, narrow model with AUTO off: the audio tone to decode, normally the radio's CW pitch";
   cwRigBtn.classList.toggle('active', cwSettings.rig);
+  cwFixBtn.classList.toggle('active', cwSettings.repair);
   const narrow = cwSettings.model === 'narrow';
   cwAutoBtn.disabled = !narrow;
   cwRigBtn.disabled = !narrow;
@@ -245,6 +259,12 @@ cwAutoBtn.addEventListener('click', () => {
   cwSave(); cwApply();
 });
 cwRigBtn.addEventListener('click', () => { cwSettings.rig = !cwSettings.rig; cwSave(); cwApply(); });
+cwFixBtn.addEventListener('click', () => {
+  cwSettings.repair = !cwSettings.repair;
+  cwSave();
+  cwFixBtn.classList.toggle('active', cwSettings.repair);
+  cwChans.forEach(cwRender);
+});
 cwPitchInput.addEventListener('change', () => {
   const v = Math.round(Number(cwPitchInput.value) / 10) * 10;
   if (v >= 300 && v <= 1200) cwSettings.pitch = v;
@@ -253,7 +273,7 @@ cwPitchInput.addEventListener('change', () => {
 });
 cwChans.forEach((c) => {
   c.toneEl.addEventListener('click', () => cwSetTone(c.idx, null));
-  c.clearBtn.addEventListener('click', () => { c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
+  c.clearBtn.addEventListener('click', () => { c.raw = ''; c.doneEl.textContent = ''; c.pendingEl.textContent = ''; decResetCall(c.idx, ''); cwShowInfo(); });
 });
 
 // 4th-order Butterworth low-pass (two biquads) against aliasing, then linear interpolation to 9600 Hz
