@@ -943,15 +943,16 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && rig->dnr_max && is_rx_side(rig, p[0]) &&
                (pl == 1 || (pl == 7 && p[1] == '0' && (p[2] == '+' || p[2] == '-') && all_digits(p + 3, 4) &&
                             digits_value(p + 3, 4) <= 1200 && digits_value(p + 3, 4) % 20 == 0));
-    case CAT_TWO('S', 'S'):         // spectrum scope (FTDX10): only SPAN (P2 = 5) and LEVEL (P2 = 4)
-        if (!ctl || !rig->scope_span || p[0] != '0') {
+    case CAT_TWO('S', 'S'):         // spectrum scope: only SPAN (P2 = 5) and LEVEL (P2 = 4)
+        // The FTX-1 has the same SS (its CAT manual, 2025), its SPAN from 2 (5 kHz): allowed for it too
+        if (!ctl || !(rig->scope_span || rig->rig == CAT_RIG_FTX1) || p[0] != '0') {
             return false;
         }
         if (pl == 2) {
             return p[1] == '4';                      // read the LEVEL
         }
-        if (pl == 7 && p[1] == '5') {                // SPAN 0-9 (1 kHz - 1 MHz), P4-P7 fixed 0
-            return p[2] >= '0' && p[2] <= '9' && memcmp(p + 3, "0000", 4) == 0;
+        if (pl == 7 && p[1] == '5') {                // SPAN FTDX10 0-9 (1 kHz - 1 MHz), FTX-1 2-9; P4-P7 fixed 0
+            return p[2] >= (rig->rig == CAT_RIG_FTX1 ? '2' : '0') && p[2] <= '9' && memcmp(p + 3, "0000", 4) == 0;
         }
         return pl == 7 && p[1] == '4' && scope_level_valid(p + 2);   // LEVEL -30.0 .. +30.0 dB
     case CAT_TWO('B', 'P'): {       // manual notch: kind 0 = ON/OFF, kind 1 = frequency in 10 Hz steps
