@@ -801,10 +801,10 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
-    case CAT_TWO('K', 'M'):         // FTDX10 keyer memory 1-5: read; write only for the web radio keyer
-        if (rig->rig != CAT_RIG_FTDX10 || p[0] < '1' || p[0] > '5') return false;
-        if (pl == 1) return ctl;
-        if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
+    case CAT_TWO('K', 'M'):         // keyer memory 1-5: read (FTDX10, FTX-1); write only for the FTDX10 web radio keyer
+        if (pl < 1 || p[0] < '1' || p[0] > '5') return false;
+        if (pl == 1) return ctl && (rig->rig == CAT_RIG_FTDX10 || rig->rig == CAT_RIG_FTX1);
+        if (rig->rig != CAT_RIG_FTDX10 || auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
         for (size_t i = 1; i < pl; ++i) {
             if (p[i] < ' ' || p[i] > '~') return false;
         }
