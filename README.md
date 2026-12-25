@@ -797,7 +797,7 @@ How the board answers:
   radio's exact format (`IF;` is 28 bytes on the FTDX10 and 30 on the FTX-1). They add no traffic
   on the radio's CAT port. The CW pitch (`KP;`) is read by the board every 5 s anyway (the page's CW
   decoder uses it, see RIG), whether the server is enabled or not. Unknown reads get `?;`, as from the radio.
-- The keyer speed (`KS;`) and, on the FTDX10, the keyer memories (`KM1;` to `KM5;`) are read from the radio when
+- The keyer speed (`KS;`) and the keyer memories (`KM1;` to `KM5;`, FTDX10 and FTX-1) are read from the radio when
   a program asks (CW programs show them), one at a time, and the radio's answer is passed back. Only these reads:
   setting the speed or a memory (`KS020;`, `KM1…;`) and playing a memory (`KY`) stay refused without full access.
 - OmniRig's FTDX10 profile polls `VS;`, `FT;`, `TX;`, `MD0;`, `IF;`, `FA;`, `FB;` and `KP;` in

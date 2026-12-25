@@ -643,9 +643,12 @@ static void test_keyer_allow_list(void)
     tx_enabled = true;
     use("0840");
     CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) &&
-          !cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE),
+          !cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER),
           "FTDX10 only");
-    CHECK(cat_net_read("KS;") && !cat_net_read("KM1;"), "FTX-1: the keyer speed read, no KM");
+    // The FTX-1 has the same KM read (its CAT manual, 2025): reads for network clients, never a write
+    CHECK(cat_net_read("KS;") && cat_net_read("KM1;") && cat_net_read("KM5;") &&
+          cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_NONE), "FTX-1: KS and KM reads, no KM write");
     // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
     use("0761");
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
