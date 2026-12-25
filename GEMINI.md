@@ -22,6 +22,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    for RTTY, owner 2026-12-21) for the CW and RTTY keyer panels' macros and free text, only from the authenticated web
    TX / CW panel, behind the TX password, the heartbeat, the TX time limit and SWR protection (`CAT_AUTH_KEYER`, `KY` /
    `EN` only inside the web keyer session); TX0 on every stop; the memory's own message is read first and put back after.
+   The same CW radio keyer on the FTX-1 (owner, 2026-12-25): `KM` write, `KS`, `KY0{1-5}`; RTTY stays FTDX10 only.
    Exception (owner, 2026-12-21): RTTY FSK from the web RTTY keyer panel: the board keys the text on the Standard COM
    Port, the shift on the RTTY SHIFT PORT line and PTT on the other line, only behind the TX password, the heartbeat,
    the TX time limit and SWR protection, MAIN in RTTY; both lines low whenever no RTTY FSK session runs, then TX0.
@@ -40,7 +41,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    ignores it (owner, 2026-12-13).
    The page's CAT console may send `ID;` / `PS1;` by hand in that same state (owner, 2026-12-13); nothing else changes.
    Exception (owner, 2026-12-20): the web radio keyer's `KM{1-5}{text}};` / `KM{1-5}{saved};`, `KS{004-060};` and
-   `KY{6-A};` (FTDX10, `CAT_AUTH_KEYER`, see rule 1); `KM{1-5};` reads for anyone who may control the radio.
+   `KY{6-A};` (FTDX10, `CAT_AUTH_KEYER`, see rule 1), on the FTX-1 `KY0{1-5};` (owner, 2026-12-25);
+   `KM{1-5};` reads for anyone who may control the radio.
    The same for RTTY (owner, 2026-12-21): `EM0{1-5}{text};` / `EM0{1-5}{saved};` and `EN0{1-5};` with
    `CAT_AUTH_KEYER`; `EM0{1-5};` reads for anyone who may control the radio.
    Exception (owner, 2026-12-03): with Yaesu CAT full access on, that server's commands bypass the allow-list
