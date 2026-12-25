@@ -203,6 +203,19 @@ static void handle_command(client_t *client, const char *cmd)
         ? (yaesu_reply_t){.rejected = true, .write = true}
         : yaesu_cat_command(cmd, &cat, &client->session, apply, client, reply);
     atomic_fetch_add(&s_commands, 1);
+    if (r.rejected && cat.connected && !app_config_yaesu_full()) {
+        // Without full access, only the reads cat_net_read() allows go to the radio (KS;, KM1; to KM5;)
+        char rd[YAESU_CAT_CMD_MAX + 2];
+        snprintf(rd, sizeof(rd), "%s;", cmd);
+        for (char *c = rd; *c; ++c) *c = (char)toupper((unsigned char)*c);
+        unsigned ticket;
+        if (cat_net_read(rd) && cat_net_read_send(rd, &ticket) == ESP_OK) {
+            client->pass_ticket = ticket;
+            client->pass_deadline = esp_timer_get_time() + PASS_TIMEOUT_US;
+            strlcpy(client->pass_cmd, rd, sizeof(client->pass_cmd));
+            return;
+        }
+    }
     if (r.rejected && cat.connected && app_config_yaesu_full()) {
         // Full access: what the server does not answer itself goes to the radio as it is
         char full[YAESU_CAT_CMD_MAX + 2];
