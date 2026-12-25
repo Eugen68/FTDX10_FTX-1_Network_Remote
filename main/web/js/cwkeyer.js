@@ -444,7 +444,7 @@ function cwkSendText(text) {
   cwkFeedMacro();
   if (!cwkFeed) cwkFeed = pageInterval(cwkFeedMacro, 250);
 }
-// Radio keyer: the text goes to the board in pieces of 50 characters; the FTDX10's keyer plays them (KM / KY)
+// Radio keyer: the text goes to the board in pieces of 50 characters; the radio's keyer plays them (KM / KY)
 function cwkSendRadio(text) {
   const pieces = CwKeyerCore.radioPieces(text);
   if (!pieces.length) { cwkInfo.textContent = 'Nothing the radio keyer can send'; return; }
@@ -456,7 +456,9 @@ function cwkSendRadio(text) {
     cwkInfo.textContent = `Training: ${plain}`;
     return;
   }
-  if (lastCatState?.rig !== 'FTDX10') { cwkInfo.textContent = 'The radio keyer needs an FTDX10 (Settings → TX / CW)'; return; }
+  if (lastCatState?.rig !== 'FTDX10' && lastCatState?.rig !== 'FTX-1') {
+    cwkInfo.textContent = 'The radio keyer needs an FTDX10 or an FTX-1 (Settings → TX / CW)'; return;
+  }
   if (!cwkCanSend()) { cwkInfo.textContent = 'Authorize TX (TX panel) to transmit, or tick Training'; return; }
   if (pieces.length > CwKeyerCore.RADIO_PIECES_MAX) { cwkInfo.textContent = 'Text too long for the radio keyer'; return; }
   const last = elems[elems.length - 1];

@@ -202,7 +202,7 @@ typedef enum {
     CAT_AUTH_TUNER,     // FTX-1 tuner ON / OFF (AC101 / AC100)
     CAT_AUTH_PASSTHROUGH,   // Yaesu CAT full access (serial menu f): any command, as the network program sent it
     CAT_AUTH_POWER_ON,  // FTDX10 PS1 while the radio is off (the page's RIG ON), sent during the port search
-    CAT_AUTH_KEYER,     // FTDX10 radio keyer: KS / KM write and KY, only from the web CW keyer's session
+    CAT_AUTH_KEYER,     // radio keyer (FTDX10, FTX-1 CW): KS / KM write and KY, only from the web CW keyer's session
 } cat_auth_t;
 
 // RIG ON (owner, 2026-12-11): the FTDX10 turns on with PS1; sent as a burst (the first one wakes its
@@ -801,17 +801,19 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
-    case CAT_TWO('K', 'M'):         // FTDX10 keyer memory 1-5: read; write only for the web radio keyer
-        if (rig->rig != CAT_RIG_FTDX10 || p[0] < '1' || p[0] > '5') return false;
+    case CAT_TWO('K', 'M'):         // keyer memory 1-5 (FTDX10, FTX-1): read; write only for the web radio keyer
+        if ((rig->rig != CAT_RIG_FTDX10 && rig->rig != CAT_RIG_FTX1) || pl < 1 || p[0] < '1' || p[0] > '5') return false;
         if (pl == 1) return ctl;
         if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
         for (size_t i = 1; i < pl; ++i) {
             if (p[i] < ' ' || p[i] > '~') return false;
         }
         return true;
-    case CAT_TWO('K', 'Y'):         // FTDX10: play keyer memory 1-5 (6-A), only inside the web CW keyer's session
-        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
-               atomic_load(&s_cw_session) && pl == 1 && strchr("6789A", p[0]) != NULL;
+    case CAT_TWO('K', 'Y'):         // play keyer memory 1-5, only inside the web CW keyer's session
+        // FTDX10: KY6-KYA (the text memories). FTX-1 (owner, 2026-12-25): KY0 + 1-5, P1 0 = CW TEXT memory
+        return auth == CAT_AUTH_KEYER && app_config_tx_enabled() && atomic_load(&s_cw_session) &&
+               ((rig->rig == CAT_RIG_FTDX10 && pl == 1 && strchr("6789A", p[0]) != NULL) ||
+                (rig->rig == CAT_RIG_FTX1 && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5'));
     case CAT_TWO('E', 'M'):         // FTDX10 RTTY message memory 1-5 (P1 0): read; write only for the web RTTY keyer
         if (rig->rig != CAT_RIG_FTDX10 || pl < 2 || p[0] != '0' || p[1] < '1' || p[1] > '5') return false;
         if (pl == 2) return ctl;
@@ -824,7 +826,7 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
                atomic_load(&s_cw_session) && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5';
     case CAT_TWO('K', 'S'):         // keyer speed 4-60 WPM, set by the web radio keyer
-        return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && pl == 3 && all_digits(p, 3) &&
+        return auth == CAT_AUTH_KEYER && (rig->rig == CAT_RIG_FTDX10 || rig->rig == CAT_RIG_FTX1) && pl == 3 && all_digits(p, 3) &&
                digits_value(p, 3) >= 4 && digits_value(p, 3) <= 60;
     case CAT_TWO('R', 'F'):         // roofing filter: read, or set P2 1 12 kHz, 2 3 kHz, 4 500 Hz, 5 300 Hz
         return ctl && rig->roofing && p[0] == '0' &&
@@ -2210,7 +2212,11 @@ static void keyer_run(cdc_acm_dev_hdl_t dev)
         err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
     }
     if (err == ESP_OK) {
-        snprintf(cmd, sizeof(cmd), "KY%c;", "6789A"[m - 1]);   // 6-A: the text memories 1-5 (1-5 are voice-keyed)
+        if (s_rig->rig == CAT_RIG_FTX1) {
+            snprintf(cmd, sizeof(cmd), "KY0%u;", m);              // FTX-1: P1 0 = CW TEXT memory, P2 1-5
+        } else {
+            snprintf(cmd, sizeof(cmd), "KY%c;", "6789A"[m - 1]);   // 6-A: the text memories 1-5 (1-5 are voice-keyed)
+        }
         err = cat_tx_kind(dev, cmd, CAT_LOG_CMD, true, CAT_AUTH_KEYER);
     }
     taskENTER_CRITICAL(&s_keyer_mux);
@@ -2905,8 +2911,9 @@ const char *cat_keyer_error(int64_t keyed_at, bool rtty)
 {
     xSemaphoreTake(s_lock, portMAX_DELAY);
     const char *reason = NULL;
-    if (s_state.rig != CAT_RIG_FTDX10) {
-        reason = "The radio keyer works on the FTDX10 only";
+    if (s_state.rig != CAT_RIG_FTDX10 && (rtty || s_state.rig != CAT_RIG_FTX1)) {
+        // CW: FTDX10 and FTX-1 (owner, 2026-12-25); RTTY (EM / EN): the FTX-1 has none
+        reason = rtty ? "The RTTY keyer works on the FTDX10 only" : "The radio keyer works on the FTDX10 and the FTX-1 only";
     } else if (rtty) {
         reason = tx_mode_error_locked(keyed_at, TX_MODE_RTTY);
     } else if (s_state.bk_in < 0) {
