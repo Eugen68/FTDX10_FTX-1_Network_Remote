@@ -621,6 +621,12 @@ static void test_keyer_allow_list(void)
           cat_cmds_allowed("KS060;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KS22;", 1, CAT_AUTH_KEYER),
           "keyer speed 4-60 for the radio keyer");
     CHECK(!cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER), "KY only inside the CW session");
+    // Network CAT clients without full access (owner 2026-12-25): the keyer speed and memories, read only
+    CHECK(cat_cmds_allowed("KS;", 1, CAT_AUTH_NONE) && cat_net_read("KS;") && cat_net_read("KM1;") &&
+          cat_net_read("KM5;"), "KS; and KM1; to KM5; reads for network clients");
+    CHECK(!cat_net_read("KM6;") && !cat_net_read("KM;") && !cat_net_read("KS022;") && !cat_net_read("KM1CQ};") &&
+          !cat_net_read("KY6;") && !cat_net_read("TX1;") && !cat_net_read("KS;KM1;") && !cat_net_read("ks;") &&
+          !cat_net_read(NULL), "nothing else: no keyer writes, no KY, no TX");
     atomic_store(&s_cw_session, true);
     CHECK(cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) && cat_cmds_allowed("KYA;", 1, CAT_AUTH_KEYER) &&
           !cat_cmds_allowed("KY6;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KY1;", 1, CAT_AUTH_KEYER) &&
@@ -639,6 +645,7 @@ static void test_keyer_allow_list(void)
     CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) &&
           !cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE),
           "FTDX10 only");
+    CHECK(cat_net_read("KS;") && !cat_net_read("KM1;"), "FTX-1: the keyer speed read, no KM");
     // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
     use("0761");
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
