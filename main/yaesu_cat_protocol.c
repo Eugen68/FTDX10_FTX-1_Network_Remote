@@ -107,6 +107,35 @@ static yaesu_reply_t read_command(const char *name, const char *p, const cat_sta
     return text(reply, buf);
 }
 
+/** KM / EM in any case: a keyer memory command, whose parameters may be text */
+static bool keyer_text_cmd(const char *c, size_t n)
+{
+    return n >= 2 && (toupper((unsigned char)c[0]) == 'K' || toupper((unsigned char)c[0]) == 'E') &&
+           toupper((unsigned char)c[1]) == 'M';
+}
+
+size_t yaesu_cat_extract(const char *in, size_t len, char *out)
+{
+    size_t n = 0;
+    for (size_t j = 0; j < len; ++j) {
+        const unsigned char c = (unsigned char)in[j];
+        if (c < ' ' || c > '~') continue;
+        if (c == ' ' && !(n > 2 && keyer_text_cmd(out, n))) continue;   // the text starts after KMn / EM0n
+        if (n >= YAESU_CAT_CMD_MAX) return YAESU_CAT_CMD_MAX + 1;
+        out[n++] = (char)c;
+    }
+    out[n] = '\0';
+    return n;
+}
+
+void yaesu_cat_radio_form(const char *cmd, char *out, size_t out_size)
+{
+    snprintf(out, out_size, "%s;", cmd);
+    const size_t n = strlen(out);
+    const size_t upto = keyer_text_cmd(out, n) ? (n < 3 ? n : 3) : n;   // KMn / EMn: the text stays as sent
+    for (size_t i = 0; i < upto; ++i) out[i] = (char)toupper((unsigned char)out[i]);
+}
+
 yaesu_reply_t yaesu_cat_command(const char *cmd, const cat_state_t *cat, yaesu_session_t *session,
                                 yaesu_set_fn set, void *context, char reply[YAESU_CAT_REPLY_MAX])
 {

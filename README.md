@@ -828,6 +828,9 @@ program that keyed the radio disconnects. While the web TX panel itself transmit
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
 counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed client IPv4 set
 (`i`) on a trusted network.
+A keyer memory write (`KMn<text>};` for CW, `EM0n<text>;` for RTTY, up to the radio's 50 characters) reaches the
+radio exactly as the program sent it, spaces and letter case of the text included; elsewhere spaces and line
+breaks typed in a terminal are dropped and commands go in upper case. `KY6;` … `KYA;` and `EN0n;` go unchanged.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.

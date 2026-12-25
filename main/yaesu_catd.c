@@ -206,8 +206,7 @@ static void handle_command(client_t *client, const char *cmd)
     if (r.rejected && cat.connected && !app_config_yaesu_full()) {
         // Without full access, only the reads cat_net_read() allows go to the radio (KS;, KM1; to KM5;)
         char rd[YAESU_CAT_CMD_MAX + 2];
-        snprintf(rd, sizeof(rd), "%s;", cmd);
-        for (char *c = rd; *c; ++c) *c = (char)toupper((unsigned char)*c);
+        yaesu_cat_radio_form(cmd, rd, sizeof(rd));
         unsigned ticket;
         if (cat_net_read(rd) && cat_net_read_send(rd, &ticket) == ESP_OK) {
             client->pass_ticket = ticket;
@@ -219,8 +218,7 @@ static void handle_command(client_t *client, const char *cmd)
     if (r.rejected && cat.connected && app_config_yaesu_full()) {
         // Full access: what the server does not answer itself goes to the radio as it is
         char full[YAESU_CAT_CMD_MAX + 2];
-        snprintf(full, sizeof(full), "%s;", cmd);
-        for (char *c = full; *c; ++c) *c = (char)toupper((unsigned char)*c);
+        yaesu_cat_radio_form(cmd, full, sizeof(full));
         unsigned ticket;
         const esp_err_t err = cat_passthrough(full, &ticket);
         if (r.write) atomic_fetch_add(&s_writes, 1);
@@ -255,16 +253,10 @@ static void process_input(client_t *client)
     for (size_t i = 0; i < client->input_len; ++i) {
         const char ch = client->input[i];
         if (ch != ';') continue;
+        // Line breaks or spaces typed in a terminal are ignored, as is anything non-printable; spaces in a keyer
+        // memory's text are kept (yaesu_cat_extract)
         char cmd[YAESU_CAT_CMD_MAX + 1];
-        size_t n = 0;
-        for (size_t j = start; j < i; ++j) {
-            // Line breaks or spaces typed in a terminal are ignored, as is anything non-printable.
-            const unsigned char c = (unsigned char)client->input[j];
-            if (c <= ' ' || c > '~') continue;
-            if (n < YAESU_CAT_CMD_MAX) cmd[n++] = (char)c;
-            else n = YAESU_CAT_CMD_MAX + 1;
-            if (n > YAESU_CAT_CMD_MAX) break;
-        }
+        const size_t n = yaesu_cat_extract(client->input + start, i - start, cmd);
         start = i + 1;
         if (client->discarding) {
             client->discarding = false;
