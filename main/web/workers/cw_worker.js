@@ -542,7 +542,10 @@ function cwBreak(c, hz) {
   }
   cwEndLine(c, c.pending, hz);
   c.pending = '';
-  cwDrop(c, Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
+  // The signal went away: all the audio kept was just decoded into that text, so none of it is kept (its last
+  // characters came out again at the start of the next line). Another station: it is decoded from the
+  // detection window.
+  cwDrop(c, hz == null ? c.len : Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
 }
 
 function cwAppend(c, s) {

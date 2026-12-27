@@ -52,6 +52,12 @@ cwBreak(c, 640);
 msgs = take();
 assert.equal(show([{ commit: 'UR RST' }, ...msgs, { commit: 'GE OM' }]), 'UR RST 5NN TU\nGE OM');
 assert.ok(c.len <= 6 * CW_RATE, 'only the detection window of audio is kept');
+// the signal went away: the audio kept was already decoded, none of it is decoded again
+c.pending = 'K';
+c.len = 10 * CW_RATE;
+cwBreak(c, null);
+assert.equal(show([{ commit: 'BK' }, ...take()]), 'BK K\n');
+assert.equal(c.len, 0, 'no audio of the old over is kept');
 
 // 4. A tone chosen on the scope, then a settings change with text pending
 c.pending = 'QRZ';
