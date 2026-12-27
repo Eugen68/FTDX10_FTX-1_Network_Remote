@@ -47,6 +47,20 @@ const html = require('../page.cjs');
   await page.evaluate(() => { decResetCall(0, cwChans[0].raw); });
   await feed('5NNTU', true);
   assert.equal(await shown(), 'CQ DE F6BII F6BII F6BII K\nCQ CQ DE YO9VA YO9VA\n5NN TU');
+  // A QSY from the page: the worker confirms the old station's last text, then breaks the line. That text stays
+  // on the old line and does not count for the new station's sender score (it starts at the break).
+  const before = await page.evaluate(() => {
+    cwWorker = { postMessage: () => {} };
+    cwQsy(0);
+    return cwChans[0].raw.length;
+  });
+  await feed('DE F6BII DE F6BII');
+  await page.evaluate(() => cwOnMessage({ type: 'text', ch: 0, commit: null, brk: true, pending: '' }));
+  await feed('YO9VA 5NN');
+  assert.equal(await page.evaluate(() => cwChans[0].raw.slice(-33)), '5NNTU DE F6BII DE F6BII\nYO9VA 5NN');
+  assert.equal(await page.evaluate(() => decCallState[0].from), before + ' DE F6BII DE F6BII\n'.length);
+  assert.equal(await page.$$eval('#cwTextMain .ham-call-sender', s => s.length), 0, 'the old station is not the sender');
+  await page.evaluate(() => { cwWorker = null; });
   // CLEAR empties both
   await page.evaluate(() => cwChans[0].clearBtn.click());
   assert.deepEqual(await page.evaluate(() => [cwChans[0].raw, cwChans[0].doneEl.textContent]), ['', '']);
