@@ -1673,12 +1673,13 @@ between overs and checked when an over starts. A key-down
 longer than 400 ms is refused (no carrier from the keyer; TUNE is for that), and so is a queue longer than the
 TX time left or than 512 elements.
 
-### Radio keyer (FTDX10, CAT)
+### Radio keyer (FTDX10, FTX-1, CAT)
 
-With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10)**, the macros and the free text are played by
-the FTDX10's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
+With **Settings → TX / CW → CW transmit: Radio keyer (CAT, FTDX10 / FTX-1)**, the macros and the free text are played by
+the radio's own keyer instead of the page's: the page sends the text (in pieces of up to 50 characters, cut at
 spaces) over the authenticated TX WebSocket, and the board writes each piece into the chosen **Keyer memory** (1–5)
-and plays it (`KS` speed, `KM{n}{text}};`, then `KY`), one piece after the other. The radio keys itself, so the CW
+and plays it (`KS` speed, `KM{n}{text}};`, then `KY`: `KY6`–`KYA` on the FTDX10, `KY0{n}` (CW TEXT memory) on the
+FTX-1), one piece after the other. The radio keys itself, so the CW
 is exact whatever the network does. Before the first piece the board reads that memory's own message (`KM{n};`)
 and writes it back once the session has ended and the radio is in RX again, then reads it once more to check it (up to
 three tries). A memory that does not answer the read is not overwritten: nothing is sent. The paddles always use DTR / RTS, as above; touching a paddle
@@ -1690,7 +1691,8 @@ stops the text.
 - It is one TX session from the first piece to 1 s after the last, behind the TX password, the heartbeat, the
   TX time limit (text longer than the time left is refused) and SWR protection. **STOP**, and every TX stop,
   sends TX0, which stops the radio's keyer at once.
-- **Training** plays the sidetone only. On an FTX-1 the page refuses it (the FTX-1 keeps the page keyer).
+- **Training** plays the sidetone only.
+- The RTTY keyer below stays FTDX10 only: the FTX-1 has no `EM` / `EN`.
 
 ### RTTY keyer (FTDX10, CAT)
 
@@ -1735,7 +1737,7 @@ Turn it on in **Settings → TX / CW → CW keyer panel** (the first check box t
 board and a receiver uses the **CW** decoder (with another decoder, or none, it hides; a CW over still sending stops). Set it up in **Settings → TX / CW** (kept on the board, the same on a phone and a PC): speed 10–35 WPM,
 Iambic A / Iambic B (the paddle engine of the YO9VA Android app: a latch per paddle, Iambic B decided at the
 middle of each element, so a finger lifted late does not turn A into R) / Straight key, paddles reversed, keying line (Auto follows the radio's PC KEYING),
-CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-cat) on the FTDX10) and its keyer memory, the delay
+CW transmit (Page keyer on DTR / RTS, or [Radio keyer](#radio-keyer-ftdx10-ftx-1-cat) on the FTDX10 or the FTX-1) and its keyer memory, the delay
 (200 ms by default; more on a slow link or for a straight key), the sidetone pitch and volume, and the macros
 M1–M8 (title up to 8 characters, text up to 120). In a macro, `{call}` is the **To** field of the panel (a call
 clicked in a CW or RTTY decoder's text fills it), `{mycall}` is My call, `{qth}` the QTH, `{name}` the Name (all Settings → Station)

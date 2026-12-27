@@ -641,14 +641,24 @@ static void test_keyer_allow_list(void)
     CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER),
           "no radio keyer with TX disabled");
     tx_enabled = true;
+    // FTX-1 (owner, 2026-12-25): the same radio keyer; KY0 + memory 1-5 (P1 0 = CW TEXT memory)
     use("0840");
-    CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) &&
-          !cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER),
-          "FTDX10 only");
-    // The FTX-1 has the same KM read (its CAT manual, 2025): reads for network clients, never a write
-    CHECK(cat_net_read("KS;") && cat_net_read("KM1;") && cat_net_read("KM5;") &&
-          cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) &&
-          !cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_NONE), "FTX-1: KS and KM reads, no KM write");
+    CHECK(cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && cat_cmds_allowed("KS022;", 1, CAT_AUTH_KEYER) &&
+          cat_cmds_allowed("KM5;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_NONE) &&
+          !cat_cmds_allowed("KS022;", 1, CAT_AUTH_NONE), "FTX-1 radio keyer: KM and KS");
+    CHECK(cat_cmds_allowed("KY01;", 1, CAT_AUTH_KEYER) && cat_cmds_allowed("KY05;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KY05;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KY00;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY15;", 1, CAT_AUTH_KEYER) &&
+          !cat_cmds_allowed("KY06;", 1, CAT_AUTH_KEYER), "FTX-1 KY plays text memories 1-5 only");
+    atomic_store(&s_cw_session, false);
+    CHECK(!cat_cmds_allowed("KY05;", 1, CAT_AUTH_KEYER), "FTX-1 KY only inside the CW session");
+    atomic_store(&s_cw_session, true);
+    tx_enabled = false;
+    CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY05;", 1, CAT_AUTH_KEYER),
+          "FTX-1: no radio keyer with TX disabled");
+    tx_enabled = true;
+    // The KS and KM reads for network clients (Yaesu CAT)
+    CHECK(cat_net_read("KS;") && cat_net_read("KM1;") && cat_net_read("KM5;"), "FTX-1: KS and KM reads");
     // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
     use("0761");
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
@@ -682,6 +692,18 @@ static void test_keyer_allow_list(void)
     g_sent[0] = '\0';
     keyer_restore((void *)1);
     CHECK(!g_sent[0], "put back once");
+
+    // FTX-1: the CAT task sends the same pieces, KY0 + memory to play
+    use("0840");
+    atomic_store(&s_cw_session, true);
+    memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
+    CHECK(cat_keyer_play(5, 22, false, "CQ") == ESP_OK, "FTX-1 piece");
+    g_sent[0] = '\0';
+    keyer_run((void *)1);
+    CHECK(!strcmp(g_sent, "KM5;KS022;KM5CQ};KY05;"), "FTX-1 keyer piece: %s", g_sent);
+    CHECK(cat_keyer_error(0, true) && strstr(cat_keyer_error(0, true), "FTDX10 only"), "FTX-1: no RTTY keyer");
+    memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
+    use("0761");
 
     // RTTY (EM / EN): the same rules, the RTTY message memory
     atomic_store(&s_cw_session, false);

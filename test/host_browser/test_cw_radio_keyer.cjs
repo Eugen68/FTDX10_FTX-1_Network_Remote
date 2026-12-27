@@ -2,7 +2,7 @@
 // Browser regression test: the CW keyer panel with "CW transmit: Radio keyer (CAT)" (main/web/js/cwkeyer.js).
 // Macros and free text go as binary type-6 frames (pieces of at most 50 characters, cut at spaces, in the radio
 // keyer's character set, <AR> as +, <BT> as =), STOP sends a type-6 STOP, a board refusal stops the text, the
-// paddles stay on DTR / RTS, an FTX-1 is refused on the page, and the settings carry keyer / mem.
+// paddles stay on DTR / RTS, another radio than the FTDX10 / FTX-1 is refused on the page, and the settings carry keyer / mem.
 // The TX WebSocket is mocked. Run with: sh test/host_browser/run.sh
 const assert = require('node:assert/strict');
 const { chromium } = require('playwright');
@@ -173,13 +173,20 @@ function parse(buf) {
   assert.match(await page.textContent('#cwkInfo'), /Training: CQ DE YO9VA K/);
   await page.uncheck('#cwkTraining');
 
-  // Another radio: the page refuses (the radio keyer is the FTDX10's)
-  await page.evaluate(() => { lastCatState = Object.assign({}, lastCatState, { rig: 'FTX-1' }); });
+  // Another radio: the page refuses (the radio keyer is the FTDX10's and the FTX-1's)
+  await page.evaluate(() => { lastCatState = Object.assign({}, lastCatState, { rig: 'UNKNOWN' }); });
   frames.length = 0;
   await page.click('[data-cwk-macro="0"]');
   await page.waitForTimeout(100);
   assert.equal(frames.filter((x) => x.type === 6 && x.flags !== 4).length, 0);
-  assert.match(await page.textContent('#cwkInfo'), /needs an FTDX10/);
+  assert.match(await page.textContent('#cwkInfo'), /needs an FTDX10 or an FTX-1/);
+  // The FTX-1 (owner, 2026-12-25): the same pieces go to the board
+  await page.evaluate(() => { lastCatState = Object.assign({}, lastCatState, { rig: 'FTX-1' }); });
+  frames.length = 0;
+  await page.click('[data-cwk-macro="0"]');
+  await page.waitForTimeout(100);
+  assert.ok(frames.filter((x) => x.type === 6 && x.flags !== 4).length > 0, 'FTX-1 radio keyer sends its pieces');
+  assert.match(await page.textContent('#cwkInfo'), /Sending \(radio keyer/);
 
   assert.deepEqual(errors, []);
   await browser.close();
