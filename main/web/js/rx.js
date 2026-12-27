@@ -359,6 +359,27 @@ const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Se
 const OUT_STALL_MS = 2000, OUT_RENEW_GAP_MS = 10000;
 const rxOutStalls = { count: 0, renewed: 0, longestMs: 0 };
 let rxOutRenewedAt = -Infinity;
+// Chrome can freeze a page that it takes for inactive (a minimized window, Memory Saver / Energy Saver; seen on the
+// owner's PC, 2026-12-27: 9 reconnects "after 4 s without audio" with the board and the network fine). Its timers
+// and stream reads stop, the queued audio plays out, then silence. The page's ticks come from a worker, so a gap of
+// PAGE_FROZEN_MS between them means the page itself stood still, not the network: counted apart, and the stream is
+// not taken for stalled (the reads go on with what waited in TCP; a stream the board ended reconnects as usual).
+const PAGE_FROZEN_MS = 2000;
+const rxFreezes = { count: 0, longestMs: 0 };
+let rxFrozenAt = 0, rxFreezeCountedAt = -Infinity;
+function rxFreezeCount(ms) {
+  rxFreezes.count++;
+  rxFreezes.longestMs = Math.max(rxFreezes.longestMs, ms);
+  rxFreezeCountedAt = performance.now();
+  console.warn('Audio: the browser froze this page for ' + (ms / 1000).toFixed(1) + ' s');
+}
+document.addEventListener('freeze', () => { rxFrozenAt = performance.now(); });
+document.addEventListener('resume', () => {
+  if (!rxFrozenAt) return;
+  const ms = performance.now() - rxFrozenAt;
+  rxFrozenAt = 0;
+  if (abort && performance.now() - rxFreezeCountedAt > 1000) rxFreezeCount(ms);   // not once more after the ticks
+});
 // Kept across the stream's reconnects: a context that stands still is the same one the next stream plays on
 const rxOutClock = { ctx: null, t: 0, wall: 0, still: 0, counted: false };
 // The statistics of the stream an automatic reconnect replaces: carried into the new one, so an hour on mobile data
@@ -422,10 +443,18 @@ async function start() {
   }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const myAbort = abort = new AbortController();
-  let lastData = performance.now(), playing = false;
+  let lastData = performance.now(), playing = false, lastTick = performance.now();
   const watchdog = pageInterval(() => {
     if (abort !== myAbort) { clearPageInterval(watchdog); return; }
     const now = performance.now();
+    const gap = now - lastTick;
+    lastTick = now;
+    if (gap > PAGE_FROZEN_MS) {   // the page stood still (see PAGE_FROZEN_MS), not the stream
+      if (now - rxFreezeCountedAt > gap) rxFreezeCount(gap);
+      lastData = now;
+      rxOutClock.ctx = null;      // measured again from here
+      return;
+    }
     if (now - lastData > STREAM_STALL_MS) {
       clearPageInterval(watchdog);
       rxReconnects.stalls++;
