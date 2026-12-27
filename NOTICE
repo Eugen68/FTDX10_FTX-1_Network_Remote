@@ -80,7 +80,8 @@ main/map.html contains coastline data derived from Natural Earth 50m land
 
 The CW decoder in main/index.html (the script "cw-worker-src") ports the signal processing,
 model input preparation and CTC decoding of DeepCW, and the browser downloads its models at
-run time (they are not included in this repository).
+run time (they are not included in this repository). Its Stream = Stitch ports PosteriorStitcher
+from deepcw-engine's examples/python/decode_morse.py (commit a0ec8524a6594ce563fe20bfad0f62eaf938e523).
 
   Projects  : https://github.com/e04/web-deep-cw-decoder
               https://github.com/e04/deepcw-engine (models, commit 79104fbe1ea0abd09eb27c6ebf9c6bab364d0d7f)

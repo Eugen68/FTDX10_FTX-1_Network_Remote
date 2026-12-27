@@ -1045,6 +1045,13 @@ listens: it never keys the radio and sends no CAT command.
 - **Stream**: how the text is confirmed (the same for MAIN and SUB, kept in this browser).
   - `Pauses` (default): every second the decoder re-decodes all the audio not confirmed yet (up to 30 s)
     and confirms the text at the gaps between words.
+  - `Stitch`: the way the DeepCW models' author decodes a stream (deepcw-engine's reference decoder), also used
+    by CWKey. Every second a window of at most 12 s (with 4 s already confirmed before it) is decoded; the
+    model's probabilities from all the windows that saw a moment are averaged, each window counting less near
+    its edges, and every character is confirmed about 2 s after it was sent, letter by letter. A pause of
+    about 2 s between two characters is a word space even when the model put none, and a pause of 3 s ends
+    the transmission: the next one starts a new line. On weak signals it made fewer errors than Pauses in
+    our tests (synthetic CW, -9 dB in 2.5 kHz, 28 WPM: 6 % against 13 %), for about 1.5 times the computing.
   - `Rapid` / `Normal` / `Precise`: overlapping windows. A fixed 12 s window is decoded every 2 / 4 / 8 s,
     each piece of audio only once. Where two windows overlap their characters are matched in time and the
     more confident copy is kept, so a character cut by the edge of one window is read from its neighbour.
@@ -1059,7 +1066,7 @@ listens: it never keys the radio and sends no CAT command.
     The grey text (the words not confirmed yet) is refreshed every 2 s, from just before the confirmed
     part to the end of the audio. The last word of a transmission is confirmed about 3 s after the signal stops.
     Changing between Rapid, Normal and Precise applies from the next window without losing text; changing
-    between Pauses and the windows confirms the pending text and starts afresh.
+    between Pauses, Stitch and the windows confirms the pending text and starts afresh.
 - **AUTO** (narrow model): follows the strongest CW tone between 300 and 1200 Hz and shows it next to the title.
   With AUTO off, the tone in **Hz** is decoded, normally the radio's CW pitch (700 Hz by default). Narrow the
   radio's filter around the station for the best copy.
