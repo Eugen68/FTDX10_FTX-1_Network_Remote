@@ -6,7 +6,7 @@
 const CW_SAMPLE_RATE = 9600;
 const CW_PREFS_KEY = 'ftx1.cw';
 const CW_MAX_TEXT = 6000;   // characters kept per panel
-const CW_STREAMS = { gap: 'Pauses', fast: 'Rapid', normal: 'Normal', precise: 'Precise' };
+const CW_STREAMS = { gap: 'Pauses', stitch: 'Stitch', fast: 'Rapid', normal: 'Normal', precise: 'Precise' };
 const cwSettings = { model: 'narrow', auto: true, pitch: 700, rig: true, stream: 'gap', repair: true, on: [false, false] };
 try {
   const saved = JSON.parse(localStorage.getItem(CW_PREFS_KEY) || '{}');
@@ -75,7 +75,8 @@ function cwOnMessage(m) {
     // After a QSY the worker first confirms the old station's last characters, then breaks the line: the
     // sender score starts at that break, so they do not count for the new station
     if (m.brk && c.qsyBreak) { c.qsyBreak = false; decResetCall(c.idx, done); }
-    if (m.commit) done += (done && !/\s$/.test(done) ? ' ' : '') + m.commit;
+    // join: Stitch confirms character by character, so a commit may continue the last word
+    if (m.commit) done += (done && !/\s$/.test(done) && !m.join ? ' ' : '') + m.commit;
     if (done.length > CW_MAX_TEXT) {
       const trimmed = done.length - CW_MAX_TEXT;
       done = done.slice(trimmed);
@@ -83,7 +84,7 @@ function cwOnMessage(m) {
     }
     c.raw = done;
     cwRender(c);
-    c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) ? ' ' : '') + m.pending : '';
+    c.pendingEl.textContent = m.pending ? (done && !/\s$/.test(done) && !m.pjoin ? ' ' : '') + m.pending : '';
     c.hz = m.hz || null;
     cwShowTone(c);
     cwShowInfo();
