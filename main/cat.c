@@ -801,10 +801,10 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
         return ctl && pl == 0;
     case CAT_TWO('K', 'P'):         // CW key pitch (read only), for network CAT clients
         return ctl && pl == 0;
-    case CAT_TWO('K', 'M'):         // FTDX10 keyer memory 1-5: read; write only for the web radio keyer
-        if (rig->rig != CAT_RIG_FTDX10 || p[0] < '1' || p[0] > '5') return false;
-        if (pl == 1) return ctl;
-        if (auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
+    case CAT_TWO('K', 'M'):         // keyer memory 1-5: read (FTDX10, FTX-1); write only for the FTDX10 web radio keyer
+        if (pl < 1 || p[0] < '1' || p[0] > '5') return false;
+        if (pl == 1) return ctl && (rig->rig == CAT_RIG_FTDX10 || rig->rig == CAT_RIG_FTX1);
+        if (rig->rig != CAT_RIG_FTDX10 || auth != CAT_AUTH_KEYER || !app_config_tx_enabled() || pl > CAT_KEYER_TEXT_MAX + 2) return false;
         for (size_t i = 1; i < pl; ++i) {
             if (p[i] < ' ' || p[i] > '~') return false;
         }
@@ -823,7 +823,8 @@ static bool cat_cmd_allowed(const char *c, size_t len, cat_auth_t auth)
     case CAT_TWO('E', 'N'):         // FTDX10: send RTTY message memory 1-5, only inside the web keyer's session
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && app_config_tx_enabled() &&
                atomic_load(&s_cw_session) && pl == 2 && p[0] == '0' && p[1] >= '1' && p[1] <= '5';
-    case CAT_TWO('K', 'S'):         // keyer speed 4-60 WPM, set by the web radio keyer
+    case CAT_TWO('K', 'S'):         // keyer speed: read; set 4-60 WPM only by the web radio keyer
+        if (pl == 0) return ctl;
         return auth == CAT_AUTH_KEYER && rig->rig == CAT_RIG_FTDX10 && pl == 3 && all_digits(p, 3) &&
                digits_value(p, 3) >= 4 && digits_value(p, 3) <= 60;
     case CAT_TWO('R', 'F'):         // roofing filter: read, or set P2 1 12 kHz, 2 3 kHz, 4 500 Hz, 5 300 Hz
@@ -1230,8 +1231,10 @@ static void update_poll_rejections(const char *cmd, query_result_t result, bool 
 }
 
 /** One outstanding read at a time; consume only its matching response or a rejection. */
+// client: a network CAT client's command (cat_passthrough / cat_net_read_send), logged as a command and not
+// counted against the board's own polls
 static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
-                                 unsigned wait_ms, bool keyed, cat_auth_t auth)
+                                 unsigned wait_ms, bool keyed, cat_auth_t auth, bool client)
 {
     taskENTER_CRITICAL(&s_query_mux);
     strlcpy(s_query.command, cmd, sizeof(s_query.command));
@@ -1240,7 +1243,7 @@ static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *o
     s_query.waiting = true;
     taskEXIT_CRITICAL(&s_query_mux);
     ulTaskNotifyTake(pdTRUE, 0);
-    const bool sent = cat_tx_kind(dev, cmd, auth == CAT_AUTH_PASSTHROUGH ? CAT_LOG_CMD : CAT_LOG_POLL, keyed, auth) == ESP_OK;
+    const bool sent = cat_tx_kind(dev, cmd, client ? CAT_LOG_CMD : CAT_LOG_POLL, keyed, auth) == ESP_OK;
     if (sent) {
         const int64_t deadline = esp_timer_get_time() + wait_ms * 1000LL;
         for (;;) {
@@ -1258,14 +1261,14 @@ static query_result_t query_auth(cdc_acm_dev_hdl_t dev, const char *cmd, char *o
     const bool transient = s_query.transition_reject;
     s_query.waiting = false;
     taskEXIT_CRITICAL(&s_query_mux);
-    if (auth != CAT_AUTH_PASSTHROUGH) update_poll_rejections(cmd, result, transient);
+    if (!client) update_poll_rejections(cmd, result, transient);
     return result;
 }
 
 static query_result_t query(cdc_acm_dev_hdl_t dev, const char *cmd, char *out, size_t out_size,
                             unsigned wait_ms, bool keyed)
 {
-    return query_auth(dev, cmd, out, out_size, wait_ms, keyed, CAT_AUTH_NONE);
+    return query_auth(dev, cmd, out, out_size, wait_ms, keyed, CAT_AUTH_NONE, false);
 }
 
 /* Yaesu CAT full access: send one command as is and keep what the radio answers (nothing for a write) */
@@ -1273,7 +1276,7 @@ static void run_passthrough(cdc_acm_dev_hdl_t dev, const cat_cmd_item_t *item)
 {
     char answer[RX_BUF_BYTES];
     const query_result_t result = query_auth(dev, item->cmd, answer, sizeof(answer), PASS_ANSWER_MS, false,
-                                             CAT_AUTH_PASSTHROUGH);
+                                             item->auth, true);
     taskENTER_CRITICAL(&s_pass_mux);
     if (s_pass.ticket == item->ticket) {
         s_pass.state = result == QUERY_FAILED ? -1 : 1;
@@ -3711,13 +3714,9 @@ int cat_rigctl_result(unsigned ticket)
     return (result >> 2) == ticket ? ((result & 3u) == 1u ? 1 : -1) : 0;
 }
 
-esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
+/** One network client command to the radio, its answer kept for cat_passthrough_result (already checked) */
+static esp_err_t pass_queue(const char *cmd, cat_auth_t auth, unsigned *ticket)
 {
-    const size_t len = cmd ? strlen(cmd) : 0;
-    if (!app_config_yaesu_full()) return ESP_ERR_NOT_SUPPORTED;
-    if (len >= sizeof(((cat_cmd_item_t *)0)->cmd) || !cat_cmds_allowed(cmd, 1, CAT_AUTH_PASSTHROUGH)) {
-        return ESP_ERR_INVALID_ARG;
-    }
     if (!s_cmd_queue || atomic_load(&s_link_starting) || s_disconnected || cat_tx_requested()) {
         return ESP_ERR_INVALID_STATE;
     }
@@ -3728,7 +3727,7 @@ esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
     s_pass.reply[0] = '\0';
     const unsigned t = s_pass.ticket;
     taskEXIT_CRITICAL(&s_pass_mux);
-    cat_cmd_item_t item = {.auth = CAT_AUTH_PASSTHROUGH, .ticket = t, .passthrough = true,
+    cat_cmd_item_t item = {.auth = auth, .ticket = t, .passthrough = true,
                            .session = atomic_load(&s_cat_session), .expires_us = esp_timer_get_time() + 2000000,
                            .rig = s_rig->rig};
     strlcpy(item.cmd, cmd, sizeof(item.cmd));
@@ -3736,6 +3735,31 @@ esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
     if (s_task) xTaskNotifyGive(s_task);
     *ticket = t;
     return ESP_OK;
+}
+
+esp_err_t cat_passthrough(const char *cmd, unsigned *ticket)
+{
+    const size_t len = cmd ? strlen(cmd) : 0;
+    if (!app_config_yaesu_full()) return ESP_ERR_NOT_SUPPORTED;
+    if (len >= sizeof(((cat_cmd_item_t *)0)->cmd) || !cat_cmds_allowed(cmd, 1, CAT_AUTH_PASSTHROUGH)) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    return pass_queue(cmd, CAT_AUTH_PASSTHROUGH, ticket);
+}
+
+bool cat_net_read(const char *cmd)
+{
+    // Owner, 2026-12-25: the keyer speed and the keyer memories, read by CW programs (e.g. CWKey / HfSunSdr)
+    const bool ks = cmd && !strcmp(cmd, "KS;");
+    const bool km = cmd && strlen(cmd) == 4 && cmd[0] == 'K' && cmd[1] == 'M' && cmd[2] >= '1' && cmd[2] <= '5' &&
+                    cmd[3] == ';';
+    return (ks || km) && cat_cmds_allowed(cmd, 1, CAT_AUTH_NONE);
+}
+
+esp_err_t cat_net_read_send(const char *cmd, unsigned *ticket)
+{
+    if (!cat_net_read(cmd)) return ESP_ERR_INVALID_ARG;
+    return pass_queue(cmd, CAT_AUTH_NONE, ticket);
 }
 
 int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
