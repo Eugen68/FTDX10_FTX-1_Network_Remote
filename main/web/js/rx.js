@@ -353,6 +353,14 @@ async function rxPlayerStart(c, ch) {
 // second, and ends a stream whose link stays stuck for 4 s (STREAM_STUCK_END_US).
 const STREAM_STALL_MS = 4000;
 const rxReconnects = { count: 0, stalls: 0 };   // since the page was opened (Settings → Audio statistics)
+// The device's audio output can stand still while the stream goes on (seen on a Windows PC, 2026-12-27: the context's
+// clock stopped for minutes, -36000 ppm, nothing heard, the board and the network fine). Its clock not moving for
+// OUT_STALL_MS while audio arrives: resume it, and if it stays still, a new context (the stream reconnects into it).
+const OUT_STALL_MS = 2000, OUT_RENEW_GAP_MS = 10000;
+const rxOutStalls = { count: 0, renewed: 0, longestMs: 0 };
+let rxOutRenewedAt = -Infinity;
+// Kept across the stream's reconnects: a context that stands still is the same one the next stream plays on
+const rxOutClock = { ctx: null, t: 0, wall: 0, still: 0, counted: false };
 // The statistics of the stream an automatic reconnect replaces: carried into the new one, so an hour on mobile data
 // with one reconnect still shows the whole hour. Play / stop and a settings change start them again.
 let rxDiagCarry = null;
@@ -414,15 +422,46 @@ async function start() {
   }
   if (reconnectTimer) { clearTimeout(reconnectTimer); reconnectTimer = null; }
   const myAbort = abort = new AbortController();
-  let lastData = performance.now();
+  let lastData = performance.now(), playing = false;
   const watchdog = pageInterval(() => {
     if (abort !== myAbort) { clearPageInterval(watchdog); return; }
-    if (performance.now() - lastData > STREAM_STALL_MS) {
+    const now = performance.now();
+    if (now - lastData > STREAM_STALL_MS) {
       clearPageInterval(watchdog);
       rxReconnects.stalls++;
       console.warn('Audio stream: no data for ' + STREAM_STALL_MS / 1000 + ' s, reconnecting');
       myAbort.abort();
+      return;
     }
+    if (!ctx || ctx.state === 'closed' || !playing) return;   // not playing yet
+    if (rxOutClock.ctx !== ctx) { Object.assign(rxOutClock, { ctx, t: ctx.currentTime, wall: now, still: 0, counted: false }); return; }
+    const moved = (ctx.currentTime - rxOutClock.t) * 1000 / Math.max(1, now - rxOutClock.wall);
+    if (moved > 0.25) {
+      if (rxOutClock.still) rxOutStalls.longestMs = Math.max(rxOutStalls.longestMs, now - rxOutClock.still);
+      rxOutClock.still = 0;
+      rxOutClock.counted = false;
+    } else if (!rxOutClock.still) {
+      rxOutClock.still = rxOutClock.wall;
+      if (ctx.state === 'suspended') ctx.resume().catch(() => {});
+    } else {
+      rxOutStalls.longestMs = Math.max(rxOutStalls.longestMs, now - rxOutClock.still);
+      if (now - rxOutClock.still > OUT_STALL_MS && !rxOutClock.counted) {
+        rxOutClock.counted = true;
+        rxOutStalls.count++;
+        ctx.resume().catch(() => {});
+        if (now - rxOutRenewedAt > OUT_RENEW_GAP_MS) {   // not over and over while the device stays gone
+          rxOutRenewedAt = now;
+          rxOutStalls.renewed++;
+          console.warn('Audio output: its clock stood still for ' + OUT_STALL_MS / 1000 + ' s, opening it again');
+          ctx.playbackStalled = true;                   // start() makes a new context for the next stream
+          clearPageInterval(watchdog);
+          myAbort.abort();
+          return;
+        }
+      }
+    }
+    rxOutClock.t = ctx.currentTime;
+    rxOutClock.wall = now;
   }, 500);
   btnPlay.textContent = streamBusy ? 'TAKE AUDIO' : 'PLAY OFF';
   btnPlay.classList.add('running');
@@ -453,7 +492,8 @@ async function start() {
     document.getElementById('scopeRateText').textContent = (rate / 1000).toFixed(1) + ' kHz ' + ch + 'ch ' +
       (adpcm ? 'ADPCM' : (width * 8) + 'bit');
 
-    if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId())) {
+    if (ctx && ctx.state !== 'closed' && (ctx.sampleRate !== rate || (ctx.playbackOut || '') !== chosenOutputId() ||
+                ctx.playbackStalled)) {
       ctx.close();          // the scope and the decoders assume the context runs at the stream's rate;
       ctx = null;           // a new output needs a context made for it (see newPlaybackContext)
     }
@@ -571,7 +611,7 @@ async function start() {
 
       const d = decode(pending, ch, width);
       pending = pending.slice(d.used);
-      if (!rxT0) { rxT0 = tGot; rxCtx0 = ctx.currentTime; } else rxFrames += d.frames;
+      if (!rxT0) { rxT0 = tGot; rxCtx0 = ctx.currentTime; playing = true; } else rxFrames += d.frames;
       if (tGot - rxT0 > 5000) {
         const wall = (tGot - rxT0) / 1000;
         diag.hz = Math.round(rxFrames / wall);                                     // stream rate as received
