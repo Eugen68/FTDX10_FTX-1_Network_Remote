@@ -1391,7 +1391,10 @@ int main(void) {
     CHECK(ok("SS04;") && ok("SS04+20.0;") && ok("SS04-30.0;") && ok("SS04+00.5;") && !ok("SS04+30.5;") &&
           !ok("SS04+20.3;") && !ok("SS04 20.0;") && !ok("SS04+2.00;") && !ok("SS14+20.0;"), "FTDX10 scope LEVEL");
     use("0840");
-    CHECK(!ok("SS0560000;"), "FTX-1: no scope span command here");
+    // The FTX-1 has the same SS (its CAT manual, 2025): SPAN 2-9 (5 kHz - 1 MHz) and LEVEL, nothing else
+    CHECK(ok("SS0560000;") && ok("SS0520000;") && ok("SS0590000;") && !ok("SS0500000;") && !ok("SS0510000;"),
+          "FTX-1 scope span 2-9");
+    CHECK(ok("SS04;") && ok("SS04-30.0;") && !ok("SS0630000;") && !ok("SS05;"), "FTX-1 scope LEVEL, other items refused");
 
     tx_enabled = true;
     use("0840");
