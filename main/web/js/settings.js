@@ -121,6 +121,14 @@ function audioDiagRows(d, b) {
     if (typeof rxReconnects === 'object' && rxReconnects.count) {
       rows.push(['Reconnects', `${rxReconnects.count}, ${rxReconnects.stalls} after ${STREAM_STALL_MS / 1000} s without audio`]);
     }
+    if (typeof rxFreezes === 'object' && rxFreezes.count) {
+      rows.push(['Page frozen by the browser', `${rxFreezes.count}, longest ${(rxFreezes.longestMs / 1000).toFixed(1)} s ` +
+        '(Chrome: Settings → Performance, keep this site always active)']);
+    }
+    if (typeof rxOutStalls === 'object' && rxOutStalls.count) {
+      rows.push(['Audio output stalls', `${rxOutStalls.count} (this device's output stood still), longest ` +
+        `${(rxOutStalls.longestMs / 1000).toFixed(1)} s, reopened ${rxOutStalls.renewed}×`]);
+    }
     if (typeof rxDiagSession === 'object' && rxDiagSession.reloads) {
       rows.push(['Page reloads', `${rxDiagSession.reloads} (the browser closed the page, e.g. with the screen off)`]);
     }

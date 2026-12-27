@@ -797,6 +797,9 @@ How the board answers:
   radio's exact format (`IF;` is 28 bytes on the FTDX10 and 30 on the FTX-1). They add no traffic
   on the radio's CAT port. The CW pitch (`KP;`) is read by the board every 5 s anyway (the page's CW
   decoder uses it, see RIG), whether the server is enabled or not. Unknown reads get `?;`, as from the radio.
+- The keyer speed (`KS;`) and the keyer memories (`KM1;` to `KM5;`, FTDX10 and FTX-1) are read from the radio when
+  a program asks (CW programs show them), one at a time, and the radio's answer is passed back. Only these reads:
+  setting the speed or a memory (`KS020;`, `KM1…;`) and playing a memory (`KY`) stay refused without full access.
 - OmniRig's FTDX10 profile polls `VS;`, `FT;`, `TX;`, `MD0;`, `IF;`, `FA;`, `FB;` and `KP;` in
   every cycle. A wrong reply length there makes OmniRig (and CW Skimmer) flip between on-line
   and off-line.
@@ -825,6 +828,9 @@ program that keyed the radio disconnects. While the web TX panel itself transmit
 (except `TX0;`). Commands go to the radio one at a time; a command the radio does not answer within 250 ms
 counts as a write (no reply). They show in the page's CAT LOG. Use it only with the allowed client IPv4 set
 (`i`) on a trusted network.
+A keyer memory write (`KMn<text>};` for CW, `EM0n<text>;` for RTTY, up to the radio's 50 characters) reaches the
+radio exactly as the program sent it, spaces and letter case of the text included; elsewhere spaces and line
+breaks typed in a terminal are dropped and commands go in upper case. `KY6;` … `KYA;` and `EN0n;` go unchanged.
 
 HTTPS `/status` reports the server under `yaesu_cat`: clients, commands, writes, rejections and
 the latest rejected command. Use **g** in the serial menu to trace every command and reply.
@@ -1266,7 +1272,7 @@ Every command to the radio passes the allow-list in [`main/cat.c`](main/cat.c).
 - **STEP** (each receiver) goes back to the mode's default on every mode change, on the page or on the radio:
   CW 10 Hz, SSB and DATA 100 Hz, AM 1 kHz, FM 12.5 kHz. A step chosen by hand holds until the mode changes.
 - **ZIN**, next to STEP on each receiver, sends CW AUTO ZERO IN (`ZI0;` MAIN, `ZI1;` SUB): the radio tunes that receiver onto the CW signal, as its own ZIN key does. It is enabled only while that receiver is in CW (CW-U / CW-L). The FTDX10 has one receiver, so only `ZI0;` is allowed there, whichever VFO is active. ZI is set only and cannot key the radio.
-  For `SS` only the FTDX10's scope SPAN (`SS05` + 0–9 + `0000`) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
+  For `SS` only the scope SPAN (`SS05` + 0–9 + `0000` on the FTDX10, 2–9 on the FTX-1) and LEVEL (`SS04`, read or −30.0 … +30.0 in 0.5 dB steps) items are allowed. For `EX` only the write that sets the DATA-mode audio output level to 100 is allowed (`EX010411` on the FTX-1, `EX010413` on the FTDX10); the other `EX` commands are reads of a fixed list of menus (modulation sources, RTTY MARK FREQUENCY and POLARITY-RX).
   Supported radios also allow modulation menu queries and transmit VFO status (`FT;`). NET rigctl can set the active VFO, transmit VFO selection and filter width through radio-specific allow-listed commands. The page's **SPLIT** button selects the transmit VFO the same way (`FT1;`/`FT0;` on the FTX-1, `FT3;`/`FT2;` on the FTDX10); `FT;` is read every 500 ms so the button also follows the radio's own SPLIT key. These commands cannot key the radio. `TX;` reads TX status. Keying with `TX1;` requires a supported radio, the TX setting and a configured TX password. The allow-list always permits `TX0;` to release PTT.
   The ordinary CAT endpoint has no PTT operation.
 - **CAT console** (off by default: enable it with **k** in the serial menu, then save with 6). The CAT LOG
@@ -1864,6 +1870,17 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   on a phone may close the page while the screen is off and load it again when the screen comes on: the
   statistics of the stream that was playing are kept in that tab, the first Play after the reload goes on with
   them (within an hour), and a **Page reloads** row counts these reloads.
+- The device's own audio output can stand still while the stream goes on (seen on a Windows PC: nothing heard for
+  minutes, the board and the network fine, **This device's audio clock** far off, e.g. −36000 ppm). When the page's
+  audio clock does not move for 2 s while audio arrives, the page resumes it and, if it stays still, opens the
+  output again (a new audio context; the stream reconnects into it, at most once every 10 s). Settings → Audio then
+  shows an **Audio output stalls** row: how many, the longest, and how many times the output was opened again.
+- Chrome can freeze a page it takes for inactive (a minimized window, Memory Saver / Energy Saver), most of all
+  while the radio is quiet: the page then plays out what it had and goes silent until Chrome lets it run again. The
+  page notices it (its ticks come from a worker; a gap of more than 2 s means the page stood still) and does not take
+  it for a network stall: Settings → Audio shows a **Page frozen by the browser** row (how many, the longest). To
+  avoid it, in Chrome open **Settings → Performance** and add the board (e.g. `ftdx10-remote.local`) to the sites
+  that are always kept active, or turn Memory Saver / Energy Saver off.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).

@@ -621,6 +621,12 @@ static void test_keyer_allow_list(void)
           cat_cmds_allowed("KS060;", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KS22;", 1, CAT_AUTH_KEYER),
           "keyer speed 4-60 for the radio keyer");
     CHECK(!cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER), "KY only inside the CW session");
+    // Network CAT clients without full access (owner 2026-12-25): the keyer speed and memories, read only
+    CHECK(cat_cmds_allowed("KS;", 1, CAT_AUTH_NONE) && cat_net_read("KS;") && cat_net_read("KM1;") &&
+          cat_net_read("KM5;"), "KS; and KM1; to KM5; reads for network clients");
+    CHECK(!cat_net_read("KM6;") && !cat_net_read("KM;") && !cat_net_read("KS022;") && !cat_net_read("KM1CQ};") &&
+          !cat_net_read("KY6;") && !cat_net_read("TX1;") && !cat_net_read("KS;KM1;") && !cat_net_read("ks;") &&
+          !cat_net_read(NULL), "nothing else: no keyer writes, no KY, no TX");
     atomic_store(&s_cw_session, true);
     CHECK(cat_cmds_allowed("KY6;", 1, CAT_AUTH_KEYER) && cat_cmds_allowed("KYA;", 1, CAT_AUTH_KEYER) &&
           !cat_cmds_allowed("KY6;", 1, CAT_AUTH_NONE) && !cat_cmds_allowed("KY1;", 1, CAT_AUTH_KEYER) &&
@@ -651,6 +657,8 @@ static void test_keyer_allow_list(void)
     CHECK(!cat_cmds_allowed("KM5CQ};", 1, CAT_AUTH_KEYER) && !cat_cmds_allowed("KY05;", 1, CAT_AUTH_KEYER),
           "FTX-1: no radio keyer with TX disabled");
     tx_enabled = true;
+    // The KS and KM reads for network clients (Yaesu CAT)
+    CHECK(cat_net_read("KS;") && cat_net_read("KM1;") && cat_net_read("KM5;"), "FTX-1: KS and KM reads");
     // The CAT task's side: memory read once, then KS, KM and KY; its message put back after the session
     use("0761");
     memset(&s_keyer_mem, 0, sizeof(s_keyer_mem));
@@ -1405,7 +1413,10 @@ int main(void) {
     CHECK(ok("SS04;") && ok("SS04+20.0;") && ok("SS04-30.0;") && ok("SS04+00.5;") && !ok("SS04+30.5;") &&
           !ok("SS04+20.3;") && !ok("SS04 20.0;") && !ok("SS04+2.00;") && !ok("SS14+20.0;"), "FTDX10 scope LEVEL");
     use("0840");
-    CHECK(!ok("SS0560000;"), "FTX-1: no scope span command here");
+    // The FTX-1 has the same SS (its CAT manual, 2025): SPAN 2-9 (5 kHz - 1 MHz) and LEVEL, nothing else
+    CHECK(ok("SS0560000;") && ok("SS0520000;") && ok("SS0590000;") && !ok("SS0500000;") && !ok("SS0510000;"),
+          "FTX-1 scope span 2-9");
+    CHECK(ok("SS04;") && ok("SS04-30.0;") && !ok("SS0630000;") && !ok("SS05;"), "FTX-1 scope LEVEL, other items refused");
 
     tx_enabled = true;
     use("0840");
@@ -2238,9 +2249,12 @@ int main(void) {
           "full access off: passthrough refused");
     yaesu_full = true;
     CHECK(cat_cmds_allowed("TX1;", 1, CAT_AUTH_PASSTHROUGH) && cat_cmds_allowed("EX0104161;", 1, CAT_AUTH_PASSTHROUGH) &&
-          cat_cmds_allowed("MW00001014074000+000000210000000;", 1, CAT_AUTH_PASSTHROUGH) == false &&
           cat_cmds_allowed("MW0001014074000+00000021000000;", 1, CAT_AUTH_PASSTHROUGH),
-          "full access: any well-formed command up to 31 bytes");
+          "full access: any well-formed command");
+    // Up to 55 bytes: a keyer memory write with 50 characters, its spaces kept (owner, 2026-12-25)
+    CHECK(cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 123456789};", 1, CAT_AUTH_PASSTHROUGH) &&
+          !cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 1234567890};", 1, CAT_AUTH_PASSTHROUGH),
+          "full access: up to 55 bytes (a 50-character keyer memory write)");
     CHECK(!cat_cmds_allowed("tx1;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("TX1", 1, CAT_AUTH_PASSTHROUGH) &&
           !cat_cmds_allowed("TX1;TX0;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("T\x01;", 1, CAT_AUTH_PASSTHROUGH),
           "full access: malformed commands still refused");

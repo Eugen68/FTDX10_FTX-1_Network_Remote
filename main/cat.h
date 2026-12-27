@@ -271,6 +271,13 @@ esp_err_t cat_send_console(const char *line, char *why, size_t why_size);
  * is off. Refused while this board itself transmits (the web TX panel), except TX0.
  */
 esp_err_t cat_passthrough(const char *cmd, unsigned *ticket);
+/**
+ * @brief Reads a network CAT client may send to the radio without full access (owner, 2026-12-25): "KS;" (keyer
+ * speed) and "KM1;" to "KM5;" (keyer memories, FTDX10 and FTX-1), both on the allow-list; never a write, never TX.
+ */
+bool cat_net_read(const char *cmd);
+/** Send one cat_net_read() command; the answer is collected with cat_passthrough_result(), as for full access */
+esp_err_t cat_net_read_send(const char *cmd, unsigned *ticket);
 /** 0 still waiting, 1 done (reply: the radio's answer, empty for a write, "?;" if refused), -1 not sent */
 int cat_passthrough_result(unsigned ticket, char *reply, size_t size);
 
