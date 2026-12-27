@@ -1868,6 +1868,17 @@ In Chrome and Edge the page's audio is opened on the chosen **Audio out** device
   on a phone may close the page while the screen is off and load it again when the screen comes on: the
   statistics of the stream that was playing are kept in that tab, the first Play after the reload goes on with
   them (within an hour), and a **Page reloads** row counts these reloads.
+- The device's own audio output can stand still while the stream goes on (seen on a Windows PC: nothing heard for
+  minutes, the board and the network fine, **This device's audio clock** far off, e.g. −36000 ppm). When the page's
+  audio clock does not move for 2 s while audio arrives, the page resumes it and, if it stays still, opens the
+  output again (a new audio context; the stream reconnects into it, at most once every 10 s). Settings → Audio then
+  shows an **Audio output stalls** row: how many, the longest, and how many times the output was opened again.
+- Chrome can freeze a page it takes for inactive (a minimized window, Memory Saver / Energy Saver), most of all
+  while the radio is quiet: the page then plays out what it had and goes silent until Chrome lets it run again. The
+  page notices it (its ticks come from a worker; a gap of more than 2 s means the page stood still) and does not take
+  it for a network stall: Settings → Audio shows a **Page frozen by the browser** row (how many, the longest). To
+  avoid it, in Chrome open **Settings → Performance** and add the board (e.g. `ftdx10-remote.local`) to the sites
+  that are always kept active, or turn Memory Saver / Energy Saver off.
 - The page and the FT8 map are sent gzipped (about 129 KB and 87 KB instead of 465 KB and 243 KB). The browser
   keeps a copy and asks the board each time; while the firmware is the same, the board answers "304 Not
   Modified" and nothing is downloaded. After a firmware update the new page loads on its own (no Ctrl+F5).
