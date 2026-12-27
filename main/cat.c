@@ -226,7 +226,7 @@ static char s_po_console[64];                            // a console line waiti
 static volatile int64_t s_po_hold_until;
 
 typedef struct {
-    char cmd[32];
+    char cmd[56];         // Yaesu CAT full access: up to a keyer memory write, KMn + 50 characters + "};"
     cat_auth_t auth;
     unsigned ticket;
     unsigned session;
@@ -383,7 +383,7 @@ static bool s_rx_after_em;             // the last packet was an EM answer ended
 static portMUX_TYPE s_query_mux = portMUX_INITIALIZER_UNLOCKED;
 typedef enum { QUERY_TIMEOUT, QUERY_ANSWER, QUERY_REJECTED, QUERY_FAILED } query_result_t;
 static struct {
-    char command[33];
+    char command[56];          // up to a Yaesu CAT full-access keyer memory write (CAT_PASS_CMD_MAX + 1)
     char answer[RX_BUF_BYTES];
     query_result_t result;
     bool waiting;
@@ -654,7 +654,7 @@ static bool cat_usb_ready(void)
 #define CAT_CMD_MAX_BYTES   12      // longest allowed command: "FA" + 9 digits + ";"
 #define CAT_KM_MAX_BYTES    (4 + CAT_KEYER_TEXT_MAX + 1)   // radio keyer memory: "KM" n, 50 characters, "}", ";"
 #define CAT_TX_MAX_CMDS     16      // commands in one internal batch
-#define CAT_PASS_CMD_MAX    31      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
+#define CAT_PASS_CMD_MAX    55      // Yaesu CAT full access: longest command with its ';' (fits cat_cmd_item_t)
 #define PASS_ANSWER_MS      250     // a command that answers nothing in this time was a write
 #define USB_OUT_LEVEL_MAX   100U    // P4 of the EX item = 000 - 100
 // Audio level sent to the PC, applied whenever a receiver is in DATA-USB. 100 gives the FT8 decoder the

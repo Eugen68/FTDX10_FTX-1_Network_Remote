@@ -15,8 +15,18 @@
 #include <stdint.h>
 #include "cat.h"
 
-#define YAESU_CAT_CMD_MAX   32   // longest command accepted, without the ';'
+#define YAESU_CAT_CMD_MAX   54   // longest command accepted, without the ';': KMn + 50 characters + '}' (keyer text)
 #define YAESU_CAT_REPLY_MAX 48   // longest reply (IF / OI on the FTX-1 is 30 bytes)
+
+/**
+ * One command from a client's bytes in[0..len) (without its ';'), into out (YAESU_CAT_CMD_MAX + 1 bytes).
+ * Control and non-printable bytes are dropped, and so are spaces (typed in a terminal), except inside the text of
+ * a keyer memory write (KM, and EM for RTTY: owner 2026-12-25, the text must reach the radio as sent). Returns
+ * the length, or YAESU_CAT_CMD_MAX + 1 when it is longer.
+ */
+size_t yaesu_cat_extract(const char *in, size_t len, char *out);
+/** The command as it goes to the radio with its ';': upper case, except the text of a KM / EM write */
+void yaesu_cat_radio_form(const char *cmd, char *out, size_t out_size);
 
 typedef enum {
     YAESU_SET_FREQ,        // value: Hz

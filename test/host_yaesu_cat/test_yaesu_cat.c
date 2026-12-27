@@ -210,8 +210,50 @@ static void test_offline(void)
     assert(r.length == 0);
 }
 
+#define CHECK(cond, ...) assert(cond)
+
+static void test_extract(void)
+{
+    // Owner, 2026-12-25: a keyer memory's text reaches the radio as the program sent it, spaces included
+    char out[YAESU_CAT_CMD_MAX + 1], radio[YAESU_CAT_CMD_MAX + 2];
+    const char *km = "KM1CQ CQ DE YO9VA K}";
+    CHECK(yaesu_cat_extract(km, strlen(km), out) == strlen(km) && !strcmp(out, km), "KM text keeps its spaces");
+    yaesu_cat_radio_form(out, radio, sizeof radio);
+    CHECK(!strcmp(radio, "KM1CQ CQ DE YO9VA K};"), "sent as it is, with its ';'");
+    const char *lower = "km2tu 5nn}";
+    yaesu_cat_extract(lower, strlen(lower), out);
+    yaesu_cat_radio_form(out, radio, sizeof radio);
+    CHECK(!strcmp(radio, "KM2tu 5nn};"), "only KMn upper case, the text as sent");
+    const char *em = "EM01RYRY CQ TEST}";
+    yaesu_cat_extract(em, strlen(em), out);
+    CHECK(!strcmp(out, em), "RTTY EM text keeps its spaces");
+    const char *lead = "\r\n K M1 HI";
+    yaesu_cat_extract(lead, strlen(lead), out);
+    CHECK(!strcmp(out, "KM1 HI"), "line breaks and spaces before the text dropped: %s", out);
+    // Other commands: spaces and line breaks typed in a terminal are dropped, as before
+    const char *fa = " FA 014 074 000\r\n";
+    yaesu_cat_extract(fa, strlen(fa), out);
+    yaesu_cat_radio_form(out, radio, sizeof radio);
+    CHECK(!strcmp(out, "FA014074000") && !strcmp(radio, "FA014074000;"), "FA without spaces");
+    const char *md = "md0c";
+    yaesu_cat_extract(md, strlen(md), out);
+    yaesu_cat_radio_form(out, radio, sizeof radio);
+    CHECK(!strcmp(radio, "MD0C;"), "other commands upper case");
+    yaesu_cat_extract("KY6", 3, out);
+    yaesu_cat_radio_form(out, radio, sizeof radio);
+    CHECK(!strcmp(radio, "KY6;"), "KY unchanged");
+    // The longest keyer write fits: KMn + 50 characters + '}'
+    char longest[64];
+    snprintf(longest, sizeof longest, "KM5%.*s}", 50, "CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 12345678901234");
+    CHECK(yaesu_cat_extract(longest, strlen(longest), out) == 54 && !strcmp(out, longest), "54 characters fit");
+    char too_long[72];
+    snprintf(too_long, sizeof too_long, "%s}", longest);
+    CHECK(yaesu_cat_extract(too_long, strlen(too_long), out) == YAESU_CAT_CMD_MAX + 1, "longer is refused");
+}
+
 int main(void)
 {
+    test_extract();
     test_reads();
     test_writes();
     test_auto_information();
