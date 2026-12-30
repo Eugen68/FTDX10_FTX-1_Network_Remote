@@ -838,6 +838,30 @@ the latest rejected command. Use **g** in the serial menu to trace every command
 Like NET rigctl, this is plain TCP with no password: use it only on a trusted local network or
 over a VPN.
 
+### WSJT-X / JTDX over Wi-Fi with TCI (receive only)
+
+The board can also be a TCI 2.1 server (Expert Electronics' Transceiver Control Interface, a WebSocket). A
+program that speaks TCI, such as JTDX, WSJT-X Improved or MSHV, then gets the radio's frequency, mode, split and S
+meter **and its receive audio** over the network, with no virtual audio cable or COM port. The page keeps playing
+at the same time: the board reads the radio's audio once into a ring in PSRAM, and the page and up to two TCI
+programs each take it from there.
+
+- **Off by default.** Serial menu `x`: `ON`, `OFF`, `RO` (read-only: the program only reads the radio), `RW`, or a
+  TCP port, which also turns it on (40001 by default). Restart to apply.
+- Only the allowed client IPv4 of NET rigctl (menu `i`) may connect; with none set, any address on the LAN. Keep
+  the port off the public Internet: the protocol has no password.
+- **Receive only.** The board tells the program `TX_ENABLE:0,false`. TRX, TUNE and DRIVE are answered with the
+  radio's state and never key it; TX audio from the program is read and dropped. Transmit from the page as usual.
+- Frequency, mode, split and AF gain sets go through the board's CAT allow-list, like every other CAT path.
+- Audio: 8, 12, 24 or 48 kHz, int16 / int24 / int32 / float32, mono or stereo, as the program asks. The radio's
+  48 kHz is filtered and decimated on the board. A program more than 0.5 s behind skips to the newest audio. A
+  48 kHz float32 stereo stream is about 3 Mbit/s: 12 kHz mono int16 (what WSJT-X needs) is about 0.2 Mbit/s.
+- While the radio transmits through USB audio, RX audio pauses and no blocks are sent.
+- `/status` shows `tci`: clients, audio clients, blocks sent, skips and stalls.
+
+In JTDX / WSJT-X Improved: Settings → Radio → Rig `TCI Client RX1`, Network Server `<board IP>:40001`; Audio
+input `TCI audio`. PTT method CAT there would not key the radio: for FT8 transmit use the page.
+
 ## The FTDX10's own scope from the ACC socket
 
 With an FTDX10, the page can show the radio's own spectrum and waterfall (up to a 1 MHz span) instead of the audio
@@ -1794,7 +1818,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 ## Limitations
 
 - Only one web page can receive the stream at a time. The board reads the radio's receive audio all the time into
-  a 1.5 s ring in PSRAM, and the web stream takes it from there, so other listeners (TCI, planned) can share it.
+  a 1.5 s ring in PSRAM, and the web stream takes it from there, so TCI programs can listen at the same time.
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.

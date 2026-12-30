@@ -27,6 +27,8 @@ esp_err_t rx_hub_start(void);
 
 /** Start reading at the live audio; the calling task is woken when audio arrives. */
 esp_err_t rx_hub_open(rx_hub_reader_t *rd);
+/** The same for a reader that only polls (rx_hub_read with timeout 0): its task is never notified */
+void rx_hub_open_poll(rx_hub_reader_t *rd);
 void rx_hub_close(rx_hub_reader_t *rd);
 
 /** Whole frames into buf, waiting up to `timeout` for some. ESP_OK, ESP_ERR_TIMEOUT (nothing yet),

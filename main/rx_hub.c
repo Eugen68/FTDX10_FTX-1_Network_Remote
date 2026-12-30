@@ -121,6 +121,15 @@ esp_err_t rx_hub_open(rx_hub_reader_t *rd)
     return rd->slot >= 0 ? ESP_OK : ESP_ERR_NO_MEM;
 }
 
+void rx_hub_open_poll(rx_hub_reader_t *rd)
+{
+    rd->slot = -1;
+    rd->lost_bytes = 0;
+    rd->bound = atomic_load(&s_ready);
+    rd->epoch = atomic_load(&s_epoch);
+    rd->pos = rd->bound ? rx_ring_head(&s_ring) : 0;
+}
+
 void rx_hub_close(rx_hub_reader_t *rd)
 {
     if (rd->slot < 0) return;

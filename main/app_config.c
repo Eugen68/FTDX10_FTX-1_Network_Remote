@@ -45,6 +45,7 @@ esp_err_t app_config_load(app_config_t *cfg)
     cfg->yaesu_port = YAESU_CAT_DEFAULT_PORT;
     cfg->log_udp_port = LOG_UDP_DEFAULT_PORT;
     cfg->acc_web_port = ACC_WEB_DEFAULT_PORT;
+    cfg->tci_port = TCI_DEFAULT_TCP_PORT;
     cfg->com_cat_baud = COM_CAT_DEFAULT_BAUD;
     cfg->tx_max_seconds = TX_DEFAULT_SECONDS;
     cfg->swr_max = TX_SWR_DEFAULT;
@@ -131,6 +132,13 @@ esp_err_t app_config_load(app_config_t *cfg)
         cfg->acc_web_enabled = acc_web != 0;
         nvs_get_u16(handle, "accweb_port", &cfg->acc_web_port);
         if (!cfg->acc_web_port) cfg->acc_web_port = ACC_WEB_DEFAULT_PORT;
+        uint8_t tci_on = 0, tci_ro = 0;   // absent keys: off
+        nvs_get_u8(handle, "tci_on", &tci_on);
+        nvs_get_u8(handle, "tci_ro", &tci_ro);
+        cfg->tci_enabled = tci_on != 0;
+        cfg->tci_read_only = tci_ro != 0;
+        nvs_get_u16(handle, "tci_port", &cfg->tci_port);
+        if (!cfg->tci_port) cfg->tci_port = TCI_DEFAULT_TCP_PORT;
         size_t udp_ip_size = sizeof(cfg->log_udp_ip);   // absent or unreadable key: off
         if (nvs_get_str(handle, "log_udp_ip", cfg->log_udp_ip, &udp_ip_size) != ESP_OK) cfg->log_udp_ip[0] = '\0';
         nvs_get_u16(handle, "log_udp_port", &cfg->log_udp_port);
@@ -193,6 +201,9 @@ esp_err_t app_config_save(const app_config_t *cfg)
     if (err == ESP_OK) err = nvs_set_u32(handle, "com_cat_baud", cfg->com_cat_baud);
     if (err == ESP_OK) err = nvs_set_u8(handle, "accweb_on", cfg->acc_web_enabled);
     if (err == ESP_OK) err = nvs_set_u16(handle, "accweb_port", cfg->acc_web_port);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tci_on", cfg->tci_enabled);
+    if (err == ESP_OK) err = nvs_set_u8(handle, "tci_ro", cfg->tci_read_only);
+    if (err == ESP_OK) err = nvs_set_u16(handle, "tci_port", cfg->tci_port);
     if (err == ESP_OK) err = nvs_set_str(handle, "log_udp_ip", cfg->log_udp_ip);
     if (err == ESP_OK) err = nvs_set_u16(handle, "log_udp_port", cfg->log_udp_port);
 
