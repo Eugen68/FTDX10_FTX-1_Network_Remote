@@ -469,7 +469,10 @@ static void serve(int listener, bool restricted, uint32_t allowed, int com_fd)
                 }
                 if (c->output_len > c->output_sent) FD_SET(c->fd, &writes);
             }
-            FD_SET(c->fd, &reads);
+            // A full input buffer (commands waiting behind a full-access command) is not read: recv() with no
+            // room returns 0, which looked like the client hanging up and closed a client that only sent fast.
+            // TCP holds the rest until finish_passthrough() has made room.
+            if (c->input_len < sizeof(c->input)) FD_SET(c->fd, &reads);
             if (c->fd > max_fd) max_fd = c->fd;
         }
         struct timeval timeout = {.tv_sec = 0, .tv_usec = POLL_US};
