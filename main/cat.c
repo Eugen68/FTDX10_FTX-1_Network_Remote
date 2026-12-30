@@ -180,14 +180,41 @@ static int64_t s_last_set_notch_us[2];       // [MAIN, SUB]: last local BP write
 static int64_t s_last_set_main_vol_us;
 static int64_t s_last_set_sub_vol_us;
 static atomic_uint s_rigctl_results[2];  // one completion slot per TCP client
-// Yaesu CAT full access: one command at a time goes to the radio as is; its answer waits here for the server
+// Yaesu CAT full access and the network keyer reads: each client's command goes to the radio as is; its answer
+// waits here for the server, in the slot of its ticket. One slot for all made a second client's command (two
+// TCP clients, the COM port, the server's own TX0) take over the first one's wait, which then got "?;".
+// Each source waits for one answer at a time (2 TCP clients, the COM port, the server's TX0) and the command queue
+// is first in, first out: a waiting ticket sees at most 3 newer ones before its answer. 6 leave room (104 B each).
+#define PASS_SLOTS 6
 static portMUX_TYPE s_pass_mux = portMUX_INITIALIZER_UNLOCKED;
 static struct {
     unsigned ticket;
     int state;                          // 0 waiting, 1 done, -1 not sent
     char reply[CAT_PASS_REPLY_MAX];
-} s_pass;
+} s_pass[PASS_SLOTS];
 static unsigned s_pass_next;
+
+/* A new ticket and its slot, waiting (caller holds s_pass_mux) */
+static unsigned pass_begin_locked(void)
+{
+    if (++s_pass_next == 0) ++s_pass_next;
+    const unsigned t = s_pass_next;
+    s_pass[t % PASS_SLOTS].ticket = t;
+    s_pass[t % PASS_SLOTS].state = 0;
+    s_pass[t % PASS_SLOTS].reply[0] = '\0';
+    return t;
+}
+
+/* The radio's answer for a ticket; ignored once its slot went to a newer ticket */
+static void pass_finish(unsigned ticket, int state, const char *reply)
+{
+    taskENTER_CRITICAL(&s_pass_mux);
+    if (s_pass[ticket % PASS_SLOTS].ticket == ticket) {
+        s_pass[ticket % PASS_SLOTS].state = state;
+        strlcpy(s_pass[ticket % PASS_SLOTS].reply, reply, sizeof(s_pass[0].reply));
+    }
+    taskEXIT_CRITICAL(&s_pass_mux);
+}
 static QueueHandle_t s_cmd_queue;      // queued commands to send over CAT
 
 /* The writes that are allowed only from one authenticated web action. A command needing one is queued with
@@ -1280,14 +1307,9 @@ static void run_passthrough(cdc_acm_dev_hdl_t dev, const cat_cmd_item_t *item)
     char answer[RX_BUF_BYTES];
     const query_result_t result = query_auth(dev, item->cmd, answer, sizeof(answer), PASS_ANSWER_MS, false,
                                              item->auth, true);
-    taskENTER_CRITICAL(&s_pass_mux);
-    if (s_pass.ticket == item->ticket) {
-        s_pass.state = result == QUERY_FAILED ? -1 : 1;
-        if (result == QUERY_ANSWER) strlcpy(s_pass.reply, answer, sizeof(s_pass.reply));
-        else if (result == QUERY_REJECTED) strlcpy(s_pass.reply, "?;", sizeof(s_pass.reply));
-        else s_pass.reply[0] = '\0';   // a write: the radio answers nothing
-    }
-    taskEXIT_CRITICAL(&s_pass_mux);
+    // A write: the radio answers nothing
+    pass_finish(item->ticket, result == QUERY_FAILED ? -1 : 1,
+                result == QUERY_ANSWER ? answer : result == QUERY_REJECTED ? "?;" : "");
 }
 
 static void publish(bool connected, int busy, int s_main, int s_sub,
@@ -3729,11 +3751,7 @@ static esp_err_t pass_queue(const char *cmd, cat_auth_t auth, unsigned *ticket)
         return ESP_ERR_INVALID_STATE;
     }
     taskENTER_CRITICAL(&s_pass_mux);
-    if (++s_pass_next == 0) ++s_pass_next;
-    s_pass.ticket = s_pass_next;
-    s_pass.state = 0;
-    s_pass.reply[0] = '\0';
-    const unsigned t = s_pass.ticket;
+    const unsigned t = pass_begin_locked();
     taskEXIT_CRITICAL(&s_pass_mux);
     cat_cmd_item_t item = {.auth = auth, .ticket = t, .passthrough = true,
                            .session = atomic_load(&s_cat_session), .expires_us = esp_timer_get_time() + 2000000,
@@ -3773,8 +3791,8 @@ esp_err_t cat_net_read_send(const char *cmd, unsigned *ticket)
 int cat_passthrough_result(unsigned ticket, char *reply, size_t size)
 {
     taskENTER_CRITICAL(&s_pass_mux);
-    const int state = s_pass.ticket == ticket ? s_pass.state : -1;
-    if (state == 1 && reply) strlcpy(reply, s_pass.reply, size);
+    const int state = ticket && s_pass[ticket % PASS_SLOTS].ticket == ticket ? s_pass[ticket % PASS_SLOTS].state : -1;
+    if (state == 1 && reply) strlcpy(reply, s_pass[ticket % PASS_SLOTS].reply, size);
     taskEXIT_CRITICAL(&s_pass_mux);
     return state;
 }
