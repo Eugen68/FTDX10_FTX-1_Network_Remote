@@ -268,11 +268,12 @@ SOFTWARE.
 main/web/js/cwrepair.js is a JavaScript port of CwTextRepair from CwDecoder by Eugen Trifu, YO9VA,
 the author of this project, released here under GPL-3.0-only like the rest of the project.
 
-13. ESP32-YaesuRemoteBridge receive audio ring (GNU General Public License, version 3)
---------------------------------------------------------------------------------------
+13. ESP32-YaesuRemoteBridge receive audio ring and TCI protocol (GNU General Public License, version 3)
+-------------------------------------------------------------------------------------------------------
 
 main/rx_ring.c, main/rx_ring.h and test/host_rx_ring/ come unchanged from ESP32-YaesuRemoteBridge, a fork of
-this project, under the same licence.
+this project, under the same licence. So do main/tci_proto.c, main/tci_proto.h and test/host_tci/test_tci.c
+(commit b819c5e), except for two comment lines in tci_proto.h. TCI itself is Expert Electronics' protocol.
 
   Project   : https://github.com/Fun4Hams/FTDX10_FTX-1_Network_Remote (commit d0df24e)
   Copyright : (c) 2026 Fun4Hams
