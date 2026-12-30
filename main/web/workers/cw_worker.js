@@ -362,6 +362,187 @@ class CwMerger {
 }
 // ---- end of overlapping windows
 
+// ---- Stitch (Stream = Stitch): a port of PosteriorStitcher from e04/deepcw-engine
+// (examples/python/decode_morse.py, MIT, see NOTICE), as CWKey-for-Yaesu-FTDX-10 also uses it. A window of at
+// most 12 s, with 4 s of context before what is frozen, is decoded every second; the per-frame log
+// probabilities of all the windows that saw a frame are averaged, each weighted down near its edges, and
+// the characters are confirmed one by one once they are CW_ST_GUARD_S behind the newest audio.
+// A blank run of WORD_BOUNDARY_BLANK_HOPS model hops (about 2 s) between two characters is a word space.
+const CW_ST_FPS = CW_RATE / CW_OUT_HOP;          // 33.3 output frames a second, as the reference
+const CW_ST_MAX = 12 * CW_RATE;                  // MAX_SEGMENT_SECONDS
+const CW_ST_STEP = 1 * CW_RATE;                  // STEP_SECONDS
+const CW_ST_LEFT_S = 4, CW_ST_GUARD_S = 2;       // STITCH_LEFT_CONTEXT_SECONDS, STITCH_FREEZE_GUARD_SECONDS
+const CW_ST_LEFT_RAMP_S = 2, CW_ST_RIGHT_RAMP_S = 1;
+const CW_ST_WORD_FRAMES = Math.ceil(134 / 2);    // WORD_BOUNDARY_BLANK_HOPS / output_time_stride
+const CW_ST_MIN_WEIGHT = 1e-3, CW_ST_UNCOVERED = -30;
+
+const cwSmooth = (v) => { const t = Math.min(Math.max(v, 0), 1); return t * t * (3 - 2 * t); };
+
+function cwLogSoftmaxRow(src, so, dst, d0, C) {
+  let peak = -Infinity;
+  for (let k = 0; k < C; k++) if (src[so + k] > peak) peak = src[so + k];
+  let sum = 0;
+  for (let k = 0; k < C; k++) sum += Math.exp(src[so + k] - peak);
+  const z = peak + Math.log(sum);
+  for (let k = 0; k < C; k++) dst[d0 + k] = src[so + k] - z;
+}
+
+// to_dilated_log_probs: every character class takes its best of the frame and its two neighbours (the blank
+// stays), so a character two windows place a frame apart still adds up
+function cwDilatedLogProbs(logits, T, C, blank) {
+  const lp = new Float32Array(T * C), dil = new Float32Array(T * C), out = new Float32Array(T * C);
+  for (let t = 0; t < T; t++) cwLogSoftmaxRow(logits, t * C, lp, t * C, C);
+  for (let t = 0; t < T; t++) {
+    for (let k = 0; k < C; k++) {
+      let v = lp[t * C + k];
+      if (k !== blank) {
+        if (t > 0 && lp[(t - 1) * C + k] > v) v = lp[(t - 1) * C + k];
+        if (t + 1 < T && lp[(t + 1) * C + k] > v) v = lp[(t + 1) * C + k];
+      }
+      dil[t * C + k] = v;
+    }
+    cwLogSoftmaxRow(dil, t * C, out, t * C, C);
+  }
+  return out;
+}
+
+// decode_ctc_greedy: the characters' frame spans; a long blank run between two characters becomes a space
+function cwStitchCtc(scores, T, C, prevSym, blankFrames) {
+  const argmax = new Int32Array(T);
+  for (let t = 0; t < T; t++) {
+    let best = 0, bv = -Infinity;
+    for (let k = 0; k < C; k++) if (scores[t * C + k] > bv) { bv = scores[t * C + k]; best = k; }
+    argmax[t] = best;
+  }
+  const idx = Int32Array.from(argmax);
+  let previous = prevSym === 'char' ? -2 : prevSym === 'space' ? CW_SPACE : -1;
+  for (let f = 0; f < T;) {
+    if (idx[f] !== CW_BLANK) { previous = idx[f]; f++; continue; }
+    const runStart = f;
+    while (f < T && idx[f] === CW_BLANK) f++;
+    const following = f < T ? idx[f] : -1;
+    const runLength = f - runStart + (runStart === 0 ? blankFrames : 0);
+    if (runLength >= CW_ST_WORD_FRAMES && previous !== -1 && previous !== CW_SPACE && following >= 0 && following !== CW_SPACE) {
+      idx.fill(CW_SPACE, runStart, f);
+    }
+  }
+  const spans = [];
+  let prevIdx = -1, active = null;
+  for (let f = 0; f < T; f++) {
+    const i = idx[f];
+    if (i === CW_BLANK) { prevIdx = -1; active = null; continue; }
+    if (i === prevIdx) { if (active) active.end = f; continue; }
+    prevIdx = i;
+    if (i >= CW_VOCAB.length) { active = null; continue; }
+    active = { ch: CW_VOCAB[i], start: f, end: f };
+    spans.push(active);
+  }
+  return { spans, argmax };
+}
+
+// to_lane_text: single spaces inside, and whether a space comes before the text
+function cwLaneText(spans, prependSpace) {
+  let text = '', lead = prependSpace, pendingSpace = false;
+  for (const s of spans) {
+    if (s.ch === ' ') { if (!text) lead = true; else pendingSpace = true; continue; }
+    if (pendingSpace) { text += ' '; pendingSpace = false; }
+    text += s.ch;
+  }
+  return { text, lead };
+}
+
+// Frames count from the receiver's stitch origin (sample c.stOrigin)
+class CwStitcher {
+  constructor(C) {
+    this.C = C;
+    this.leftContext = Math.round(CW_ST_LEFT_S * CW_ST_FPS);
+    this.freezeGuard = Math.round(CW_ST_GUARD_S * CW_ST_FPS);
+    this.rowBase = 0; this.sums = new Float32Array(0); this.weights = new Float32Array(0);
+    this.coveredEnd = 0; this.frozenEnd = 0; this.committedEnd = 0;
+    this.prevSym = 'none'; this.blankFrames = 0; this.hasText = false;
+  }
+  get contextStart() { return Math.max(0, this.frozenEnd - this.leftContext); }
+  windowStart(endSample) { return Math.max(this.contextStart, Math.ceil((endSample - CW_ST_MAX) / CW_OUT_HOP)); }
+
+  addWindow(start, logits, T, isFinal) {
+    if (T <= 0) { if (isFinal) this.frozenEnd = this.coveredEnd; return; }
+    const C = this.C, end = start + T;
+    this.ensureRows(end);
+    const lp = cwDilatedLogProbs(logits, T, C, CW_BLANK);
+    for (let f = Math.max(0, this.frozenEnd - start); f < T; f++) {
+      const left = start === 0 ? Infinity : f / CW_ST_FPS, right = isFinal ? Infinity : (T - 1 - f) / CW_ST_FPS;
+      const w = Math.max(CW_ST_MIN_WEIGHT, cwSmooth(left / CW_ST_LEFT_RAMP_S) * cwSmooth(right / CW_ST_RIGHT_RAMP_S));
+      const r = start + f - this.rowBase;
+      for (let k = 0; k < C; k++) this.sums[r * C + k] += w * lp[f * C + k];
+      this.weights[r] += w;
+    }
+    this.coveredEnd = Math.max(this.coveredEnd, end);
+    this.frozenEnd = isFinal ? this.coveredEnd : Math.max(this.frozenEnd, end - this.freezeGuard);
+  }
+
+  // The characters frozen since the last call (spans in frames, spaces included) and whether they start a
+  // word, and the text after them (the grey text)
+  take(final) {
+    const start = this.committedEnd;
+    if (this.coveredEnd - start <= 0) return { spans: [], startsWord: false, pending: { text: '', lead: false } };
+    const startsWord = !this.hasText || this.prevSym === 'space';
+    const T = this.coveredEnd - start;
+    const { spans, argmax } = cwStitchCtc(this.readScores(start, this.coveredEnd), T, this.C, this.prevSym, this.blankFrames);
+    for (const s of spans) { s.start += start; s.end += start; }
+    const limit = final ? Infinity : this.frozenEnd;
+    let count = 0;
+    for (let i = 0; i < spans.length; i++) {
+      if (spans[i].end + 1 >= limit) break;
+      if (spans[i].ch !== ' ') count = i + 1;
+    }
+    const committed = spans.slice(0, count);
+    if (count > 0) {
+      this.hasText = true;
+      this.committedEnd = spans[count - 1].end + 1;
+      this.prevSym = 'char'; this.blankFrames = 0;
+    }
+    const remaining = spans.slice(count), next = remaining.find((s) => s.ch !== ' ');
+    const releaseEnd = Math.min(final ? this.coveredEnd : this.frozenEnd, next ? next.start : Infinity) - 1;
+    let prevSym = this.prevSym, blankFrames = this.blankFrames;
+    for (let f = this.committedEnd; f < releaseEnd; f++) {
+      if (argmax[f - start] === CW_SPACE) { prevSym = 'space'; blankFrames = 0; } else blankFrames++;
+    }
+    if (releaseEnd > this.committedEnd) {
+      this.prevSym = prevSym; this.blankFrames = blankFrames;
+      this.committedEnd = releaseEnd;
+    }
+    this.dropRowsBefore(this.committedEnd);
+    const pending = cwLaneText(remaining.filter((s) => s.end >= this.committedEnd), !this.hasText || this.prevSym === 'space');
+    return { spans: committed, startsWord, pending };
+  }
+
+  ensureRows(endFrame) {
+    const need = endFrame - this.rowBase;
+    if (need <= this.weights.length) return;
+    const sums = new Float32Array(need * this.C), weights = new Float32Array(need);
+    sums.set(this.sums); weights.set(this.weights);
+    this.sums = sums; this.weights = weights;
+  }
+
+  dropRowsBefore(frame) {
+    const n = Math.min(frame - this.rowBase, this.weights.length);
+    if (n <= 0) return;
+    this.sums = this.sums.slice(n * this.C); this.weights = this.weights.slice(n);
+    this.rowBase += n;
+  }
+
+  readScores(start, end) {
+    const C = this.C, T = end - start, out = new Float32Array(T * C);
+    for (let t = 0; t < T; t++) {
+      const r = start + t - this.rowBase, w = r >= 0 && r < this.weights.length ? this.weights[r] : 0;
+      if (w > 0) for (let k = 0; k < C; k++) out[t * C + k] = this.sums[r * C + k] / w;
+      else { out.fill(CW_ST_UNCOVERED, t * C, (t + 1) * C); out[t * C + CW_BLANK] = 0; }
+    }
+    return out;
+  }
+}
+// ---- end of Stitch
+
 // ---- Runtime and models ----
 async function cwSha256(buf) {
   const h = new Uint8Array(await crypto.subtle.digest('SHA-256', buf));
@@ -479,7 +660,10 @@ async function cwInferTokens(model, audio, hz) {
 
 // ---- Streaming, one state per receiver ----
 const cwCfg = { model: 'narrow', auto: true, pitch: 700, stream: 'gap' };
-const cwWindows = () => cwCfg.stream !== 'gap';
+const cwWindows = () => Object.prototype.hasOwnProperty.call(CW_STEP_S, cwCfg.stream);
+const cwStitching = () => cwCfg.stream === 'stitch';
+// Pauses, the overlapping windows and Stitch keep different state: a change between them starts afresh
+const cwFamily = (stream) => (stream === 'gap' || stream === 'stitch' ? stream : 'windows');
 const cwChans = [0, 1].map((idx) => ({
   idx, enabled: false, buf: new Float32Array(CW_MAX_SEG + 2 * CW_RATE), len: 0,
   lastRun: 0, lockHz: null, gen: 0, pending: '',
@@ -496,6 +680,14 @@ function cwOverlapClear(c) {
   c.nextWin = -1; c.lastWin = -1; c.carry = []; c.lastCommitted = -Infinity; c.previewTok = []; c.lastPreview = 0;
   c.skipUntil = -Infinity;
   c.lastChar = -Infinity; c.overEnded = false;   // the last confirmed character (not a space); its over ended
+  cwStitchClear(c, c.base);
+}
+
+// Stitch: a new stitcher whose frame 0 is at sample `origin`; the last confirmed character's end frame; the
+// end sample of the next step; whether the grey text continues the last confirmed word
+function cwStitchClear(c, origin) {
+  c.stitch = new CwStitcher(CW_BLANK + 1);
+  c.stOrigin = origin; c.stLastChar = -Infinity; c.stNext = origin + CW_MIN_PENDING; c.pendJoin = false;
 }
 cwChans.forEach(cwOverlapClear);
 
@@ -513,19 +705,31 @@ function cwReset(c) { c.base += c.len; c.len = 0; c.lockHz = null; c.gen++; c.pe
 // pending (the pitch can change from the radio during a reception).
 function cwRestart(c, newLine) {
   if (cwWindows()) cwOverlapPending(c);
-  if (newLine || c.pending) cwEndLine(c, c.pending, null);
+  if (newLine || c.pending) cwEndLine(c, c.pending, null, c.pendJoin);
   cwReset(c);
 }
 
 // The text still pending ends the current line, then a new line starts. Two messages: the page starts the
 // new line before a message's commit, which would put the old station's last characters on the new line.
-function cwEndLine(c, text, hz) {
-  if (text) self.postMessage({ type: 'text', ch: c.idx, commit: text, pending: '', hz });
+// join: the text continues the last confirmed word (Stitch confirms character by character)
+function cwEndLine(c, text, hz, join) {
+  if (text) self.postMessage({ type: 'text', ch: c.idx, commit: text, pending: '', hz, join: !!join });
   self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: '', hz, brk: true });
 }
 
 // The signal went away or another station took over: keep what was still pending, start a new line
 function cwBreak(c, hz) {
+  if (cwStitching()) {
+    // As with the windows: the grey text ends the old line; when the signal went away the audio kept was
+    // already decoded, so the new stitcher starts after it
+    c.gen++;
+    cwEndLine(c, c.pending, hz, c.pendJoin);
+    c.pending = '';
+    const end = c.base + c.len;
+    cwDrop(c, Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
+    cwStitchClear(c, hz == null ? end : c.base);
+    return;
+  }
   if (cwWindows()) {
     // The text not confirmed yet ends the old signal's line. A window decode still running belongs to
     // the old signal (gen). When the signal went away (hz null) the audio kept here was already turned
@@ -739,18 +943,79 @@ async function cwProcessOverlap(c) {
   self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: cwOverlapPending(c), hz });
 }
 
+// One Stitch step for a receiver: decode the newest window (at most CW_ST_MAX, from CW_ST_LEFT_S before what
+// is frozen), add it to the stitcher, send what it confirmed and the grey text. A pause of CW_QUIET or more
+// before a character, or after the last one, ends the over: the next text starts a new line.
+async function cwProcessStitch(c) {
+  const model = cwCfg.model, gen = c.gen;
+  const end = c.base + c.len;
+  c.stNext = end + CW_ST_STEP;
+  const hz = cwOverlapTone(c);
+  if (hz === undefined) return;
+  let st = c.stitch;
+  // Nothing decoded yet: the stitcher starts at the oldest audio still kept (no long empty stretch)
+  if (st.coveredEnd === 0 && c.stOrigin < c.base) { cwStitchClear(c, c.base); c.stNext = end + CW_ST_STEP; st = c.stitch; }
+  let startF = Math.max(st.windowStart(end - c.stOrigin), Math.ceil((c.base - c.stOrigin) / CW_OUT_HOP));
+  if (startF > st.coveredEnd + CW_ST_FPS) {
+    // Decoding fell behind and old audio was dropped: end the line, start over on the audio still kept
+    cwEndLine(c, c.pending, hz, c.pendJoin);
+    c.pending = '';
+    cwStitchClear(c, c.base); c.stNext = end + CW_ST_STEP; st = c.stitch;
+    startF = st.windowStart(end - c.stOrigin);
+  }
+  const from = c.stOrigin + startF * CW_OUT_HOP;
+  if (end - from < CW_RATE) return;
+  const audio = c.buf.slice(from - c.base, end - c.base);
+  const input = model === 'narrow' ? cwNarrowInput(audio, hz) : cwWideInput(audio);
+  if (!input) return;
+  const t = await cwRun(model, input);
+  if (gen !== c.gen || model !== cwCfg.model) return;   // reset or reconfigured meanwhile
+  st.addWindow(startF, t.data, t.dims[1], false);
+  const r = st.take(false);
+  const quiet = Math.round(CW_QUIET / CW_OUT_HOP);
+  let part = [], lead = r.startsWord;
+  const flush = () => {
+    const lane = cwLaneText(part, lead);
+    if (lane.text) self.postMessage({ type: 'text', ch: c.idx, commit: lane.text, pending: '', hz, join: !lane.lead });
+    part = [];
+  };
+  for (const sp of r.spans) {
+    if (sp.ch !== ' ') {
+      if (c.stLastChar > -Infinity && !c.overEnded && sp.start - c.stLastChar >= quiet) {
+        flush();
+        cwEndLine(c, '', hz);
+        lead = false;
+      }
+      c.stLastChar = sp.end;
+      c.overEnded = false;
+    }
+    part.push(sp);
+  }
+  flush();
+  if (c.stLastChar > -Infinity && !c.overEnded && st.frozenEnd - c.stLastChar >= quiet) {
+    c.overEnded = true;
+    cwEndLine(c, '', hz);
+  }
+  c.pending = r.pending.text;
+  c.pendJoin = !!r.pending.text && !r.pending.lead && !c.overEnded;
+  // The audio before the next window's context is no longer needed
+  cwDrop(c, Math.max(0, c.stOrigin + st.contextStart * CW_OUT_HOP - c.base));
+  self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: c.pending, hz, pjoin: c.pendJoin });
+}
+
 async function cwPump() {
   if (cwBusy || !cwSessions[cwCfg.model]) return;
   const now = Date.now(), windows = cwWindows();
   const due = cwChans.filter((c) => c.enabled && (windows
                 ? cwWindowDue(c) || (c.len >= CW_MIN_PENDING && now - c.lastPreview >= CW_PREVIEW_MS)
+                : cwStitching() ? c.base + c.len >= c.stNext
                 : c.len >= CW_MIN_PENDING && now - c.lastRun >= CW_INTERVAL_MS))
                      .sort((a, b) => a.lastRun - b.lastRun)[0];
   if (!due) return;
   cwBusy = true;
   due.lastRun = now;
   const t0 = Date.now();
-  try { await (windows ? cwProcessOverlap(due) : cwProcess(due)); }
+  try { await (windows ? cwProcessOverlap(due) : cwStitching() ? cwProcessStitch(due) : cwProcess(due)); }
   catch (e) { self.postMessage({ type: 'status', model: cwCfg.model, state: 'error', progress: 0, error: String(e && e.message || e) }); }
   cwBusy = false;
   self.postMessage({ type: 'perf', ch: due.idx, ms: Date.now() - t0 });
@@ -768,8 +1033,8 @@ self.onmessage = (e) => {
     const changed = m.model !== cwCfg.model || m.auto !== cwCfg.auto || (!m.auto && m.pitch !== cwCfg.pitch);
     // Pauses <-> windows: confirm what is pending (in the old mode), then start clean. Between Rapid,
     // Normal and Precise only the step changes, from the next window on.
-    const stream = CW_STEP_S[m.stream] ? m.stream : 'gap';
-    if ((stream === 'gap') !== (cwCfg.stream === 'gap')) cwChans.forEach((c) => cwRestart(c, false));
+    const stream = CW_STEP_S[m.stream] || m.stream === 'stitch' ? m.stream : 'gap';
+    if (cwFamily(stream) !== cwFamily(cwCfg.stream)) cwChans.forEach((c) => cwRestart(c, false));
     cwCfg.stream = stream;
     cwCfg.model = m.model; cwCfg.auto = m.auto; cwCfg.pitch = m.pitch;
     m.enabled.forEach((on, i) => { if (cwChans[i].enabled !== on) { cwChans[i].enabled = on; cwReset(cwChans[i]); } });

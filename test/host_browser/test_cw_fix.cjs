@@ -61,6 +61,13 @@ const html = require('../page.cjs');
   assert.equal(await page.evaluate(() => decCallState[0].from), before + ' DE F6BII DE F6BII\n'.length);
   assert.equal(await page.$$eval('#cwTextMain .ham-call-sender', s => s.length), 0, 'the old station is not the sender');
   await page.evaluate(() => { cwWorker = null; });
+  // Stitch confirms letter by letter: join continues the last word, pjoin glues the grey text to it
+  await page.evaluate(() => cwOnMessage({ type: 'text', ch: 0, commit: 'CQ D', pending: '', brk: true }));
+  await page.evaluate(() => cwOnMessage({ type: 'text', ch: 0, commit: 'E YO', join: true, pending: '9V', pjoin: true }));
+  assert.equal(await page.evaluate(() => cwChans[0].raw.split('\n').pop()), 'CQ DE YO');
+  assert.equal(await page.evaluate(() => cwChans[0].pendingEl.textContent), '9V');
+  await page.evaluate(() => cwOnMessage({ type: 'text', ch: 0, commit: '9VA', join: true, pending: 'K' }));
+  assert.equal(await page.evaluate(() => cwChans[0].raw.split('\n').pop() + '|' + cwChans[0].pendingEl.textContent), 'CQ DE YO9VA| K');
   // CLEAR empties both
   await page.evaluate(() => cwChans[0].clearBtn.click());
   assert.deepEqual(await page.evaluate(() => [cwChans[0].raw, cwChans[0].doneEl.textContent]), ['', '']);
