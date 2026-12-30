@@ -2255,6 +2255,26 @@ int main(void) {
     CHECK(cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 123456789};", 1, CAT_AUTH_PASSTHROUGH) &&
           !cat_cmds_allowed("KM1CQ CQ CQ DE YO9VA YO9VA K TEST TEST TEST 1234567890};", 1, CAT_AUTH_PASSTHROUGH),
           "full access: up to 55 bytes (a 50-character keyer memory write)");
+    // Each full-access wait has its own slot: a second client's command no longer takes the first one's answer
+    {
+        taskENTER_CRITICAL(&s_pass_mux);
+        const unsigned a = pass_begin_locked(), b = pass_begin_locked();
+        taskEXIT_CRITICAL(&s_pass_mux);
+        char r[CAT_PASS_REPLY_MAX];
+        CHECK(cat_passthrough_result(a, r, sizeof(r)) == 0 && cat_passthrough_result(b, r, sizeof(r)) == 0,
+              "full access: two clients wait at once");
+        pass_finish(a, 1, "FA014074000;");
+        CHECK(cat_passthrough_result(a, r, sizeof(r)) == 1 && !strcmp(r, "FA014074000;") &&
+              cat_passthrough_result(b, r, sizeof(r)) == 0, "full access: the first answer goes to the first client");
+        pass_finish(b, 1, "?;");
+        CHECK(cat_passthrough_result(b, r, sizeof(r)) == 1 && !strcmp(r, "?;"), "and the second to the second");
+        taskENTER_CRITICAL(&s_pass_mux);
+        for (unsigned i = 0; i < PASS_SLOTS; ++i) pass_begin_locked();
+        taskEXIT_CRITICAL(&s_pass_mux);
+        pass_finish(a, 1, "late;");
+        CHECK(cat_passthrough_result(a, r, sizeof(r)) == -1 && cat_passthrough_result(0, r, sizeof(r)) == -1,
+              "full access: a ticket whose slot was reused is gone, a late answer is ignored");
+    }
     CHECK(!cat_cmds_allowed("tx1;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("TX1", 1, CAT_AUTH_PASSTHROUGH) &&
           !cat_cmds_allowed("TX1;TX0;", 1, CAT_AUTH_PASSTHROUGH) && !cat_cmds_allowed("T\x01;", 1, CAT_AUTH_PASSTHROUGH),
           "full access: malformed commands still refused");
