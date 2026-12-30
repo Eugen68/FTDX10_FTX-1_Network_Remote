@@ -513,10 +513,15 @@ function cwReset(c) { c.base += c.len; c.len = 0; c.lockHz = null; c.gen++; c.pe
 // pending (the pitch can change from the radio during a reception).
 function cwRestart(c, newLine) {
   if (cwWindows()) cwOverlapPending(c);
-  if (newLine || c.pending) {
-    self.postMessage({ type: 'text', ch: c.idx, commit: c.pending, pending: '', hz: null, brk: true });
-  }
+  if (newLine || c.pending) cwEndLine(c, c.pending, null);
   cwReset(c);
+}
+
+// The text still pending ends the current line, then a new line starts. Two messages: the page starts the
+// new line before a message's commit, which would put the old station's last characters on the new line.
+function cwEndLine(c, text, hz) {
+  if (text) self.postMessage({ type: 'text', ch: c.idx, commit: text, pending: '', hz });
+  self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: '', hz, brk: true });
 }
 
 // The signal went away or another station took over: keep what was still pending, start a new line
@@ -527,8 +532,7 @@ function cwBreak(c, hz) {
     // into that text: skip it, so its last characters do not come out again when a signal returns.
     cwOverlapPending(c);
     c.gen++;
-    if (c.pending) self.postMessage({ type: 'text', ch: c.idx, commit: c.pending, pending: '', hz });
-    self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: '', hz, brk: true });
+    cwEndLine(c, c.pending, hz);
     c.pending = '';
     const end = c.base + c.len;
     cwDrop(c, Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
@@ -536,9 +540,12 @@ function cwBreak(c, hz) {
     if (hz == null) c.skipUntil = c.lastCommitted = end;
     return;
   }
-  self.postMessage({ type: 'text', ch: c.idx, commit: c.pending, pending: '', hz, brk: true });
+  cwEndLine(c, c.pending, hz);
   c.pending = '';
-  cwDrop(c, Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
+  // The signal went away: all the audio kept was just decoded into that text, so none of it is kept (its last
+  // characters came out again at the start of the next line). Another station: it is decoded from the
+  // detection window.
+  cwDrop(c, hz == null ? c.len : Math.max(0, c.len - CW_DETECT_SEC * CW_RATE));
 }
 
 function cwAppend(c, s) {
@@ -669,8 +676,7 @@ function cwOverEnd(c, hz) {
   c.overEnded = true;
   if (c.lastChar === -Infinity) return;   // nothing decoded yet: no line to end
   const text = cwTokText(c.carry.splice(0));
-  if (text) self.postMessage({ type: 'text', ch: c.idx, commit: text, pending: '', hz });
-  self.postMessage({ type: 'text', ch: c.idx, commit: null, pending: '', hz, brk: true });
+  cwEndLine(c, text, hz);
 }
 
 // One step for a receiver with overlapping windows: decode the next full window if there is one,
@@ -686,7 +692,7 @@ async function cwProcessOverlap(c) {
     // Decoding fell behind and old audio was dropped (what it held is lost): confirm the carry, start a new
     // line from the oldest audio still kept. Its characters already confirmed are skipped (skipUntil).
     const skip = c.lastCommitted + CW_TOLERANCE;
-    self.postMessage({ type: 'text', ch: c.idx, commit: cwTokText(c.carry), pending: '', hz, brk: true });
+    cwEndLine(c, cwTokText(c.carry), hz);
     cwOverlapClear(c);
     c.skipUntil = c.lastCommitted = skip;
     c.pending = '';

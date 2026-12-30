@@ -1033,7 +1033,8 @@ weak, fading and noisy CW, which copies well below the level where classic decod
 listens: it never keys the radio and sends no CAT command.
 
 - Text appears word by word; the last word, still uncertain, is shown in grey
-  until it is confirmed. A new station or the end of a transmission starts a new line. `CLEAR` empties the panel.
+  until it is confirmed. A new station or the end of a transmission starts a new line; the grey text of the old
+  station is confirmed at the end of its own line first. `CLEAR` empties the panel.
 - Callsigns recognized by the HamCallsign rules are marked directly in the confirmed (white) text: green means the callsign is in `MASTER.SCP`, gold means a valid format not found there (possibly a decoding error), and orange means your own callsign. The current sender is additionally **bold**, using the existing `DE` / `CQ` / repeat / recency score over at most the last 400 confirmed characters since QSY, decoder change or `CLEAR`. Provisional grey text is never marked. Tokens such as `599`, `5NN`, `73` and `QTH` remain plain text.
 - **FIX** (on by default, saved in this browser) shows the confirmed text repaired, as the CwDecoder app does: words the model glued are split (`CQDEF6` → `CQ DE F6`, `5NNTU` → `5NN TU`), a callsign it broke is joined (`F6 BI I` → `F6BII`, `YO9 VA` → `YO9VA`), and a callsign one letter away from one repeated at least twice around it is replaced by that one (`F6BII F6BII PF6BII` → `F6BII F6BII F6BII`). A callsign in `MASTER.SCP` is never replaced, and common CW words (`R`, `TU`, `5NN`…) are never glued into a callsign. Display only: the decoded text is kept as it came, and FIX off shows it unchanged.
 - Hover a marked callsign for its country, continent, CQ / ITU zones and recognition status, plus the click / double-click instructions. Click copies the full callsign and briefly shows `COPIED`; double-click opens QRZ.com by the home call (for example `DL/YO9VA/P` opens `YO9VA`). The board itself never contacts QRZ.com.
@@ -1073,7 +1074,8 @@ listens: it never keys the radio and sends no CAT command.
   badge next to the title is outlined. Click the badge, or AUTO, to go back to AUTO / Hz. On the FTDX10's ACC
   scope a click still tunes the radio.
 - Changing frequency (by 150 Hz or more), mode or VFO starts a new line and drops the audio of the old
-  frequency; a tone chosen on the scope is released. Fine tuning of a few tens of Hz keeps the line.
+  frequency; a tone chosen on the scope is released. The sender score starts on the new line, so the old
+  station's last callsign is not marked as the new sender. Fine tuning of a few tens of Hz keeps the line.
 - The settings, and which receivers use CW, are kept in this browser (`localStorage`).
 - Like FT8, it works on the audio the page is playing: on a phone, when the page goes to the background, it pauses.
 
