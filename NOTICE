@@ -267,3 +267,13 @@ SOFTWARE.
 
 main/web/js/cwrepair.js is a JavaScript port of CwTextRepair from CwDecoder by Eugen Trifu, YO9VA,
 the author of this project, released here under GPL-3.0-only like the rest of the project.
+
+13. ESP32-YaesuRemoteBridge receive audio ring (GNU General Public License, version 3)
+--------------------------------------------------------------------------------------
+
+main/rx_ring.c, main/rx_ring.h and test/host_rx_ring/ come unchanged from ESP32-YaesuRemoteBridge, a fork of
+this project, under the same licence.
+
+  Project   : https://github.com/Fun4Hams/FTDX10_FTX-1_Network_Remote (commit d0df24e)
+  Copyright : (c) 2026 Fun4Hams
+  License   : GNU General Public License, version 3

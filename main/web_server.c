@@ -49,6 +49,7 @@
 #include "esp_wifi.h"
 #include "esp_netif.h"
 #include "usb_audio.h"
+#include "rx_hub.h"
 #include "web_auth.h"
 #include "ui_prefs.h"
 #include "qso_adif.h"
@@ -360,14 +361,21 @@ static size_t fifo_read(audio_fifo_t *f, uint8_t *dst, size_t max)
     return n;
 }
 
-/** Drains the radio's USB audio into the FIFO, whatever the network is doing */
+/** Drains the radio's receive audio (rx_hub's ring, from the live audio on) into the FIFO, whatever the network
+ *  is doing. The hub reads the USB audio for every reader, so other readers (TCI) can listen at the same time. */
 static void usb_reader_task(void *arg)
 {
     audio_fifo_t *f = (audio_fifo_t *)arg;
     bool paused = false;
+    rx_hub_reader_t rd;
+    if (rx_hub_open(&rd) != ESP_OK) {
+        ESP_LOGE(TAG, "No RX audio reader slot left");
+        f->device_gone = true;
+        f->stop = true;
+    }
     while (!f->stop) {
         uint32_t n = 0;
-        const esp_err_t r = usb_audio_read(s_usb_read_buf, sizeof(s_usb_read_buf), &n, STREAM_READ_TIMEOUT);
+        const esp_err_t r = rx_hub_read(&rd, s_usb_read_buf, sizeof(s_usb_read_buf), &n, STREAM_READ_TIMEOUT);
         if (r == ESP_ERR_NOT_FINISHED) {
             if (!paused) {
                 xSemaphoreTake(f->lock, portMAX_DELAY);
@@ -424,6 +432,10 @@ static void usb_reader_task(void *arg)
             xTaskNotifyGive(f->sender);
         }
     }
+    if (rd.lost_bytes) {
+        ESP_LOGW(TAG, "Stream reader fell behind the RX audio ring: %llu bytes lost", (unsigned long long)rd.lost_bytes);
+    }
+    rx_hub_close(&rd);
     f->reader_done = true;
     xTaskNotifyGive(f->sender);
     vTaskDelete(NULL);
@@ -579,7 +591,7 @@ static void stream_task(void *arg)
         s_stream_headers_sent = true;
     }
 
-    usb_audio_flush();   // start from live audio, not stale buffered data
+    // The reader starts from the live audio in the RX ring (rx_hub_open), not stale buffered data
     s_st_chunks = s_st_usb_timeouts = s_st_slow_sends = s_st_max_send_ms = 0;
     s_st_buf_max_ms = s_st_overflows = 0;
     s_st_backlog_max_ms = s_st_net_drop_ms = 0;

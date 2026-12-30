@@ -1793,7 +1793,8 @@ A macro button's tooltip shows its text with these filled in where they are know
 
 ## Limitations
 
-- Only one client can receive the stream at a time.
+- Only one web page can receive the stream at a time. The board reads the radio's receive audio all the time into
+  a 1.5 s ring in PSRAM, and the web stream takes it from there, so other listeners (TCI, planned) can share it.
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.

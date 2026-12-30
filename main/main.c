@@ -24,6 +24,7 @@
 #include "ota.h"
 #include "qso_log.h"
 #include "usb_audio.h"
+#include "rx_hub.h"
 #include "web_server.h"
 #include "rigctld.h"
 #include "yaesu_catd.h"
@@ -59,6 +60,7 @@ void app_main(void)
     ESP_ERROR_CHECK(tx_init());
     ESP_ERROR_CHECK(cw_key_init());
     ESP_ERROR_CHECK(usb_audio_init());
+    ESP_ERROR_CHECK(rx_hub_start());   // reads the radio's RX audio for every listener
     ESP_ERROR_CHECK(cat_init());   // after usb_audio_init(): that installs the USB Host Library
     ESP_ERROR_CHECK(acc_scope_init());   // waits for CAT to identify an FTDX10 before touching any pin
 
