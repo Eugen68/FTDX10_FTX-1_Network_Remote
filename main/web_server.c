@@ -1357,12 +1357,12 @@ static esp_err_t status_handler(httpd_req_t *req)
         const tci_stats_t tci = tci_stats();
         n--;
         n += snprintf(json + n, STATUS_JSON_BYTES - n,
-                      ",\"tci\":{\"enabled\":%s,\"listening\":%s,\"read_only\":%s,\"port\":%u,\"clients\":%u,"
+                      ",\"tci\":{\"enabled\":%s,\"listening\":%s,\"read_only\":%s,\"port\":%u,\"ticks\":%u,\"clients\":%u,"
                       "\"audio_clients\":%u,\"opened\":%u,\"refused\":%u,\"commands\":%u,\"writes\":%u,"
                       "\"blocks\":%u,\"dropped\":%u,\"skips\":%u,\"skipped_ms\":%u,\"stalls\":%u,"
                       "\"stall_max_ms\":%u}}",
                       tci.enabled ? "true" : "false", tci.listening ? "true" : "false",
-                      tci.read_only ? "true" : "false", tci.port, tci.clients, tci.audio_clients, tci.opened,
+                      tci.read_only ? "true" : "false", tci.port, tci.ticks, tci.clients, tci.audio_clients, tci.opened,
                       tci.refused, tci.commands, tci.writes, tci.blocks, tci.dropped, tci.skips, tci.skipped_ms,
                       tci.stalls, tci.stall_max_ms);
     }

@@ -18,6 +18,7 @@ typedef struct {
     bool enabled, listening, read_only;
     unsigned port;
     unsigned clients, audio_clients;
+    unsigned ticks;                // 30 ms ticks run on the server's task (it is alive)
     unsigned opened, refused, commands, writes, blocks, dropped;
     unsigned skips, skipped_ms;    // audio a client lost (more than 0.5 s behind, or lapped in the ring)
     unsigned stalls, stall_max_ms; // a client's socket was full (slow link or program); the longest time

@@ -384,6 +384,8 @@ static void tick_work(void *arg)
 {
     (void)arg;
     tci_ctx_t *t = s_tci;
+    STAT(t->stats.ticks++);
+    if (t->stats.ticks == 1) ESP_LOGI(TAG, "Server task running");
     // New WebSocket clients (this IDF calls no handler when a handshake completes)
     int fds[TCI_MAX_CLIENTS + 1];
     size_t n = TCI_MAX_CLIENTS + 1;
@@ -552,6 +554,11 @@ static esp_err_t on_open(httpd_handle_t hd, int fd)
     if (!peer_ipv4(fd, &ip) || (s_tci->restricted && ip != s_tci->allowed)) why = "not the allowed client";
     else if (open_n > TCI_MAX_CLIENTS) why = "too many clients";
     else if (heap_caps_get_free_size(MALLOC_CAP_INTERNAL) < TCI_MIN_DRAM_FREE + 4096) why = "internal RAM low";
+    {
+        char addr[16];
+        inet_ntop(AF_INET, &ip, addr, sizeof(addr));
+        ESP_LOGI(TAG, "Connection from %s (fd %d, %u open)", addr, fd, (unsigned)open_n);
+    }
     if (why) STAT(s_tci->stats.refused++);
     else STAT(s_tci->stats.opened++);
     if (why) {
