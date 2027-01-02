@@ -862,7 +862,8 @@ programs each take it from there.
 - `/status` shows `tci`: clients, audio clients, blocks sent, skips and stalls.
 
 In JTDX / WSJT-X Improved: Settings → Radio → Rig `TCI Client RX1`, Network Server `<board IP>:40001`; Audio
-input `TCI audio`. PTT method CAT there would not key the radio: for FT8 transmit use the page.
+input `TCI audio`. The server is the board's address, not `127.0.0.1` (the PC itself). Tested with WS Suite.
+`tools/tci_record.py <board IP>` records 20 s of the TCI audio (levels, gaps, a WAV) to check the link. PTT method CAT there would not key the radio: for FT8 transmit use the page.
 
 ## The FTDX10's own scope from the ACC socket
 
