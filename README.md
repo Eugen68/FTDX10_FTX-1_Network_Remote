@@ -854,7 +854,9 @@ programs each take it from there.
   radio's state and never key it; TX audio from the program is read and dropped. Transmit from the page as usual.
 - Frequency, mode, split and AF gain sets go through the board's CAT allow-list, like every other CAT path.
 - Audio: 8, 12, 24 or 48 kHz, int16 / int24 / int32 / float32, mono or stereo, as the program asks. The radio's
-  48 kHz is filtered and decimated on the board. A program more than 0.5 s behind skips to the newest audio. A
+  48 kHz is filtered and decimated on the board. When the Wi-Fi link stalls (a TCP retransmission, up to
+  about 1.5 s), the audio waits on the board and goes out late but whole; a program more than 2.5 s behind skips
+  to the newest audio. A
   48 kHz float32 stereo stream is about 3 Mbit/s: 12 kHz mono int16 (what WSJT-X needs) is about 0.2 Mbit/s.
 - While the radio transmits through USB audio, RX audio pauses and no blocks are sent.
 - `/status` shows `tci`: clients, audio clients, blocks sent, skips and stalls.
@@ -1818,7 +1820,7 @@ A macro button's tooltip shows its text with these filled in where they are know
 ## Limitations
 
 - Only one web page can receive the stream at a time. The board reads the radio's receive audio all the time into
-  a 1.5 s ring in PSRAM, and the web stream takes it from there, so TCI programs can listen at the same time.
+  a 3 s ring in PSRAM, and the web stream takes it from there, so TCI programs can listen at the same time.
 - Only one audio input device is used (a second and later ones are ignored).
 - Only UAC 1.0 devices are supported.
 - Browser playback has a delay of a few hundred milliseconds.

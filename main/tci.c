@@ -36,8 +36,10 @@ static const char *TAG = "tci";
 #define TCI_TEXT_MAX      2048                             // one text message from a client
 #define TCI_IN_FRAMES     960                              // radio frames read from the ring at a time (20 ms)
 #define TCI_PEND_MAX      (TCI_SAMPLES_MAX + 2 * TCI_IN_FRAMES)
-#define TCI_LAG_MAX_MS    500                              // a client this far behind skips ...
-#define TCI_LAG_KEEP_MS   100                              // ... to the newest audio
+// A Wi-Fi link stalls for up to ~1.5 s now and then (a TCP retransmission); the audio waits in the ring and goes
+// out late but whole, which WSJT-X / JTDX place by arrival and decode. Only a client further behind skips.
+#define TCI_LAG_MAX_MS    2500                             // a client this far behind skips ...
+#define TCI_LAG_KEEP_MS   300                              // ... to the newest audio
 #define TCI_WS_HEAD_MAX   4                                // the server's WebSocket header: payloads below 64 KB
 #define TCI_OUT_MAX       (TCI_WS_HEAD_MAX + TCI_HEADER_BYTES + TCI_SAMPLES_MAX * 4 + 4096)  // a block + texts
 #define TCI_STUCK_US      (5 * 1000 * 1000)                // the socket takes nothing for this long: closed
@@ -351,7 +353,10 @@ static void audio_client(slot_t *sl)
     }
     const size_t frame_bytes = in_ch * 2;
     const size_t bytes_per_ms = in_rate / 1000 * frame_bytes;
+    const unsigned lag_ms = (unsigned)(rx_hub_avail(&sl->rd) / bytes_per_ms);
+    if (lag_ms > s_tci->stats.lag_max_ms) STAT(s_tci->stats.lag_max_ms = lag_ms);
     if (rx_hub_avail(&sl->rd) > TCI_LAG_MAX_MS * bytes_per_ms) {
+        ESP_LOGW(TAG, "Client fd %d %u ms behind: skipping to the newest audio", sl->fd, lag_ms);
         note_skipped(rx_hub_skip(&sl->rd, TCI_LAG_KEEP_MS * bytes_per_ms), bytes_per_ms);
     }
     const unsigned len = tci_client_length(c);
@@ -384,7 +389,11 @@ static void tick_work(void *arg)
 {
     (void)arg;
     tci_ctx_t *t = s_tci;
-    STAT(t->stats.ticks++);
+    static int64_t last_tick_us;
+    const int64_t tick_us = esp_timer_get_time();
+    const unsigned gap_ms = last_tick_us ? (unsigned)((tick_us - last_tick_us) / 1000) : 0;
+    last_tick_us = tick_us;
+    STAT(t->stats.ticks++; if (gap_ms > t->stats.tick_gap_max_ms) t->stats.tick_gap_max_ms = gap_ms);
     if (t->stats.ticks == 1) ESP_LOGI(TAG, "Server task running");
     // New WebSocket clients (this IDF calls no handler when a handshake completes)
     int fds[TCI_MAX_CLIENTS + 1];

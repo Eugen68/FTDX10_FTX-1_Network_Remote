@@ -67,6 +67,8 @@ while time.time() - t0 < seconds:
     now = time.time()
     if last_t is not None:
         max_gap = max(max_gap, now - last_t)
+        if now - last_t > 0.2:
+            print("gap of %.0f ms before the block at %.1f s" % ((now - last_t) * 1000, now - t0))
     last_t = now
     blocks += 1
     if blocks == 1:

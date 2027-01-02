@@ -333,10 +333,17 @@ static void test_audio(void)
     s_hub_paused = false;
     tick();
     assert(s_blocks[5] > before);
-    // A client 2 s behind skips to the newest audio
-    hub_add_ms(2000);
+    // A Wi-Fi stall of 1.5 s: the audio waits and goes out whole, nothing skipped
+    const unsigned before_stall = s_blocks[5];
+    hub_add_ms(1500);
     tick();
-    assert(s_tci->stats.skips >= 1 && s_tci->stats.skipped_ms >= 1300);
+    tick();
+    assert(s_tci->stats.skips == 0 && s_tci->stats.lag_max_ms >= 1400);
+    assert((s_blocks[5] - before_stall) * len >= 12000 * 3 / 2 - 2 * len);
+    // A client 3 s behind skips to the newest audio
+    hub_add_ms(3000);
+    tick();
+    assert(s_tci->stats.skips >= 1 && s_tci->stats.skipped_ms >= 2500);
     // TX audio from a client is read and dropped; the client stays
     uint8_t txblock[TCI_HEADER_BYTES + 4096] = {0};
     tci_audio_header(txblock, 0, 48000, TCI_FLOAT32, 1024, TCI_STREAM_TX_AUDIO, 1, 0);
