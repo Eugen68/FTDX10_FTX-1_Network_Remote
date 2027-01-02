@@ -53,6 +53,8 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Yaesu CAT (not its full access), the allowed client IPv4, the CAT console, Log4OM UDP and the ACC Scope page, only
    with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
    the host name and Yaesu CAT full access stay serial-menu only.
+   TCI server (owner, 2026-12-30): `main/tci.c`, a plain WebSocket on port 40001, off by default, serial menu `x`
+   only (on / read-only / port), NET rigctl's allowed client IPv4, receive only (`TX_ENABLE` false, no TX path).
 5. Never commit passwords, keys, certificates or personal data.
 6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
    `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see

@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 #include "esp_log.h"
@@ -220,6 +221,11 @@ static void print_config_summary(const app_config_t *cfg)
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
+    char tci[64] = "off";
+    if (cfg->tci_enabled) {
+        snprintf(tci, sizeof(tci), "on%s, ws://<board>:%u/ (same allowed IPv4)", cfg->tci_read_only ? " read-only" : "",
+                 cfg->tci_port);
+    }
     char udp_port[8] = "", acc_web[48] = "off", com_port[80] = "this menu and the log";
     if (cfg->com_cat) {
         snprintf(com_port, sizeof(com_port), "Yaesu CAT at %lu baud after the boot menu (log in BOARD LOG)",
@@ -228,7 +234,7 @@ static void print_config_summary(const app_config_t *cfg)
     if (cfg->acc_web_enabled) snprintf(acc_web, sizeof(acc_web), "on, http://<board>:%u/ (no password)", cfg->acc_web_port);
     if (cfg->log_udp_ip[0]) snprintf(udp_port, sizeof(udp_port), "%u", cfg->log_udp_port);
 
-    char msg[1700];
+    char msg[1800];
     snprintf(msg, sizeof(msg),
         "\r\n"
         "==================================================\r\n"
@@ -253,6 +259,7 @@ static void print_config_summary(const app_config_t *cfg)
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
+        " x) TCI (receive)    : %s\r\n"
         " b) Board log (page) : %s\r\n"
         " o) COM port         : %s\r\n"
         " h) Host name        : %s.local\r\n"
@@ -272,7 +279,7 @@ static void print_config_summary(const app_config_t *cfg)
         cfg->yaesu_enabled ? "on" : "off", cfg->yaesu_port, cfg->yaesu_debug ? "on" : "off",
         cfg->yaesu_full ? "FULL (every command, TX / PS / EX too)" : "limited (no TX, PS, EX)",
         cfg->cat_console ? "on (CAT LOG panel)" : "off",
-        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web,
+        cfg->log_udp_ip[0] ? cfg->log_udp_ip : "off", cfg->log_udp_ip[0] ? ":" : "", udp_port, acc_web, tci,
         cfg->board_log || cfg->com_cat ? "on (BOARD LOG panel)" : "off", com_port, cfg->hostname
     );
     console_write_str(msg);
@@ -322,6 +329,7 @@ void console_menu_run(void)
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
+            "  x: TCI server for WSJT-X / JTDX (receive only: frequency, mode, RX audio; trusted LAN/VPN only)\r\n"
             "  b: Toggle the board log in the page (BOARD LOG panel: the log and diagnostic commands)\r\n"
             "  o: COM port: this menu and the log, or Yaesu CAT for programs on the PC (OmniRig, WSJT-X ...)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
@@ -527,11 +535,40 @@ void console_menu_run(void)
                 char *end;
                 const long port = strtol(value, &end, 10);
                 if (*end || port < 1 || port > 65535 || port == 80 || port == 443 || port == cfg.rigctl_port ||
-                    port == cfg.yaesu_port) {
+                    port == cfg.yaesu_port || port == cfg.tci_port) {
                     console_write_str("-> Enter ON, OFF or a free port (not 80, 443, rigctl or Yaesu CAT)\r\n");
                 } else {
                     cfg.acc_web_port = (uint16_t)port;
                     cfg.acc_web_enabled = true;
+                }
+                break;
+            }
+            case 'x': {
+                char value[12] = {0};
+                char prompt[128];
+                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, RO (read-only), RW, or a TCP port to turn it on "
+                         "[Current: %s%s, %u]: ", cfg.tci_enabled ? "on" : "off", cfg.tci_read_only ? " RO" : "",
+                         cfg.tci_port);
+                console_write_str(prompt);
+                read_line(value, sizeof(value), false);
+                if (!value[0]) break;
+                if (strcasecmp(value, "OFF") == 0) {
+                    cfg.tci_enabled = false;
+                } else if (strcasecmp(value, "ON") == 0) {
+                    cfg.tci_enabled = true;
+                } else if (strcasecmp(value, "RO") == 0 || strcasecmp(value, "RW") == 0) {
+                    cfg.tci_read_only = strcasecmp(value, "RO") == 0;
+                } else {
+                    char *end;
+                    const long port = strtol(value, &end, 10);
+                    if (*end || port < 1 || port > 65535 || port == 80 || port == 443 || port == cfg.rigctl_port ||
+                        port == cfg.yaesu_port || port == cfg.acc_web_port) {
+                        console_write_str("-> Enter ON, OFF, RO, RW or a free port (not 80, 443, rigctl, Yaesu CAT "
+                                          "or ACC Scope)\r\n");
+                    } else {
+                        cfg.tci_port = (uint16_t)port;
+                        cfg.tci_enabled = true;
+                    }
                 }
                 break;
             }
@@ -582,7 +619,8 @@ void console_menu_run(void)
                 if (!value[0]) break;
                 char *end;
                 const long port = strtol(value, &end, 10);
-                if (*end || port < 1 || port > 65535 || port == cfg.rigctl_port || port == 80 || port == 443) {
+                if (*end || port < 1 || port > 65535 || port == cfg.rigctl_port || port == 80 || port == 443 ||
+                    port == cfg.tci_port) {
                     console_write_str("-> Enter a free port from 1 to 65535 (not 80, 443 or the rigctl port)\r\n");
                 } else {
                     cfg.yaesu_port = (uint16_t)port;

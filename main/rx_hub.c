@@ -11,7 +11,7 @@
 static const char *TAG = "rx_hub";
 
 #define HUB_READ_BYTES   2048
-#define HUB_RING_MS      1500                  // room for a reader that stalls up to this long
+#define HUB_RING_MS      3000                  // room for a reader that stalls up to this long (TCI over Wi-Fi: 1.5 s)
 #define HUB_READ_TIMEOUT pdMS_TO_TICKS(200)
 
 static rx_ring_t s_ring;
@@ -119,6 +119,15 @@ esp_err_t rx_hub_open(rx_hub_reader_t *rd)
     }
     portEXIT_CRITICAL(&s_lock);
     return rd->slot >= 0 ? ESP_OK : ESP_ERR_NO_MEM;
+}
+
+void rx_hub_open_poll(rx_hub_reader_t *rd)
+{
+    rd->slot = -1;
+    rd->lost_bytes = 0;
+    rd->bound = atomic_load(&s_ready);
+    rd->epoch = atomic_load(&s_epoch);
+    rd->pos = rd->bound ? rx_ring_head(&s_ring) : 0;
 }
 
 void rx_hub_close(rx_hub_reader_t *rd)
