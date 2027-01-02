@@ -50,6 +50,8 @@ bool tx_key_ft8(uint32_t owner, int64_t feed_at, int64_t utc_offset);
 bool tx_ft8_restart(uint32_t owner, int64_t feed_at, int64_t utc_offset);
 int64_t tx_ft8_feed_time(int64_t *utc_offset);
 bool tx_key_tone(uint32_t owner, tx_tone_t tone, int dbfs);
+/** Key for audio from a TCI client (tx_submit_voice): as the voice path, but DATA-USB / DATA-LSB are allowed too */
+bool tx_key_tci_audio(uint32_t owner);
 /** Open a CW keyer session (main/cw_key.c): no TX1, the radio's BK-IN keys on the DTR / RTS line. Every TX stop
  *  applies (time limit, heartbeat, SWR, CAT loss) and starts by raising the line. */
 bool tx_key_cw(uint32_t owner, cat_cw_line_t line);

@@ -221,10 +221,15 @@ static void print_config_summary(const app_config_t *cfg)
     mask_string(cfg->wifi_pass, masked_wifi_pass, sizeof(masked_wifi_pass));
     mask_string(cfg->ota_pass, masked_ota_pass, sizeof(masked_ota_pass));
     mask_string(cfg->web_pass, masked_web_pass, sizeof(masked_web_pass));
-    char tci[64] = "off";
+    char tci[112] = "off";
     if (cfg->tci_enabled) {
-        snprintf(tci, sizeof(tci), "on%s, ws://<board>:%u/ (same allowed IPv4)", cfg->tci_read_only ? " read-only" : "",
-                 cfg->tci_port);
+        // Transmit only with all its conditions (tci.c checks them again): say which one is missing
+        const char *tx = !cfg->tci_tx || cfg->tci_read_only ? ""
+                       : !cfg->rigctl_ip[0] ? ", TX needs the allowed IPv4"
+                       : !cfg->tx_enabled || strlen(cfg->tx_pass) < APP_CONFIG_MIN_TX_SECRET_LEN
+                           ? ", TX needs remote TX and its password" : ", transmit";
+        snprintf(tci, sizeof(tci), "on%s%s, ws://<board>:%u/ (same allowed IPv4)",
+                 cfg->tci_read_only ? " read-only" : "", tx, cfg->tci_port);
     }
     char udp_port[8] = "", acc_web[48] = "off", com_port[80] = "this menu and the log";
     if (cfg->com_cat) {
@@ -259,7 +264,7 @@ static void print_config_summary(const app_config_t *cfg)
         " k) CAT console      : %s\r\n"
         " l) Log4OM UDP (ADIF): %s%s%s\r\n"
         " a) ACC Scope page   : %s\r\n"
-        " x) TCI (receive)    : %s\r\n"
+        " x) TCI              : %s\r\n"
         " b) Board log (page) : %s\r\n"
         " o) COM port         : %s\r\n"
         " h) Host name        : %s.local\r\n"
@@ -329,7 +334,7 @@ void console_menu_run(void)
             "  k: Toggle the CAT console in the page (typed CAT commands, allow-list checked, never TX)\r\n"
             "  l: Send logged FT8 QSOs to Log4OM over UDP (PC IPv4 and port; CLEAR = off)\r\n"
             "  a: ACC Scope page on its own port (FTDX10 scope and waterfall, plain HTTP, no password)\r\n"
-            "  x: TCI server for WSJT-X / JTDX (receive only: frequency, mode, RX audio; trusted LAN/VPN only)\r\n"
+            "  x: TCI server for WSJT-X / JTDX (frequency, mode, RX audio; TX only opt-in with an allowed IPv4; trusted LAN/VPN only)\r\n"
             "  b: Toggle the board log in the page (BOARD LOG panel: the log and diagnostic commands)\r\n"
             "  o: COM port: this menu and the log, or Yaesu CAT for programs on the PC (OmniRig, WSJT-X ...)\r\n"
             "  h: Set Host name (mDNS / DHCP)\r\n"
@@ -545,10 +550,10 @@ void console_menu_run(void)
             }
             case 'x': {
                 char value[12] = {0};
-                char prompt[128];
-                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, RO (read-only), RW, or a TCP port to turn it on "
-                         "[Current: %s%s, %u]: ", cfg.tci_enabled ? "on" : "off", cfg.tci_read_only ? " RO" : "",
-                         cfg.tci_port);
+                char prompt[192];
+                snprintf(prompt, sizeof(prompt), "TCI: ON, OFF, RO (read-only), RW, TX / NOTX (transmit), or a TCP "
+                         "port to turn it on [Current: %s%s%s, %u]: ", cfg.tci_enabled ? "on" : "off",
+                         cfg.tci_read_only ? " RO" : "", cfg.tci_tx ? " TX" : "", cfg.tci_port);
                 console_write_str(prompt);
                 read_line(value, sizeof(value), false);
                 if (!value[0]) break;
@@ -558,6 +563,18 @@ void console_menu_run(void)
                     cfg.tci_enabled = true;
                 } else if (strcasecmp(value, "RO") == 0 || strcasecmp(value, "RW") == 0) {
                     cfg.tci_read_only = strcasecmp(value, "RO") == 0;
+                } else if (strcasecmp(value, "NOTX") == 0) {
+                    cfg.tci_tx = false;
+                } else if (strcasecmp(value, "TX") == 0) {
+                    // A program that keys the radio: only from the one allowed address, never "any"
+                    if (!cfg.rigctl_ip[0]) {
+                        console_write_str("-> Set the allowed client IPv4 (i) first: TCI transmit is "
+                                          "never open to any address\r\n");
+                    } else {
+                        cfg.tci_tx = true;
+                        console_write_str("-> TCI transmit on: it also needs RW, remote TX on and the TX password; "
+                                          "every TX protection applies\r\n");
+                    }
                 } else {
                     char *end;
                     const long port = strtol(value, &end, 10);

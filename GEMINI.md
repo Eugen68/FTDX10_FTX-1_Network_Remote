@@ -26,6 +26,10 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    Exception (owner, 2026-12-21): RTTY FSK from the web RTTY keyer panel: the board keys the text on the Standard COM
    Port, the shift on the RTTY SHIFT PORT line and PTT on the other line, only behind the TX password, the heartbeat,
    the TX time limit and SWR protection, MAIN in RTTY; both lines low whenever no RTTY FSK session runs, then TX0.
+   Exception (owner, 2027-01-02): TCI transmit (`main/tci.c`: TRX, TUNE, DRIVE, TX audio), only with the serial
+   menu's TCI `TX` on (off by default), never read-only, only with an allowed client IPv4 set (never "any"), remote TX
+   on and the TX password set; one client keys through `tx.c` with the TX time limit, SWR protection and the
+   heartbeat (its TX audio blocks, or its PONGs for PTT / TUNE); TX0 when it says so, disconnects or its socket fails.
 2. **SWR protection, the TX time limit, the heartbeat release and the "TX off" on CAT loss or
    disconnect stay as they are.** Do not weaken, bypass or remove them.
    Exception (owner's decision, 2026-12-16): the heartbeat timeout may be raised from 1.5 s up to 4.0 s, only from
@@ -54,7 +58,7 @@ the FTDX10 ACC scope (`main/acc_frame.c`). Read `README.md` before changing beha
    with the TX password checked on the board; applied at the next restart. Wi-Fi, passwords, TX, the TX / SWR limits,
    the host name and Yaesu CAT full access stay serial-menu only.
    TCI server (owner, 2026-12-30): `main/tci.c`, a plain WebSocket on port 40001, off by default, serial menu `x`
-   only (on / read-only / port), NET rigctl's allowed client IPv4, receive only (`TX_ENABLE` false, no TX path).
+   only (on / read-only / TX / port), NET rigctl's allowed client IPv4; transmit only as rule 1's exception allows.
 5. Never commit passwords, keys, certificates or personal data.
 6. License: GPL-3.0-only (since 2026-12-01, the owner's decision; earlier releases were MIT). Keep the
    `SPDX-License-Identifier: GPL-3.0-only` line in new files (ports of third-party MIT code keep `MIT`, see

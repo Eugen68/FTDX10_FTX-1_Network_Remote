@@ -838,7 +838,7 @@ the latest rejected command. Use **g** in the serial menu to trace every command
 Like NET rigctl, this is plain TCP with no password: use it only on a trusted local network or
 over a VPN.
 
-### WSJT-X / JTDX over Wi-Fi with TCI (receive only)
+### WSJT-X / JTDX over Wi-Fi with TCI
 
 The board can also be a TCI 2.1 server (Expert Electronics' Transceiver Control Interface, a WebSocket). A
 program that speaks TCI, such as JTDX, WSJT-X Improved or MSHV, then gets the radio's frequency, mode, split and S
@@ -850,8 +850,24 @@ programs each take it from there.
   TCP port, which also turns it on (40001 by default). Restart to apply.
 - Only the allowed client IPv4 of NET rigctl (menu `i`) may connect; with none set, any address on the LAN. Keep
   the port off the public Internet: the protocol has no password.
-- **Receive only.** The board tells the program `TX_ENABLE:0,false`. TRX, TUNE and DRIVE are answered with the
-  radio's state and never key it; TX audio from the program is read and dropped. Transmit from the page as usual.
+- **Receive only by default.** The board tells the program `TX_ENABLE:0,false`. TRX, TUNE and DRIVE are answered
+  with the radio's state and never key it; TX audio from the program is read and dropped.
+- **Transmit (opt-in): serial menu `x` → `TX`** (`NOTX` turns it off). It works only when all of these hold:
+  - an allowed client IPv4 is set (menu `i`): the menu refuses `TX` without one, never "any";
+  - TCI is `RW`, not read-only;
+  - remote TX is on and the TX password is set (as for the page's TX panel).
+
+  Then the program gets `TX_ENABLE:0,true` and one program at a time keys the radio through the board's TX path,
+  with every protection of the page: the TX time limit, the SWR stop, one transmitting source at a time, TX0 and
+  the wait for the radio's RX. `TRX:0,true,tci` (or `TRX:0,true` from a program that streams TCI audio) sends the
+  program's TX audio: the board asks for it with TX_CHRONO at least 200 ms ahead, and playout starts once 200 ms are
+  buffered, so the audio goes out about 0.2 s late (WSJT-X shows it in DT). It is allowed in USB / LSB and in
+  DATA-USB / DATA-LSB. `TRX:0,true` without TCI audio is PTT only; `TUNE` sends a tone; `DRIVE` sets the power
+  (at least 5 W). The program must keep talking: its TX audio blocks (for TCI audio), or its answers to the
+  board's pings every 0.5 s (PTT, TUNE), are the heartbeat, so a silent program is stopped after the heartbeat
+  time (1.5 s by default). TX0 is sent at once when it says `TRX:0,false`, disconnects or its connection fails.
+  WSJT-X / JTDX send their TX audio as 48 kHz stereo float (about 770 kB/s): it needs a good Wi-Fi link. The
+  board logs each TCI transmission (audio asked for and received, the largest gap, voice underruns).
 - Frequency, mode, split and AF gain sets go through the board's CAT allow-list, like every other CAT path.
 - Audio: 8, 12, 24 or 48 kHz, int16 / int24 / int32 / float32, mono or stereo, as the program asks. The radio's
   48 kHz is filtered and decimated on the board. When the Wi-Fi link stalls (a TCP retransmission, up to
@@ -859,11 +875,14 @@ programs each take it from there.
   to the newest audio. A
   48 kHz float32 stereo stream is about 3 Mbit/s: 12 kHz mono int16 (what WSJT-X needs) is about 0.2 Mbit/s.
 - While the radio transmits through USB audio, RX audio pauses and no blocks are sent.
-- `/status` shows `tci`: clients, audio clients, blocks sent, skips and stalls.
+- `/status` shows `tci`: clients, audio clients, blocks sent, skips and stalls; for transmit `tx_allowed`,
+  `tx_keyed`, `tx_starts`, `tx_refused`, `tx_blocks` and `tx_last` (why the last one ended or was refused).
 
 In JTDX / WSJT-X Improved: Settings → Radio → Rig `TCI Client RX1`, Network Server `<board IP>:40001`; Audio
 input `TCI audio`. The server is the board's address, not `127.0.0.1` (the PC itself). Tested with WS Suite.
-`tools/tci_record.py <board IP>` records 20 s of the TCI audio (levels, gaps, a WAV) to check the link. PTT method CAT there would not key the radio: for FT8 transmit use the page.
+`tools/tci_record.py <board IP>` records 20 s of the TCI audio (levels, gaps, a WAV) to check the link. For
+transmit, PTT method `CAT` and audio output `TCI audio`, with TCI transmit on as above; otherwise transmit from the
+page.
 
 ## The FTDX10's own scope from the ACC socket
 

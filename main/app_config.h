@@ -81,8 +81,9 @@ typedef struct {
     bool board_log;          /* the board's log in the page's BOARD LOG panel (32 KB of PSRAM); off by default */
     bool acc_web_enabled;    /* the ACC Scope page on its own port: plain HTTP, no password, view only; off by default */
     uint16_t acc_web_port;
-    bool tci_enabled;        /* TCI server (receive only): frequency, mode and RX audio for WSJT-X / JTDX; off by default */
+    bool tci_enabled;        /* TCI server: frequency, mode and RX audio for WSJT-X / JTDX; off by default */
     bool tci_read_only;      /* TCI clients only read the radio */
+    bool tci_tx;             /* TCI transmit (off by default): only with remote TX, not read-only, an allowed IPv4 set */
     uint16_t tci_port;
     char log_udp_ip[16];     /* each logged FT8 QSO is sent here over UDP (Log4OM), "" = off */
     uint16_t log_udp_port;
